@@ -1,6 +1,6 @@
 """Test delle attività ricorrenti (scadenziario operativo): occorrenze, finestre, stato, parametri da Admin e API."""
 
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -187,3 +187,49 @@ def test_api_riepilogo_ed_export(client):
     assert set(r) == {"in_ritardo", "da_fare_7gg"}
     pdf = client.get("/attivita/export", params={"anno": 2025, "mese": 7})
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+
+
+def _mesi_fa(n: int) -> date:
+    a, m = date.today().year, date.today().month - n
+    while m < 1:
+        a, m = a - 1, m + 12
+    return date(a, m, 1)
+
+
+def test_mesi_e_filtro_ritardi_dal():
+    from app.routers.attivita import _dal, _mesi_ritardi
+    assert _mesi_ritardi(date(2026, 11, 20), date(2027, 1, 3)) == [(2026, 11), (2026, 12), (2027, 1)]
+    assert _mesi_ritardi(date(2027, 2, 1), date(2027, 1, 3)) == []
+    voci = [{"titolo": "a", "scadenza": date(2026, 9, 30), "giorni": None},
+            {"titolo": "b", "scadenza": date(2026, 10, 1), "giorni": None},
+            {"titolo": "c", "scadenza": date(2026, 9, 29), "scadenze": [], "giorni": [
+                {"data": d, "scadenza": d + timedelta(days=1), "stato": "in_ritardo"}
+                for d in (date(2026, 9, 29), date(2026, 9, 30), date(2026, 10, 1))]}]
+    out = _dal(voci, date(2026, 10, 1))
+    assert [v["titolo"] for v in out] == ["b", "c"]
+    assert out[1]["scadenze"] == [date(2026, 10, 1), date(2026, 10, 2)] and out[1]["scadenza"] == date(2026, 10, 1)
+
+
+def test_api_ritardi_restano_fino_alla_spunta(client):
+    # caparre (a mano) attiva in tutti i mesi: le scadenze dei tre mesi passati restano in ritardo
+    client.put("/attivita/parametri/caparre", json={"mesi": list(range(1, 13))})
+    dal = _mesi_fa(3)
+    assert client.put("/attivita/impostazioni", json={"ritardi_dal": dal.isoformat()}).status_code == 200
+    assert client.get("/attivita/impostazioni").json() == {"ritardi_dal": dal.isoformat()}
+    r = client.get("/attivita").json()
+    assert r["ritardi_dal"] == dal.isoformat()
+    scad = [v["scadenza"] for v in r["in_ritardo"] if v["codice"] == "caparre"]
+    attese = [date(d.year, d.month, 15).isoformat() for d in (_mesi_fa(3), _mesi_fa(2), _mesi_fa(1))]
+    assert scad == attese
+    assert client.get("/attivita/riepilogo").json()["in_ritardo"] == len(r["in_ritardo"])
+
+    client.post("/attivita/fatto", json={"codice": "caparre", "scadenze": [attese[0]]})
+    r = client.get("/attivita").json()
+    assert [v["scadenza"] for v in r["in_ritardo"] if v["codice"] == "caparre"] == attese[1:]
+
+    # spostando avanti la data di partenza i ritardi più vecchi non contano più
+    client.put("/attivita/impostazioni", json={"ritardi_dal": _mesi_fa(1).isoformat()})
+    r = client.get("/attivita").json()
+    assert [v["scadenza"] for v in r["in_ritardo"] if v["codice"] == "caparre"] == attese[2:]
+    domani = date.today() + timedelta(days=1)
+    assert client.put("/attivita/impostazioni", json={"ritardi_dal": domani.isoformat()}).status_code == 400

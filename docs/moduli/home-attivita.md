@@ -73,7 +73,7 @@ stessa fonte `prod_righe` ma per scopi diversi: non collegati tra loro.
 Pagina `/attivita` (`pages/Attivita.jsx`, **solo admin**, come la Home non è un modulo: nessun tab evidenziato,
 `rilevaModuloAttivo()` → `'home'`): cosa caricare o aggiornare, per settimana del mese (`NavMese`, apre sul mese
 **in corso** — eccezione voluta alla regola "mese precedente": è una lista di cose da fare), riquadro "In ritardo"
-(mese scorso + mese in corso, con "Segna tutti come fatti" per ripulire), casella "Nascondi le fatte"
+(tutte le scadenze non fatte dalla data di partenza a oggi, vedi sotto; "Segna tutti come fatti" per ripulire), casella "Nascondi le fatte"
 (`localStorage('attivita_nascondi_fatte')`, solo a schermo: il PDF le mostra sempre con la spunta), impegni di Tesoreria del mese solo come
 conteggio (il calendario fiscale resta in Tesoreria → Impegni), **PDF** del mese con caselle da spuntare. In Home,
 per gli admin, `pages/home/RiquadroAttivita.jsx` ("N attività in ritardo · M entro 7 giorni").
@@ -103,8 +103,16 @@ per gli admin, `pages/home/RiquadroAttivita.jsx` ("N attività in ritardo · M e
   anche sulle automatiche, per una scadenza senza file.
 - Endpoint (prefix `/attivita`, tutti `richiedi_admin`): `GET ?anno=&mese=`, `GET /riepilogo`, `GET /export` (pdf),
   `POST /fatto {codice, scadenze, fatto}`, `GET /catalogo`, `PUT /parametri/{codice}` (`giorno`/`mese`/`mesi`/
-  `attiva`, `{ripristina: true}`). Modifiche salvate in `app_config['attivita_parametri']` (solo gli override).
+  `attiva`, `{ripristina: true}`), `GET|PUT /impostazioni {ritardi_dal}`. Modifiche salvate in `app_config['attivita_parametri']` (solo gli override).
   Admin `?s=attivita` → `pages/admin/AdminAttivita.jsx`.
+- **Ritardi senza scadenza** (v4.40.0, 02/12/2026): fino a v4.39 i ritardi erano cercati solo nel mese prima e in
+  quello in corso, così una voce non fatta spariva dopo un mese (successo con Redditi SC/IRAP del 31/10, sparita il
+  1/12). Ora una scadenza non fatta resta in ritardo finché c'è l'import o la spunta, ma solo dalla **data di
+  partenza** `app_config['attivita_ritardi_dal']` (default nel codice `RITARDI_DAL_DEFAULT` = 01/10/2026, senza
+  migrazione: la riga nasce al primo salvataggio). Si cambia in Admin → Attività ricorrenti (`GET|PUT
+  /attivita/impostazioni`, mai nel futuro): spostarla avanti per ignorare ritardi vecchi e non più utili.
+  `_con_ritardi()` calcola insieme il mese visto e tutti i mesi dalla partenza (una sola lettura delle evidenze); lo
+  usano lista, `/riepilogo` (Home) e PDF ("In ritardo dai mesi prima").
 - ⚠️ **Nuovo import o dato ricorrente in un modulo → aggiungerlo a `CATALOGO` e, se verificabile, a `_evidenze()`**,
   altrimenti lo scadenziario non lo conosce. Al primo avvio (04/11/2026) ottobre risultava pieno di ritardi perché
   la Tesoreria è partita il 28/10: normale, si ripuliscono con "Segna tutti come fatti".

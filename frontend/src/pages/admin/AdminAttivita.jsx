@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import api from '../../api/client.js'
 import { mostraErrore } from '../../utils/format.js'
-import { Badge, Button, Checkbox, Messaggio, PageHeader, Select, Table, Td, Th, useAvvisi } from '../../components/ui'
+import { Badge, Button, Checkbox, Input, Messaggio, PageHeader, Select, Table, Td, Th, useAvvisi } from '../../components/ui'
 
 const GIORNI_SETT = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica']
 const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic']
@@ -78,6 +78,43 @@ function Riga({ a, onSalvato }) {
   )
 }
 
+// Da quando si cercano le attività in ritardo: una scadenza non fatta resta in ritardo finché non c'è l'import o la
+// spunta, ma solo da questa data (i mesi prima dell'uso di HotelOS darebbero ritardi finti).
+function RitardiDal() {
+  const [salvata, setSalvata] = useState(null)
+  const [bozza, setBozza] = useState('')
+  const [errore, setErrore] = useState(null)
+  const avvisi = useAvvisi()
+
+  useEffect(() => {
+    api.get('/attivita/impostazioni')
+      .then(r => { setSalvata(r.data.ritardi_dal); setBozza(r.data.ritardi_dal) })
+      .catch(e => setErrore(mostraErrore(e)))
+  }, [])
+
+  async function salva() {
+    try {
+      const r = await api.put('/attivita/impostazioni', { ritardi_dal: bozza })
+      setSalvata(r.data.ritardi_dal)
+      avvisi.successo('Data di partenza dei ritardi salvata')
+    } catch (e) { avvisi.errore(mostraErrore(e)) }
+  }
+
+  if (errore) return <Messaggio>{errore}</Messaggio>
+  if (salvata === null) return null
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '8px 0 12px' }}>
+      <span>Attività in ritardo cercate dal</span>
+      <Input type="date" value={bozza} onChange={e => setBozza(e.target.value)} />
+      {bozza !== salvata && bozza && <Button size="sm" onClick={salva}>Salva</Button>}
+      <span className="ui-text-muted">
+        Una scadenza non fatta resta in ritardo finché non c'è l'import o la spunta. Spostare avanti la data per
+        ignorare i ritardi più vecchi.
+      </span>
+    </div>
+  )
+}
+
 export default function AdminAttivita() {
   const [catalogo, setCatalogo] = useState(null)
   const [errore, setErrore] = useState(null)
@@ -98,6 +135,7 @@ export default function AdminAttivita() {
         giorno indicato, fatta se c'è un import nel mese. Annuali: entro il giorno e mese indicati. I mesi spenti non
         generano scadenze (es. Revenue solo da marzo a settembre).
       </p>
+      <RitardiDal />
       {catalogo && (
         <Table compact>
           <thead>

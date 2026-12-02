@@ -2,13 +2,14 @@
 import dei moduli. Solo admin.
 
 Endpoint (prefix /attivita):
-  GET    /attivita?anno=&mese=          → settimane del mese con le voci, in ritardo (mese prima e mese in corso),
-                                          riepilogo, impegni di Tesoreria del mese
+  GET    /attivita?anno=&mese=          → settimane del mese con le voci, in ritardo (tutte le scadenze non fatte dalla
+                                          data di partenza `attivita_ritardi_dal` a oggi), riepilogo, impegni del mese
   GET    /attivita/riepilogo            → {in_ritardo, da_fare_7gg} per il riquadro della Home
   GET    /attivita/export?anno=&mese=   → PDF della lista del mese, per settimana, con le caselle
   POST   /attivita/fatto                {codice, scadenze: [..], fatto: bool} → spunta / toglie la spunta a mano
   GET    /attivita/catalogo             → attività con parametri in uso e di default
   PUT    /attivita/parametri/{codice}   {giorno?, mese?, mesi?, attiva?} | {ripristina: true}
+  GET|PUT /attivita/impostazioni        {ritardi_dal} → da quando si cercano le attività in ritardo
 
 Evidenze (`_evidenze`): date degli import o dei dati caricati, lette dalle tabelle dei moduli. Per i dati mensili
 caricati per (anno, mese) — cedolini, coperti, utenze — l'evidenza è il 1° del mese dopo: si caricano il mese dopo.
@@ -49,6 +50,10 @@ from app.utils.locale_it import formatta_data_it
 router = APIRouter(prefix="/attivita", tags=["attivita"])
 
 CHIAVE_CONFIG = "attivita_parametri"
+CHIAVE_RITARDI = "attivita_ritardi_dal"
+# Un'attività non fatta resta in ritardo finché non c'è l'import o la spunta, ma solo dalla data di partenza: prima
+# HotelOS non si usava per tutto e i mesi vecchi darebbero centinaia di ritardi finti.
+RITARDI_DAL_DEFAULT = date(2026, 10, 1)
 
 
 # ── Parametri ─────────────────────────────────────────────────────────────────
@@ -60,6 +65,14 @@ def _leggi_parametri(db: Session) -> dict:
     except ValueError:
         return {}
     return valore if isinstance(valore, dict) else {}
+
+
+def _ritardi_dal(db: Session) -> date:
+    riga = db.query(AppConfig).filter(AppConfig.key == CHIAVE_RITARDI).first()
+    try:
+        return date.fromisoformat(riga.value) if riga and riga.value else RITARDI_DAL_DEFAULT
+    except ValueError:
+        return RITARDI_DAL_DEFAULT
 
 
 def _catalogo(db: Session) -> list:
@@ -163,8 +176,37 @@ def _fatte(db: Session) -> set:
     return {(c, s) for c, s in db.query(AttivitaFatta.codice, AttivitaFatta.scadenza)}
 
 
-def _mese_prima(anno: int, mese: int) -> tuple:
-    return (anno - 1, 12) if mese == 1 else (anno, mese - 1)
+def _mesi_ritardi(da: date, oggi: date) -> list:
+    """(anno, mese) dalla data di partenza al mese in corso compresi."""
+    out, a, m = [], da.year, da.month
+    while (a, m) <= (oggi.year, oggi.month):
+        out.append((a, m))
+        a, m = (a + 1, 1) if m == 12 else (a, m + 1)
+    return out
+
+
+def _dal(voci: list, da: date) -> list:
+    """Voci in ritardo con scadenza dalla data di partenza (per le giornaliere: solo quei giorni)."""
+    out = []
+    for v in voci:
+        if v["giorni"] is None:
+            if v["scadenza"] >= da:
+                out.append(v)
+            continue
+        g = [x for x in v["giorni"] if x["scadenza"] >= da]
+        if g:
+            out.append({**v, "giorni": g, "scadenze": [x["scadenza"] for x in g], "scadenza": g[0]["scadenza"]})
+    return sorted(out, key=lambda v: (v["scadenza"], v["titolo"]))
+
+
+def _con_ritardi(db: Session, mese_vista, oggi: date) -> tuple:
+    """(voci_mese del mese visto o None, voci in ritardo dalla data di partenza a oggi) con un solo calcolo."""
+    da = _ritardi_dal(db)
+    mesi = _mesi_ritardi(da, oggi)
+    richiesti = mesi + ([mese_vista] if mese_vista and mese_vista not in mesi else [])
+    calcolati = dict(zip(richiesti, _calcola(db, richiesti, oggi))) if richiesti else {}
+    ritardi = _dal(in_ritardo([calcolati[m] for m in mesi]), da) if mesi else []
+    return (calcolati[mese_vista] if mese_vista else None), ritardi
 
 
 def _calcola(db: Session, mesi: list, oggi: date) -> list:
@@ -204,16 +246,14 @@ def lista(anno: Optional[int] = Query(None), mese: Optional[int] = Query(None, g
           db: Session = Depends(get_db), _=Depends(richiedi_admin)):
     oggi = date.today()
     anno, mese = anno or oggi.year, mese or oggi.month
-    corrente, prima = (oggi.year, oggi.month), _mese_prima(oggi.year, oggi.month)
-    richiesti = [(anno, mese)] + [m for m in (prima, corrente) if m != (anno, mese)]
-    calcolati = dict(zip(richiesti, _calcola(db, richiesti, oggi)))
-    sett = calcolati[(anno, mese)]
+    sett, ritardi = _con_ritardi(db, (anno, mese), oggi)
     return {
         "anno": anno, "mese": mese, "oggi": oggi.isoformat(),
         "settimane": [{"inizio": s["inizio"].isoformat(), "fine": s["fine"].isoformat(),
                        "voci": [_json(v) for v in s["voci"]]} for s in sett],
         "riepilogo": riepilogo(sett),
-        "in_ritardo": [_json(v) for v in in_ritardo([calcolati[prima], calcolati[corrente]])],
+        "in_ritardo": [_json(v) for v in ritardi],
+        "ritardi_dal": _ritardi_dal(db).isoformat(),
         "impegni": _impegni(db, anno, mese, oggi),
     }
 
@@ -221,10 +261,10 @@ def lista(anno: Optional[int] = Query(None), mese: Optional[int] = Query(None, g
 @router.get("/riepilogo")
 def riepilogo_home(db: Session = Depends(get_db), _=Depends(richiedi_admin)):
     oggi = date.today()
-    prima, corrente = _calcola(db, [_mese_prima(oggi.year, oggi.month), (oggi.year, oggi.month)], oggi)
+    corrente, ritardi = _con_ritardi(db, (oggi.year, oggi.month), oggi)
     entro = oggi + timedelta(days=7)
     da_fare = sum(1 for s in corrente for v in s["voci"] if v["stato"] == "da_fare" and v["scadenza"] <= entro)
-    return {"in_ritardo": len(in_ritardo([prima, corrente])), "da_fare_7gg": da_fare}
+    return {"in_ritardo": len(ritardi), "da_fare_7gg": da_fare}
 
 
 class CorpoFatto(BaseModel):
@@ -285,6 +325,28 @@ def salva_parametri(codice: str, body: dict, db: Session = Depends(get_db), _=De
     riga.value = json.dumps(parametri)
     db.commit()
     return {"ok": True}
+
+
+class CorpoImpostazioni(BaseModel):
+    ritardi_dal: date
+
+
+@router.get("/impostazioni")
+def leggi_impostazioni(db: Session = Depends(get_db), _=Depends(richiedi_admin)):
+    return {"ritardi_dal": _ritardi_dal(db).isoformat()}
+
+
+@router.put("/impostazioni")
+def salva_impostazioni(body: CorpoImpostazioni, db: Session = Depends(get_db), _=Depends(richiedi_admin)):
+    if body.ritardi_dal > date.today():
+        raise HTTPException(status_code=400, detail="La data di partenza dei ritardi non può essere nel futuro")
+    riga = db.query(AppConfig).filter(AppConfig.key == CHIAVE_RITARDI).first()
+    if riga is None:
+        riga = AppConfig(key=CHIAVE_RITARDI, description="Attività ricorrenti: da quando si cercano i ritardi")
+        db.add(riga)
+    riga.value = body.ritardi_dal.isoformat()
+    db.commit()
+    return {"ritardi_dal": riga.value}
 
 
 # ── PDF ───────────────────────────────────────────────────────────────────────
@@ -376,10 +438,8 @@ def esporta(anno: Optional[int] = Query(None), mese: Optional[int] = Query(None,
             db: Session = Depends(get_db), _=Depends(richiedi_admin)):
     oggi = date.today()
     anno, mese = anno or oggi.year, mese or oggi.month
-    prima = _mese_prima(oggi.year, oggi.month)
     corrente = (oggi.year, oggi.month)
-    richiesti = [(anno, mese)] + [m for m in (prima, corrente) if m != (anno, mese)]
-    calcolati = dict(zip(richiesti, _calcola(db, richiesti, oggi)))
+    sett, tutti_ritardi = _con_ritardi(db, (anno, mese), oggi)
 
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=24, bottomMargin=24, leftMargin=28, rightMargin=28,
@@ -390,12 +450,11 @@ def esporta(anno: Optional[int] = Query(None), mese: Optional[int] = Query(None,
     el = [Paragraph(f"Attività ricorrenti — {MESI_LUNGHI[mese - 1]} {anno}", stili["Heading2"]),
           Paragraph(f"Generato il {formatta_data_it(oggi)}. Stato ricavato dagli import di HotelOS.", p),
           Spacer(1, 8)]
-    ritardi = _fuori_mese(in_ritardo([calcolati[prima], calcolati[corrente]]), anno, mese) \
-        if (anno, mese) == corrente else []
+    ritardi = _fuori_mese(tutti_ritardi, anno, mese) if (anno, mese) == corrente else []
     if ritardi:
-        el += [Paragraph("In ritardo dal mese prima", stili["Heading4"]), _tabella_pdf(_righe_pdf(ritardi, p), larghezza),
+        el += [Paragraph("In ritardo dai mesi prima", stili["Heading4"]), _tabella_pdf(_righe_pdf(ritardi, p), larghezza),
                Spacer(1, 8)]
-    for s in calcolati[(anno, mese)]:
+    for s in sett:
         if not s["voci"]:
             continue
         titolo = f"Settimana dal {formatta_data_it(s['inizio'])} al {formatta_data_it(s['fine'])}"

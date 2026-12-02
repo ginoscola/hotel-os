@@ -152,7 +152,7 @@ export default function Attivita() {
       </div>
 
       {dati.in_ritardo.length > 0 && (
-        <Card title={`In ritardo (mese scorso e mese in corso): ${dati.in_ritardo.length}`}
+        <Card title={`In ritardo dal ${formatDataIt(dati.ritardi_dal)}: ${dati.in_ritardo.length}`}
           actions={<Button size="sm" variant="ghost" onClick={segnaTuttiRitardi}>Segna tutti come fatti</Button>}>
           <TabellaVoci voci={dati.in_ritardo} onFatto={segna} />
         </Card>
