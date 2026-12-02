@@ -1339,8 +1339,29 @@ pulsante che lancia Claude Code sul server (rischio di sicurezza).
     `tari_acconto`/`tari_conguaglio` con l'avviso. Note e link delle attività ora puntano a `?tab=documenti`.
 - Tabella `tesoreria_documenti_fiscali` (migrazione `tes022_2026`), file in `uploads/tesoreria/documenti_fiscali/`
   (`da_elaborare/`, `dichiarazioni/<modello>/`, `tari/<anno>/`, `altri/<anno>/`): stessa cartella del backend, ACL già a posto.
-- **Passo 2 (da fare, serve l'ok)**: quietanze F24, avviso in Home, import dei ~95 PDF di
-  `uploads/tesoreria_campioni/fisco` dalla nuova scheda (prova senza scrivere prima, poi riorganizzazione).
+
+### Documenti fiscali — passo 2: quietanze F24 e F23, avviso in Home (02/12/2026, v4.42.0)
+Decisione dell'utente: le ricevute di versamento sono **solo archivio** (resta valida la scelta del 09/11: niente
+import delle quietanze nei dati; pagamenti abbinati dalla banca, residuo credito IVA con l'attività `credito_iva`).
+- Lettore quietanza F24 (`_leggi_quietanza_f24`): protocollo + progressivo, data del versamento, saldo delega (stampato
+  a cifre staccate, "11.517,,7 6"), righe del dettaglio = ogni riga tra «DETTAGLIO DEI TRIBUTI» e «Pagina» che finisce
+  con due importi (sezioni ERARIO, INPS, REGIONI, TRIB.LOCALI, INAIL), salvate in `valori.tributi`
+  `{sezione, estremi, debito, credito}`. Controllo: saldo = debiti − crediti, oppure saldo 0 con crediti ≥ debiti.
+  ⚠️ Una delega lunga è divisa in **più quietanze con lo stesso protocollo** e il saldo è solo su una: il protocollo
+  non identifica il file, i doppioni restano sulla `firma` del testo. Intestatario (`DATI ANAGRAFICI`) diverso da
+  KM DI MARE (versamenti per conto terzi, KM di Mare coobbligato) → da verificare.
+- Modello F24 compilato (`Mod. F24` senza «QUIETANZA DI VERSAMENTO») → `f24` da verificare ("scaricare la quietanza").
+  Riconosciuto **dopo** dichiarazioni e TARI: alcuni quadri Redditi e gli avvisi TARI contengono anche il modello F24.
+- Lettore F23 (`_leggi_f23`): cifre staccate da spazi; righe `codice tributo (3 car. + T) + importo`, totale, data
+  degli estremi del versamento. Controllo: somma = totale.
+- Router: tipi in `VERSAMENTI` → proposta "solo archivio", archivio in `versamenti/<anno>/F24_<data>_<protocollo>-
+  <progressivo>.pdf` / `F23_<data>_<totale>.pdf`; `tributi` nel JSON della lista (scheda: elenco apribile).
+  `_nome_archivio()` con anno mancante va in `altri/` (prima un documento da verificare senza anno andava in errore).
+- Prova senza scrivere sui 95 PDF di `uploads/tesoreria_campioni/fisco`: 71 quietanze e 5 F23 letti e quadrati,
+  14 dichiarazioni come prima, TARI conguaglio; da verificare 3 modelli F24 compilati, la quietanza per conto terzi
+  (ERICE 2022) e la TARI di acconto (scansione).
+- **Da fare (utente)**: caricare i PDF dalla scheda e «Conferma tutti»; poi svuotare `uploads/tesoreria_campioni/fisco`
+  (i file restano archiviati in `uploads/tesoreria/documenti_fiscali/`).
 
 ### Da fare più avanti (idee approvate dall'utente, non ancora pianificate)
 - **Ritmo di incasso da più anni** (03/11/2026): oggi entrate e caparre della previsione usano un solo anno di
@@ -1384,6 +1405,9 @@ esistenti, mai query duplicate sulle loro tabelle.
   da intestazioni + righe) usata dagli export di Movimenti e Consuntivo.
 
 ### Diario sessioni
+- **02/12/2026 (2)** — Passo 2 dei documenti fiscali (v4.42.0): quietanze F24 e F23 lette e solo archiviate (scelta
+  dell'utente), avviso in Home. Serve riavvio backend + build. Prossimo: import dei PDF storici dalla scheda da parte
+  dell'utente, poi pulizia della cartella campioni. Fase 4 C/D: dati ancora insufficienti.
 - **02/12/2026** — Documenti fiscali in PDF, passo 1 (v4.41.0): scheda Tesoreria → Documenti fiscali, lettori
   IVA/Redditi SC/IRAP/TARI, archivio-registro, skill `/documenti-fiscali` per i da verificare. Migrazione
   `tes022_2026` applicata. Serve il riavvio del backend. Prossimo: passo 2 (F24, avviso in Home, import storico).

@@ -632,7 +632,7 @@ class TesoreriaDocumentoFiscale(Base):
     percorso           = Column(String(500), nullable=False)        # relativo a storage_dir()
     sha256             = Column(String(64), nullable=False)
     firma              = Column(String(64), nullable=False, unique=True)   # testo senza la riga dello scaricamento
-    tipo               = Column(String(20), nullable=False)           # iva | redditi_sc | irap | tari | sconosciuto
+    tipo               = Column(String(20), nullable=False)           # iva | redditi_sc | irap | tari | f24 | f23 | sconosciuto
     descrizione        = Column(String(255), nullable=False)
     anno_imposta       = Column(Integer, nullable=True)
     data_presentazione = Column(Date, nullable=True)

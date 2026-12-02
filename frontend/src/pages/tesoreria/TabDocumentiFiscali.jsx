@@ -2,9 +2,10 @@
 // TARI), HotelOS li legge e propone cosa inserire nei Dati fiscali; con «Conferma» i dati vengono inseriti, il calendario
 // fiscale ricalcolato, l'attività dello scadenziario spuntata e il PDF archiviato con un nome leggibile.
 // I documenti non riconosciuti o letti senza certezza restano "da verificare": li elabora Claude (skill /documenti-fiscali).
+// Quietanze F24 e modelli F23 (v4.42.0): solo archivio, con l'elenco dei tributi consultabile.
 import { useCallback, useEffect, useState } from 'react'
 import api from '../../api/client.js'
-import { formatData, leggiErroreBlob, mostraErrore } from '../../utils/format.js'
+import { formatData, formatEuro, leggiErroreBlob, mostraErrore } from '../../utils/format.js'
 import { Badge, Button, Card, DropZone, Loading, Messaggio, StatoVuoto, Table, Td, Th, useAvvisi, useConferma } from '../../components/ui'
 import { scarica } from '../usaliContabile/helpers.jsx'
 
@@ -18,6 +19,28 @@ function Righe({ righe }) {
         </div>
       ))}
     </div>
+  )
+}
+
+// Righe di una quietanza F24 o di un F23, apribili sotto la descrizione
+function Tributi({ tributi }) {
+  if (!tributi?.length) return null
+  return (
+    <details style={{ marginTop: 4 }}>
+      <summary style={{ cursor: 'pointer', fontSize: 12 }}>{tributi.length === 1 ? '1 tributo' : `${tributi.length} tributi`}</summary>
+      <Table compact>
+        <thead><tr><Th>Sezione</Th><Th>Codice e riferimento</Th><Th num>A debito</Th><Th num>A credito</Th></tr></thead>
+        <tbody>
+          {tributi.map((t, i) => (
+            <tr key={i}>
+              <Td>{t.sezione}</Td><Td>{t.estremi}</Td>
+              <Td num>{Number(t.debito) ? formatEuro(Number(t.debito)) : ''}</Td>
+              <Td num>{Number(t.credito) ? formatEuro(Number(t.credito)) : ''}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </details>
   )
 }
 
@@ -104,7 +127,7 @@ export default function TabDocumentiFiscali({ permessi }) {
       <AvvisoDaVerificare n={dati.da_verificare.length} />
       {puo && (
         <DropZone multiple accept=".pdf" onFile={caricaFile} icona="📄" titolo="Trascina qui i PDF dei documenti fiscali"
-          sottotitolo="Dichiarazioni IVA, Redditi SC (anche un quadro per file), IRAP dal cassetto fiscale; avvisi TARI dalla PEC. Nomi dei file come sono." />
+          sottotitolo="Dichiarazioni IVA, Redditi SC (anche un quadro per file), IRAP, quietanze F24 e F23 dal cassetto fiscale; avvisi TARI dalla PEC. Nomi dei file come sono." />
       )}
 
       <Card title={`Da confermare: ${dati.da_confermare.length}`}
@@ -119,6 +142,7 @@ export default function TabDocumentiFiscali({ permessi }) {
                     <div>{d.descrizione}</div>
                     <div className="ui-text-muted" style={{ fontSize: 12 }}>{d.nome_file}</div>
                     {d.motivo && <Badge tono="warn">{d.motivo}</Badge>}
+                    <Tributi tributi={d.tributi} />
                   </Td>
                   <Td>
                     <Righe righe={d.proposta.righe} />
@@ -172,6 +196,7 @@ export default function TabDocumentiFiscali({ permessi }) {
                     <Td>
                       <div>{d.descrizione}</div>
                       <div className="ui-text-muted" style={{ fontSize: 12 }}>{d.percorso.split('/').pop()}</div>
+                      <Tributi tributi={d.tributi} />
                     </Td>
                     <Td>
                       {d.esito?.inserito ? <Righe righe={d.esito.righe} /> : <span className="ui-text-muted">{d.esito?.nota}</span>}

@@ -52,7 +52,11 @@ campi del lettore automatico in `backend/app/services/tesoreria_documenti_parser
 - Controlli: IVA VL39 = VL33 − VL37; Redditi RN17 = RN9 − RN10 − RN16; IRAP IR21 ≈ acconti IR25 + debito IR26 −
   credito IR27; TARI somma rate = totale. Se un controllo non torna o il documento è intestato a un'altra società,
   **non scrivere la lettura**: spiegarlo all'utente.
-- Documento che non è di questi tipi (es. F24, lettere dello studio): proporre «Archivia senza dati» da HotelOS o
+- Quietanze F24 e modelli F23 (`f24`/`f23`, v4.42.0) li legge HotelOS e sono **solo archivio**: non si scrivono
+  letture. Da verificare restano il modello F24 compilato (non la quietanza: chiedere la quietanza dal cassetto
+  fiscale, il file si archivia senza dati) e le quietanze intestate ad altri (es. pagate per conto terzi): proporre
+  «Archivia senza dati».
+- Documento che non è di questi tipi (es. lettere dello studio): proporre «Archivia senza dati» da HotelOS o
   «Togli», non inventare un tipo.
 
 ## 3. Mostrare all'utente e chiedere l'ok

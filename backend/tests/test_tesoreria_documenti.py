@@ -86,6 +86,39 @@ def test_lettura_non_sicura_o_sconosciuta():
     assert "intestato" in leggi_documento(_iva(soggetto="ALTRA SOCIETA SRL")).motivo
 
 
+def _quietanza(saldo="1 0 0,,0 0", righe=None, intestatario="KM DI MARE SRL", **kw):
+    righe = righe or ["ERARIO 1001 06 2030 150,00 0,00", "ERARIO 6099 01/01 2029 0,00 60,00",
+                      "TRIB.LOCALI Z999 3848 00/06 2030 10,00 0,00"]
+    return _pdf(["QUIETANZA DI VERSAMENTO", f"PROTOCOLLO TELEMATICO 30071610000000001 000123 Saldo delega {saldo}",
+                 "DATA DEL VERSAMENTO 1 6 0 7 2 0 3 0 ABI 00000 CAB 00000", f"DATI ANAGRAFICI {intestatario}",
+                 "DETTAGLIO DEI TRIBUTI", "sezione codice causale estremi identificativi periodo di riferimento",
+                 *righe, "Pagina 1 di 1"], **kw)
+
+
+def _f23(totale="1 2 0 , 0 0"):
+    return _pdf(["Mod. F23", "KM DI MARE SRL", "X X X 0 0 0 0 0 0 0 0 0 0 0", "1 2 3 T 1 0 0 , 0 0",
+                 "4 5 6 T 2 0 , 0 0", totale, "ESTREMI DEL VERSAMENTO", "giorno mese anno",
+                 "0 1 0 3 2 0 3 0 00000/00000"])
+
+
+def test_lettura_quietanze_f24_e_f23():
+    d = leggi_documento(_quietanza())
+    assert (d.tipo, d.sicuro, d.data_presentazione, d.anno_imposta) == ("f24", True, date(2030, 7, 16), 2030)
+    assert (d.valori["saldo"], d.valori["debito"], d.valori["credito"]) == ("100.00", "160.00", "60.00")
+    assert d.valori["tributi"][2] == {"sezione": "TRIB.LOCALI", "estremi": "Z999 3848 00/06 2030",
+                                      "debito": "10.00", "credito": "0.00"}
+    # saldo 0 con crediti maggiori dei debiti (delega su più pagine): valida
+    assert leggi_documento(_quietanza("0,,0 0", ["ERARIO 1704 06 2030 0,00 40,00"])).sicuro
+    assert "saldo" in leggi_documento(_quietanza("9 9,,0 0")).motivo
+    assert "intestato" in leggi_documento(_quietanza(intestatario="ALTRA SNC")).motivo
+    delega = leggi_documento(_pdf(["Mod. F24", "MODELLO DI PAGAMENTO", "UNIFICATO"]))
+    assert (delega.tipo, delega.sicuro) == ("f24", False) and "quietanza" in delega.motivo
+    f23 = leggi_documento(_f23())
+    assert (f23.tipo, f23.sicuro, f23.data_presentazione, f23.valori["saldo"]) == ("f23", True, date(2030, 3, 1), "120.00")
+    assert [t["estremi"] for t in f23.valori["tributi"]] == ["123T", "456T"]
+    assert "totale" in leggi_documento(_f23("1 3 0 , 0 0")).motivo
+
+
 def canvas_vuoto():
     buf = io.BytesIO()
     c = canvas.Canvas(buf)
@@ -250,3 +283,28 @@ def test_da_verificare_lettura_di_claude_e_archivio_manuale(client, Sessione):
     assert a["esito"]["nota"] == "non serve" and a["percorso"].startswith("documenti_fiscali/altri/")
     assert client.delete(f"/tesoreria/documenti-fiscali/{scan}").status_code == 200
     assert client.get(f"/tesoreria/documenti-fiscali/{a['id']}/file").status_code == 200
+
+
+def test_quietanza_solo_archivio(client, Sessione):
+    r = _carica(client, ("Quietanza_x.pdf", _quietanza()), ("F23_x.pdf", _f23()),
+                ("delega.pdf", _pdf(["Mod. F24", "MODELLO DI PAGAMENTO"])))
+    assert [c["stato"] for c in r["caricati"]] == ["da_confermare", "da_confermare", "da_verificare"]
+    lista = client.get("/tesoreria/documenti-fiscali").json()
+    for d in lista["da_confermare"]:
+        assert d["proposta"]["inserisce"] is False and "solo archivio" in d["proposta"]["nota"]
+        assert d["tributi"]
+    def parametri():
+        db = Sessione()
+        try:
+            return leggi_parametri(db)
+        finally:
+            db.close()
+    prima = parametri()
+    for d in lista["da_confermare"]:
+        assert client.post(f"/tesoreria/documenti-fiscali/{d['id']}/conferma").json()["inserito"] is False
+    assert parametri() == prima
+    percorsi = sorted(a["percorso"] for a in client.get("/tesoreria/documenti-fiscali").json()["archivio"])
+    assert percorsi == ["documenti_fiscali/versamenti/2030/F23_20300301_120,00.pdf",
+                        "documenti_fiscali/versamenti/2030/F24_20300716_30071610000000001-000123.pdf"]
+    delega = r["caricati"][2]["id"]
+    assert client.post(f"/tesoreria/documenti-fiscali/{delega}/archivia", json={"nota": "x"}).status_code == 200

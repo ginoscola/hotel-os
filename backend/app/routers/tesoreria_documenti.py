@@ -1,4 +1,4 @@
-"""Tesoreria — documenti fiscali in PDF (v4.41.0): carica → lettura automatica → conferma → dati inseriti, PDF
+"""Tesoreria — documenti fiscali in PDF (v4.41.0; quietanze F24 e F23 in v4.42.0, solo archivio): carica → lettura automatica → conferma → dati inseriti, PDF
 archiviato con nome leggibile e registro di cosa è stato inserito.
 
 Endpoint (prefix /tesoreria):
@@ -47,7 +47,10 @@ router = APIRouter()
 CARTELLA = "documenti_fiscali"
 GIORNI_CREDITO_IVA = 10      # il credito annuo oltre 5.000 € si compensa dal 10° giorno dopo la presentazione
 NOMI_TIPO = {"iva": "Dichiarazione IVA", "redditi_sc": "Redditi SC", "irap": "IRAP", "tari": "Avviso TARI",
-             "sconosciuto": "Non riconosciuto"}
+             "f24": "Quietanza F24", "f23": "Modello F23", "sconosciuto": "Non riconosciuto"}
+# Ricevute di versamento: solo archivio (decisione dell'utente, 09/11 e 02/12/2026). I pagamenti si abbinano dalla
+# banca e il residuo del credito IVA si aggiorna con l'attività mensile `credito_iva`.
+VERSAMENTI = ("f24", "f23")
 
 
 def _base() -> Path:
@@ -84,6 +87,9 @@ def proposta(db: Session, doc: TesoreriaDocumentoFiscale, parametri: dict, oggi:
     """{righe: [{campo, prima, dopo}], nota, modifiche} — `modifiche` = cosa scrivere, None = solo archivio."""
     v = doc.valori or {}
     solo = lambda nota: {"righe": [], "nota": nota, "modifiche": None}   # noqa: E731
+    if doc.tipo in VERSAMENTI:
+        return solo("Ricevuta di versamento: solo archivio. I pagamenti si abbinano dalla banca, il credito IVA "
+                    "residuo si aggiorna con l'attività mensile.")
     if not v:
         return solo("Nessun dato da inserire (altro quadro o frontespizio): solo archivio.")
     sup = _superata(db, doc)
@@ -143,6 +149,12 @@ def proposta(db: Session, doc: TesoreriaDocumentoFiscale, parametri: dict, oggi:
 def _nome_archivio(doc: TesoreriaDocumentoFiscale) -> tuple:
     """(cartella relativa a _base(), nome file leggibile)."""
     a, v = doc.anno_imposta, doc.valori or {}
+    if a is None:                         # documento da verificare archiviato senza dati
+        return f"altri/{date.today().year}", doc.nome_file
+    if doc.tipo in VERSAMENTI and doc.data_presentazione and v:
+        if doc.tipo == "f24":
+            return f"versamenti/{a}", f"F24_{doc.data_presentazione:%Y%m%d}_{v['protocollo']}-{v['progressivo']}.pdf"
+        return f"versamenti/{a}", f"F23_{doc.data_presentazione:%Y%m%d}_{v['saldo'].replace('.', ',')}.pdf"
     if doc.tipo == "iva":
         return f"dichiarazioni/{a + 1}", (f"IVA_{a + 1}_anno{a}_{v.get('tipo_dichiarazione', 'dichiarazione')}_"
                                           f"{doc.data_presentazione:%Y%m%d}.pdf")
@@ -269,6 +281,7 @@ def _json(db: Session, doc: TesoreriaDocumentoFiscale, parametri: dict, oggi: da
         "descrizione": doc.descrizione, "anno_imposta": doc.anno_imposta, "quadro": doc.quadro,
         "data_presentazione": doc.data_presentazione.isoformat() if doc.data_presentazione else None,
         "stato": doc.stato, "motivo": doc.motivo, "esito": doc.esito, "percorso": doc.percorso,
+        "tributi": (doc.valori or {}).get("tributi") if doc.tipo in VERSAMENTI else None,
         "caricato_il": doc.created_at.isoformat() if doc.created_at else None,
         "archiviato_il": doc.archiviato_at.isoformat() if doc.archiviato_at else None,
     }

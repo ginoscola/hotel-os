@@ -6,6 +6,10 @@ Documenti riconosciuti (PDF con testo, dal cassetto fiscale AdE o dalla PEC del 
                         gli altri quadri e il frontespizio sono riconosciuti ma non hanno dati da inserire
 - IRAP                → totale imposta IR21 (controllo: impaginazione attesa del rigo e IR26 ≤ IR21)
 - avviso TARI         → lettore già esistente `parse_avviso_tari()`
+- quietanza F24       → data, protocollo, saldo e righe dei tributi (controllo: saldo = debiti − crediti, oppure saldo
+                        0 con crediti ≥ debiti); solo archivio (v4.42.0). Il modello F24 compilato (delega senza
+                        estremi del versamento) non è una ricevuta: "da verificare"
+- modello F23         → data, righe codice tributo/importo (controllo: somma = totale); solo archivio
 
 `sicuro=False` = documento non riconosciuto o lettura non certa: non si inserisce niente da HotelOS, il file resta
 "da verificare" e lo elabora Claude con la skill `/documenti-fiscali`.
@@ -25,6 +29,7 @@ import pdfplumber
 
 from app.services.tesoreria_parser import ErroreImportTesoreria
 from app.services.tesoreria_tari_parser import parse_avviso_tari
+from app.utils.locale_it import formatta_euro_it
 
 SOGGETTO = "KM DI MARE"
 
@@ -37,7 +42,7 @@ _IMPORTO = r"(-?[\d.]*,\d{2})"
 
 @dataclass
 class DocumentoLetto:
-    tipo: str                         # iva | redditi_sc | irap | tari | sconosciuto
+    tipo: str                         # iva | redditi_sc | irap | tari | f24 | f23 | sconosciuto
     descrizione: str
     sicuro: bool
     firma: str
@@ -152,12 +157,89 @@ def _leggi_irap(testo: str, firma: str) -> DocumentoLetto:
     return DocumentoLetto("irap", descr, motivo is None, firma, motivo, anno, presentata, quadro, valori)
 
 
+def _cifre(spaziate: str) -> str:
+    return spaziate.replace(" ", "")
+
+
+def _data_cifre(spaziate: str) -> Optional[date]:
+    c = _cifre(spaziate)
+    try:
+        return date(int(c[4:8]), int(c[2:4]), int(c[0:2]))
+    except ValueError:
+        return None
+
+
+def _leggi_quietanza_f24(testo: str, firma: str) -> DocumentoLetto:
+    prot = re.search(r"PROTOCOLLO TELEMATICO (\d+) (\d+) Saldo delega ([\d., ]+)$", testo, re.M)
+    data = re.search(r"DATA DEL VERSAMENTO ((?:\d ){7}\d)\b", testo)
+    intestatario = re.search(r"^DATI ANAGRAFICI (.+)$", testo, re.M)
+    versato = _data_cifre(data.group(1)) if data else None
+    # Il saldo è stampato con le cifre staccate: "11.517,,7 6" = 11.517,76
+    saldo = _num(_cifre(prot.group(3)).replace(",,", ",")) if prot else None
+    inizio, fine = testo.find("DETTAGLIO DEI TRIBUTI"), testo.rfind("Pagina")
+    tributi = []
+    for r in testo[inizio:fine if fine > inizio else None].splitlines() if inizio >= 0 else []:
+        m = re.match(rf"^(\S+) (.*?) ?{_IMPORTO} {_IMPORTO}$", r)
+        if m:
+            tributi.append({"sezione": m.group(1), "estremi": m.group(2).strip(),
+                            "debito": str(_num(m.group(3))), "credito": str(_num(m.group(4)))})
+    debito = sum((Decimal(t["debito"]) for t in tributi), Decimal(0))
+    credito = sum((Decimal(t["credito"]) for t in tributi), Decimal(0))
+    motivo = None
+    if prot is None or versato is None or saldo is None:
+        motivo = "protocollo, data del versamento o saldo non trovati"
+    elif not tributi:
+        motivo = "righe dei tributi non lette"
+    elif intestatario and SOGGETTO not in intestatario.group(1).upper():
+        motivo = f"versamento intestato a «{intestatario.group(1).strip()}», non a KM di Mare"
+    elif not (saldo == debito - credito or (saldo == 0 and credito >= debito)):
+        motivo = f"controllo non riuscito: saldo {saldo} ≠ debiti {debito} − crediti {credito}"
+    descr = (f"Quietanza F24 del {versato.strftime('%d/%m/%Y')}, saldo {formatta_euro_it(saldo)}"
+             + (f" (compensati {formatta_euro_it(credito)})" if credito else "")) if motivo is None else (
+        "Quietanza F24" + (f" del {versato.strftime('%d/%m/%Y')}" if versato else ""))
+    valori = {"protocollo": prot.group(1), "progressivo": prot.group(2), "saldo": str(saldo),
+              "debito": str(debito), "credito": str(credito), "tributi": tributi} if motivo is None else {}
+    return DocumentoLetto("f24", descr, motivo is None, firma, motivo, versato.year if versato else None,
+                          versato, None, valori)
+
+
+def _leggi_f23(testo: str, firma: str) -> DocumentoLetto:
+    dopo = testo[testo.find("Mod. F23"):].splitlines()
+    intestatario = dopo[1].strip() if len(dopo) > 1 else ""
+    tributi, totale = [], None
+    for r in dopo:
+        c = _cifre(r)
+        m = re.match(r"^([0-9A-Z]{3}T)([\d.]+,\d{2})$", c)
+        if m and totale is None:
+            tributi.append({"sezione": "F23", "estremi": m.group(1), "debito": str(_num(m.group(2))), "credito": "0"})
+        elif tributi and totale is None and re.match(r"^[\d.]+,\d{2}$", c):
+            totale = _num(c)
+    data = re.search(r"giorno mese anno\s*\n((?:\d ){7}\d) ", testo[testo.find("ESTREMI DEL VERSAMENTO"):])
+    versato = _data_cifre(data.group(1)) if data else None
+    somma = sum((Decimal(t["debito"]) for t in tributi), Decimal(0))
+    motivo = None
+    if versato is None or totale is None or not tributi:
+        motivo = "data del versamento, righe dei tributi o totale non trovati"
+    elif SOGGETTO not in intestatario.upper():
+        motivo = f"versamento intestato a «{intestatario}», non a KM di Mare"
+    elif somma != totale:
+        motivo = f"controllo non riuscito: somma dei tributi {somma} ≠ totale {totale}"
+    if motivo:
+        return DocumentoLetto("f23", "Modello F23", False, firma, motivo, versato.year if versato else None, versato)
+    codici = ", ".join(t["estremi"] for t in tributi)
+    return DocumentoLetto("f23", f"F23 del {versato.strftime('%d/%m/%Y')}, {formatta_euro_it(totale)} ({codici})",
+                          True, firma, None, versato.year, versato, None,
+                          {"saldo": str(totale), "debito": str(totale), "credito": "0", "tributi": tributi})
+
+
 def leggi_documento(contenuto: bytes) -> DocumentoLetto:
     testo = estrai_testo(contenuto)
     firma = firma_testo(testo, contenuto)
     if not testo.strip():
         return DocumentoLetto("sconosciuto", "PDF senza testo (scansione o file non leggibile)", False, firma,
                               "il PDF non contiene testo da leggere")
+    if "QUIETANZA DI VERSAMENTO" in testo:
+        return _leggi_quietanza_f24(testo, firma)
     if "MODELLO IVA" in testo or "VL33 IVA A CREDITO" in testo:
         return _leggi_iva(testo, firma)
     # L'IRAP ha il titolo in immagine: si riconosce dai suoi quadri (IC, IE, IR, IS…). Un frontespizio senza
@@ -176,5 +258,13 @@ def leggi_documento(contenuto: bytes) -> DocumentoLetto:
                               valori={"numero": a.numero, "fase": a.fase, "totale": str(a.totale),
                                       "rate": [{"numero": r.numero, "scadenza": r.scadenza.isoformat(),
                                                 "importo": str(r.importo)} for r in a.rate]})
+    # Dopo dichiarazioni e TARI: alcuni quadri Redditi e gli avvisi TARI contengono anche il modello F24 da pagare
+    if "Mod. F24" in testo:
+        return DocumentoLetto("f24", "Modello F24 compilato (non la quietanza)", False, firma,
+                              "è il modello F24 da pagare, non la ricevuta: scaricare dal cassetto fiscale la quietanza "
+                              "di versamento; questo file si può archiviare senza dati")
+    if "Mod. F23" in testo:
+        return _leggi_f23(testo, firma)
     return DocumentoLetto("sconosciuto", "Documento non riconosciuto", False, firma,
-                          "non è una dichiarazione IVA, Redditi SC, IRAP o un avviso TARI nel formato atteso")
+                          "non è una dichiarazione IVA, Redditi SC, IRAP, un avviso TARI, una quietanza F24 o "
+                          "un F23 nel formato atteso")

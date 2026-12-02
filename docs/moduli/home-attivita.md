@@ -76,7 +76,9 @@ Pagina `/attivita` (`pages/Attivita.jsx`, **solo admin**, come la Home non è un
 (tutte le scadenze non fatte dalla data di partenza a oggi, vedi sotto; "Segna tutti come fatti" per ripulire), casella "Nascondi le fatte"
 (`localStorage('attivita_nascondi_fatte')`, solo a schermo: il PDF le mostra sempre con la spunta), impegni di Tesoreria del mese solo come
 conteggio (il calendario fiscale resta in Tesoreria → Impegni), **PDF** del mese con caselle da spuntare. In Home,
-per gli admin, `pages/home/RiquadroAttivita.jsx` ("N attività in ritardo · M entro 7 giorni").
+per gli admin, `pages/home/RiquadroAttivita.jsx` ("N attività in ritardo · M entro 7 giorni") e, sotto, dalla v4.42.0
+  "Documenti fiscali caricati: N da verificare · M da confermare" (`GET /tesoreria/documenti-fiscali/riepilogo`, permesso
+  vedere Tesoreria; link a `/tesoreria?tab=documenti`).
 - **Stato ricavato dagli import**, nessuna spunta per la maggior parte delle voci: catalogo `CATALOGO` in
   `services/attivita.py` (puro: occorrenze, finestre, stato), evidenze in `_evidenze()` di `routers/attivita.py`
   (date degli import/dati: corrispettivi per `data_documento`, `rt_chiusure`, incassi MMS/BON, snapshot Revenue per
