@@ -1304,6 +1304,44 @@ dell'attività `credito_iva`).
   **portata a 24.000 €** (scelta dell'utente), copertura F24 2027 da 60.404 € a 27.138 €. A gennaio: saldo al 31/12 di
   quei due conti; alla dichiarazione azzerare la riga del residuo (già compreso nel credito nuovo).
 
+### Documenti fiscali in PDF (02/12/2026, v4.41.0) — passo 1 di 2
+Richiesta dell'utente: caricare i PDF fiscali **da HotelOS** (non da Claude Code) e farli elaborare senza aprire Code.
+Scelta (dell'utente, su proposta): **lettori nel backend, nessuna API esterna** (dati fiscali non escono dal server,
+nessun costo, risultato ripetibile). Scartati: Claude via API Anthropic (costo, dati fuori, non deterministico) e un
+pulsante che lancia Claude Code sul server (rischio di sicurezza).
+- Scheda **Tesoreria → Documenti fiscali** (`TabDocumentiFiscali.jsx`, `?tab=documenti`): DropZone multipla → lettura
+  → «Da confermare» con la colonna «Cosa succede» (prima → dopo) → **Conferma** = dati inseriti, `genera_impegni` +
+  `sincronizza_piani` + `abbina_impegni`, attività dello scadenziario spuntata, PDF spostato in archivio con nome
+  leggibile. Archivio = registro (esito JSON: righe prima/dopo, nota, attività spuntate). Archiviati non eliminabili.
+- Lettore `services/tesoreria_documenti_parser.py` (pdfplumber): IVA → VL33 (controllo VL39 = VL33 − VL37), Redditi
+  SC → RN17 (controllo RN17 = RN9 − RN16; il cassetto scarica **un PDF per quadro**: gli altri quadri e il
+  frontespizio si archiviano senza dati), IRAP → IR21 (titolo «IRAP» in immagine: riconosciuta dai quadri `I*`;
+  impaginazione attesa "IR21 Totale imposta 4.719 / determinata nei quadri ,00" e IR26 ≤ IR21), TARI → lettore
+  esistente. Soggetto diverso da KM DI MARE → non sicuro. Provato sui PDF reali di `uploads/tesoreria_campioni/fisco`:
+  valori uguali a quelli inseriti a mano (IRES 2024 4.143, IRAP 2024 4.719, VL33 54.435 e 57.266); l'avviso TARI di
+  acconto è una scansione → da verificare.
+- **Doppioni**: `firma` = sha256 del testo senza la riga "Data: … Ore: …" che il cassetto mette a ogni scaricamento
+  (UNIQUE). Due scaricamenti dello stesso quadro hanno file diversi ma stessa firma.
+- **Da verificare** (non riconosciuto, scansione, controllo non riuscito): niente in automatico; avviso con le
+  istruzioni → **skill `/documenti-fiscali`** (`.claude/skills/documenti-fiscali/SKILL.md`, in git con l'eccezione
+  `!.claude/skills/` del `.gitignore`): Claude legge, mostra, e dopo l'ok chiama `imposta_lettura()` → il documento
+  passa a «Da confermare» con nota «Letto da Claude»; **la conferma resta all'utente in HotelOS**.
+- Regole della proposta (`proposta()` in `routers/tesoreria_documenti.py`):
+  - IRES/IRAP: `imposte[ires|irap][anno]` = valore letto (uguale → solo archivio).
+  - IVA anno X: solo se X+1 ≥ anno in corso e il residuo del credito **non** è stato aggiornato dopo la
+    presentazione (`credito_iva_aggiornamenti`), altrimenti "già considerata". Crediti nuovi = righe con
+    `disponibile_dal` ≥ 1/1/(X+2) + {VL33, intero dal presentazione + 10 giorni, 5.000 € dal 1/1/(X+1)}: il VL33
+    comprende già il residuo dell'anno prima. Scritto con `scrivi_parametri()` (non registra un aggiornamento del
+    residuo, che resta l'attività mensile `credito_iva`).
+  - Dichiarazione dello stesso tipo/anno/quadro presentata dopo e già archiviata → "superata", solo archivio.
+  - TARI: `applica_avviso_tari()` (estratta da `conferma_tari`); avviso già negli Impegni → solo archivio.
+  - Attività: `dich_iva` con l'IVA, `redditi` quando sono archiviati **sia** il quadro RN **sia** l'IRAP dell'anno,
+    `tari_acconto`/`tari_conguaglio` con l'avviso. Note e link delle attività ora puntano a `?tab=documenti`.
+- Tabella `tesoreria_documenti_fiscali` (migrazione `tes022_2026`), file in `uploads/tesoreria/documenti_fiscali/`
+  (`da_elaborare/`, `dichiarazioni/<modello>/`, `tari/<anno>/`, `altri/<anno>/`): stessa cartella del backend, ACL già a posto.
+- **Passo 2 (da fare, serve l'ok)**: quietanze F24, avviso in Home, import dei ~95 PDF di
+  `uploads/tesoreria_campioni/fisco` dalla nuova scheda (prova senza scrivere prima, poi riorganizzazione).
+
 ### Da fare più avanti (idee approvate dall'utente, non ancora pianificate)
 - **Ritmo di incasso da più anni** (03/11/2026): oggi entrate e caparre della previsione usano un solo anno di
   riferimento (`anno_riferimento()`, il più recente). ⚠️ Per l'utente i dati affidabili partono dalla **stagione 2026**
@@ -1346,6 +1384,10 @@ esistenti, mai query duplicate sulle loro tabelle.
   da intestazioni + righe) usata dagli export di Movimenti e Consuntivo.
 
 ### Diario sessioni
+- **02/12/2026** — Documenti fiscali in PDF, passo 1 (v4.41.0): scheda Tesoreria → Documenti fiscali, lettori
+  IVA/Redditi SC/IRAP/TARI, archivio-registro, skill `/documenti-fiscali` per i da verificare. Migrazione
+  `tes022_2026` applicata. Serve il riavvio del backend. Prossimo: passo 2 (F24, avviso in Home, import storico).
+  Fase 4: C 39 abbinamenti su 21 fornitori (soglia 60/10), D 2 previsioni salvate (05/11, 02/12): non ancora.
 - **27/10/2026** — aggiunta la specifica `prompt_hotelos_tesoreria.md` e questa sezione. Nessun
   codice scritto. Prossimo passo: strategia della Fase 1 da presentare e far approvare.
 - **27/10/2026 (2)** — **Strategia Fase 1 presentata, NON ancora approvata** (utente uscito prima di

@@ -78,6 +78,16 @@ def leggi_parametri(db: Session) -> dict:
     return parametri
 
 
+def scrivi_parametri(db: Session, parametri: dict) -> None:
+    """Scrive i dati fiscali così come sono (senza commit). Chi cambia il residuo del credito IVA a mano passa da
+    `put_parametri`, che registra anche la data dell'aggiornamento."""
+    riga = db.query(AppConfig).filter(AppConfig.key == CHIAVE_PARAMETRI).first()
+    if riga:
+        riga.value = json.dumps(parametri)
+    else:
+        db.add(AppConfig(key=CHIAVE_PARAMETRI, value=json.dumps(parametri)))
+
+
 def _dec(v) -> Decimal:
     return Decimal(str(v))
 
@@ -278,11 +288,7 @@ def put_parametri(corpo: dict, db: Session = Depends(get_db), _=Depends(puo_modi
         parametri["credito_iva_aggiornamenti"] = storico[-MAX_AGGIORNAMENTI_CREDITO:]
     else:
         parametri["credito_iva_aggiornamenti"] = prima["credito_iva_aggiornamenti"]
-    riga = db.query(AppConfig).filter(AppConfig.key == CHIAVE_PARAMETRI).first()
-    if riga:
-        riga.value = json.dumps(parametri)
-    else:
-        db.add(AppConfig(key=CHIAVE_PARAMETRI, value=json.dumps(parametri)))
+    scrivi_parametri(db, parametri)
     db.commit()
     return parametri
 
@@ -403,6 +409,30 @@ def _leggi_avviso_o_400(contenuto: bytes):
         raise HTTPException(400, str(e))
 
 
+def applica_avviso_tari(db: Session, avviso, fase: str, utente_id: Optional[int]) -> list:
+    """L'avviso sostituisce la stima della stessa fase e un eventuale avviso precedente non ancora pagato. Senza
+    commit né ricalcolo del credito. Restituisce gli impegni creati."""
+    prefisso = f"tari:{avviso.anno}:{fase}"
+    db.query(TesoreriaImpegno).filter(TesoreriaImpegno.codice.like(f"{prefisso}%"),
+                                      TesoreriaImpegno.stato != "pagato").delete(synchronize_session=False)
+    pagati = {c for (c,) in db.query(TesoreriaImpegno.codice).filter(TesoreriaImpegno.codice.like(f"{prefisso}%"))}
+    creati = []
+    for n, r in enumerate(avviso.rate, start=1):
+        codice = f"{prefisso}:{n}"
+        if codice in pagati:
+            continue
+        i = TesoreriaImpegno(
+            codice=codice, tipo="tari", fonte="avviso", competenza=str(avviso.anno),
+            descrizione=f"TARI {avviso.anno} {fase} (avviso {avviso.numero})", data_scadenza=r.scadenza,
+            importo_stimato=r.importo, importo_confermato=r.importo, base_stima=f"Avviso n. {avviso.numero}",
+            compensabile=False, stato="confermato", utente_id=utente_id,
+        )
+        db.add(i)
+        creati.append(i)
+    db.flush()
+    return creati
+
+
 @router.post("/impegni/tari/anteprima")
 async def anteprima_tari(file: UploadFile = File(...), _=Depends(puo_importare)):
     contenuto = await file.read()
@@ -437,26 +467,7 @@ def conferma_tari(corpo: ConfermaTari, db: Session = Depends(get_db), utente: Us
     cartella = storage_dir() / "tari" / str(avviso.anno)
     cartella.mkdir(parents=True, exist_ok=True)
     (cartella / f"{avviso.numero}_{meta['nome_file']}").write_bytes(contenuto)
-
-    # L'avviso sostituisce la stima della stessa fase e un eventuale avviso precedente non ancora pagato
-    prefisso = f"tari:{avviso.anno}:{fase}"
-    db.query(TesoreriaImpegno).filter(TesoreriaImpegno.codice.like(f"{prefisso}%"),
-                                      TesoreriaImpegno.stato != "pagato").delete(synchronize_session=False)
-    pagati = {c for (c,) in db.query(TesoreriaImpegno.codice).filter(TesoreriaImpegno.codice.like(f"{prefisso}%"))}
-    creati = []
-    for n, r in enumerate(avviso.rate, start=1):
-        codice = f"{prefisso}:{n}"
-        if codice in pagati:
-            continue
-        i = TesoreriaImpegno(
-            codice=codice, tipo="tari", fonte="avviso", competenza=str(avviso.anno),
-            descrizione=f"TARI {avviso.anno} {fase} (avviso {avviso.numero})", data_scadenza=r.scadenza,
-            importo_stimato=r.importo, importo_confermato=r.importo, base_stima=f"Avviso n. {avviso.numero}",
-            compensabile=False, stato="confermato", utente_id=getattr(utente, "id", None),
-        )
-        db.add(i)
-        creati.append(i)
-    db.flush()
+    creati = applica_avviso_tari(db, avviso, fase, getattr(utente, "id", None))
     ricalcola_credito(db, date.today())
     db.commit()
     shutil.rmtree(d, ignore_errors=True)

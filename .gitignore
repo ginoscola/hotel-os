@@ -1,5 +1,6 @@
 # ── Claude Code (memoria conversazioni) ──
-.claude/
+.claude/*
+!.claude/skills/
 
 # ── Credenziali e configurazione locale ──
 backend/.env

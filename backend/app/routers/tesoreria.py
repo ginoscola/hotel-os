@@ -14,6 +14,7 @@
 - tesoreria_caparre.py    → caparre per mese di arrivo: riepilogo, coda di revisione, correzione (Fase 4a)
 - tesoreria_fatture.py    → fatture ricevute (ZIP AdE): import, elenco con stato, da registrare (Fase 5)
 - tesoreria_iva.py        → IVA mese per mese da Corrispettivi e fatture SDI (Fase 5)
+- tesoreria_documenti.py  → documenti fiscali in PDF: lettura, conferma, archivio (v4.41.0)
 Costanti e helper comuni in tesoreria_shared.py (permessi per modulo, classificazione).
 """
 
@@ -22,7 +23,7 @@ from fastapi import APIRouter
 from app.routers import (
     tesoreria_config, tesoreria_import, tesoreria_kpi, tesoreria_movimenti, tesoreria_report, tesoreria_scadenzario,
     tesoreria_abbinamenti, tesoreria_impegni, tesoreria_piani, tesoreria_previsione, tesoreria_scadenzario_report, tesoreria_caparre,
-    tesoreria_fatture, tesoreria_iva,
+    tesoreria_fatture, tesoreria_iva, tesoreria_documenti,
 )
 
 router = APIRouter(prefix="/tesoreria", tags=["tesoreria"])
@@ -40,3 +41,4 @@ router.include_router(tesoreria_previsione.router)
 router.include_router(tesoreria_caparre.router)
 router.include_router(tesoreria_fatture.router)
 router.include_router(tesoreria_iva.router)
+router.include_router(tesoreria_documenti.router)

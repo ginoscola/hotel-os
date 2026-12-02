@@ -136,32 +136,31 @@ CATALOGO = [
                   "verifica: conto 415.00011 Erario c/IVA (se in attività) + 212.00001 IVA su acquisti. «Salva» aggiorna "
                   "da solo le scadenze."),
     Attivita("dich_iva", "Dichiarazione IVA {anno} (anno {prima}): credito IVA", "Tesoreria", "annuale", giorno=30,
-             mese=4, automatica=False, link="/admin?s=tes-fiscale",
+             mese=4, automatica=False, link="/tesoreria?tab=documenti",
              nota="Dove: cassetto fiscale AdE → Dichiarazioni fiscali → modello «IVA {anno}», presentato nel {anno} "
-                  "per l'anno d'imposta {prima} (se c'è, anche l'integrativa: vale l'ultima). Cosa serve: il credito "
-                  "IVA annuo, quadro VL, rigo VL33. Dove va: Admin → Tesoreria → Dati fiscali, crediti IVA (oltre "
-                  "5.000 € si usa in F24 solo dopo la presentazione). Il credito della dichiarazione comprende già il "
-                  "residuo dell'anno prima non usato: quella riga va azzerata o tolta, altrimenti conta due volte. In "
-                  "alternativa: PDF in "
-                  "uploads/tesoreria_campioni/fisco e lo inserisce Claude."),
+                  "per l'anno d'imposta {prima} (se c'è, anche l'integrativa: vale l'ultima). Dove va: Tesoreria → "
+                  "Documenti fiscali, caricando il PDF: HotelOS legge il credito (rigo VL33), propone come cambiano i "
+                  "crediti IVA e con «Conferma» li inserisce, archivia il PDF e spunta questa attività. Documento "
+                  "non riconosciuto: in Claude Code scrivere /documenti-fiscali."),
     Attivita("tari_acconto", "Avviso TARI {anno} di acconto", "Tesoreria", "annuale", giorno=31, mese=5,
-             automatica=False, link="/tesoreria?tab=impegni",
+             automatica=False, link="/tesoreria?tab=documenti",
              nota="Arriva per PEC dal Comune di Gabicce Mare verso maggio: acconto = 75% dell'anno prima, rate 30/6 "
-                  "e 30/9. Dove va: Tesoreria → Impegni → avviso TARI, caricando il PDF della PEC."),
+                  "e 30/9. Dove va: Tesoreria → Documenti fiscali (o Impegni → avviso TARI), caricando il PDF della PEC."),
     Attivita("advertising", "Piano advertising della stagione successiva", "Tesoreria", "annuale", giorno=30, mese=9,
              automatica=False, link="/admin?s=tes-advertising"),
     Attivita("redditi", "Dichiarazioni Redditi SC e IRAP {anno} (anno {prima}): IRES e IRAP", "Tesoreria",
-             "annuale", giorno=31, mese=10, automatica=False, link="/admin?s=tes-fiscale",
+             "annuale", giorno=31, mese=10, automatica=False, link="/tesoreria?tab=documenti",
              nota="Dove: cassetto fiscale AdE → Dichiarazioni fiscali → modelli «Redditi Società di capitali (SC) "
                   "{anno}» e «IRAP {anno}», presentati nel {anno} per l'anno d'imposta {prima} (lo studio li invia "
-                  "entro il 31/10: se non ci sono ancora, chiederli allo studio). Cosa serve: dalla Redditi SC l'IRES "
-                  "dovuta e gli acconti versati (quadro RN), dall'IRAP l'imposta dovuta (quadro IR). Servono a "
-                  "calcolare il 2° acconto di novembre e saldo e acconti dell'anno dopo. Dove va: Admin → Tesoreria "
-                  "→ Dati fiscali. In alternativa: PDF in uploads/tesoreria_campioni/fisco e li inserisce Claude."),
+                  "entro il 31/10: se non ci sono ancora, chiederli allo studio). Dove va: Tesoreria → Documenti "
+                  "fiscali, caricando i PDF (della Redditi basta il quadro RN, vanno bene anche tutti i quadri): "
+                  "HotelOS legge IRES (RN17) e IRAP (IR21), con «Conferma» le inserisce nei Dati fiscali, ricalcola "
+                  "acconti e saldo, archivia i PDF e spunta questa attività quando ci sono entrambe. Documento non "
+                  "riconosciuto: in Claude Code scrivere /documenti-fiscali."),
     Attivita("tari_conguaglio", "Avviso TARI {anno} di conguaglio", "Tesoreria", "annuale", giorno=31, mese=10,
-             automatica=False, link="/tesoreria?tab=impegni",
+             automatica=False, link="/tesoreria?tab=documenti",
              nota="Arriva per PEC dal Comune di Gabicce Mare verso fine ottobre: tariffe definitive, rata unica entro "
-                  "il 1° dicembre. Dove va: Tesoreria → Impegni → avviso TARI, caricando il PDF della PEC."),
+                  "il 1° dicembre. Dove va: Tesoreria → Documenti fiscali (o Impegni → avviso TARI), caricando il PDF della PEC."),
     Attivita("interventi", "Interventi dell'inverno: importi e rate", "Tesoreria", "annuale", giorno=31, mese=10,
              automatica=False, link="/admin?s=tes-interventi"),
     Attivita("stagioni", "Stagioni operative dell'anno dopo", "Admin", "annuale", giorno=30, mese=11,

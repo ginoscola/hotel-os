@@ -1,11 +1,12 @@
 // Modulo Tesoreria — flusso di cassa di KM di Mare S.r.l.: posizione attuale, consuntivo,
 // movimenti bancari, scadenzario fornitori (Passcom ↔ banca), fatture ricevute dallo SDI, import di estratti conto,
-// scadenzario e ZIP delle fatture.
+// scadenzario e ZIP delle fatture, documenti fiscali in PDF (dichiarazioni, avvisi TARI).
 // Configurazione in Admin → Tesoreria.
 import { useState } from 'react'
 import { PageHeader, SegmentedControl, Tabs } from '../components/ui'
 import TabCaparre from './tesoreria/TabCaparre.jsx'
 import TabConsuntivo from './tesoreria/TabConsuntivo.jsx'
+import TabDocumentiFiscali from './tesoreria/TabDocumentiFiscali.jsx'
 import TabFatture from './tesoreria/TabFatture.jsx'
 import TabImpegni from './tesoreria/TabImpegni.jsx'
 import TabImport from './tesoreria/TabImport.jsx'
@@ -30,6 +31,7 @@ const TABS = [
   { id: 'scadenzario', label: 'Scadenzario' },
   { id: 'fatture', label: 'Fatture' },
   { id: 'import', label: 'Import e saldi' },
+  { id: 'documenti', label: 'Documenti fiscali' },
 ]
 
 export default function Tesoreria() {
@@ -79,6 +81,7 @@ export default function Tesoreria() {
       {tab === 'scadenzario' && <TabScadenzario key={versione} permessi={permessi} onVaiA={vaiA} />}
       {tab === 'fatture' && <TabFatture key={versione} permessi={permessi} onVaiA={vaiA} />}
       {tab === 'import' && <TabImport conti={conti} permessi={permessi} onCambio={datiCambiati} />}
+      {tab === 'documenti' && <TabDocumentiFiscali key={versione} permessi={permessi} />}
     </div>
   )
 }

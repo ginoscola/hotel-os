@@ -619,3 +619,28 @@ class TesoreriaFornitorePiva(Base):
     codice_fornitore = Column(String(20), nullable=False, index=True)
     fornitore        = Column(String(200), nullable=False)
     updated_at       = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class TesoreriaDocumentoFiscale(Base):
+    """Documento fiscale caricato in PDF (dichiarazioni IVA/Redditi SC/IRAP, avvisi TARI): letto, confermato e
+    archiviato con l'esito (registro). Stati: da_confermare (letto con certezza), da_verificare (non riconosciuto o
+    lettura non sicura → Claude, skill /documenti-fiscali), archiviato."""
+    __tablename__ = "tesoreria_documenti_fiscali"
+
+    id                 = Column(Integer, primary_key=True, autoincrement=True)
+    nome_file          = Column(String(255), nullable=False)
+    percorso           = Column(String(500), nullable=False)        # relativo a storage_dir()
+    sha256             = Column(String(64), nullable=False)
+    firma              = Column(String(64), nullable=False, unique=True)   # testo senza la riga dello scaricamento
+    tipo               = Column(String(20), nullable=False)           # iva | redditi_sc | irap | tari | sconosciuto
+    descrizione        = Column(String(255), nullable=False)
+    anno_imposta       = Column(Integer, nullable=True)
+    data_presentazione = Column(Date, nullable=True)
+    quadro             = Column(String(20), nullable=True)
+    valori             = Column(JSON, nullable=True)
+    stato              = Column(String(20), nullable=False)
+    motivo             = Column(Text, nullable=True)                 # perché è da verificare
+    esito              = Column(JSON, nullable=True)                 # cosa è stato inserito: [{campo, prima, dopo}], note
+    utente_id          = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at         = Column(DateTime(timezone=True), server_default=func.now())
+    archiviato_at      = Column(DateTime(timezone=True), nullable=True)
