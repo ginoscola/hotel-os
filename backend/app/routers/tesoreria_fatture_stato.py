@@ -23,7 +23,7 @@ from app.models.tesoreria import (
 from app.services.tesoreria_abbinamento import forza_nome
 from app.services.tesoreria_fatture import (
     PREFISSO_CHIAVE, STATI_DEBITO, compensa_note, da_abbinare, data_ricevuta, giorni_abituali, impronta_da_chiave,
-    indice_passcom, limite_da_registrare, rate_da_pagare, stato_fattura, trova_in_passcom,
+    importo_dovuto, indice_passcom, limite_da_registrare, rate_da_pagare, stato_fattura, trova_in_passcom,
 )
 
 CAMPI_ELENCO = (
@@ -97,6 +97,19 @@ def aggiorna_fornitori_piva(db: Session, ctx: Optional[dict] = None) -> int:
             n += 1
     db.flush()
     return n
+
+
+def importi_da_fatture(db: Session, ctx: Optional[dict] = None) -> dict:
+    """{chiave scadenza Passcom: {dovuto, fattura}} per le scadenze con importo da pagare nella fattura elettronica
+    più basso di quello registrato in Passcom (regola in `importo_dovuto()`)."""
+    ctx = ctx or _contesto(db)
+    fatture = {f.id: f for f in ctx["fatture"]}
+    out = {}
+    for fid, trovate in ctx["in_passcom"].items():
+        dovuto = importo_dovuto(fatture[fid], trovate)
+        if dovuto is not None:
+            out[trovate[0].chiave] = {"dovuto": dovuto, "fattura": fatture[fid].numero}
+    return out
 
 
 def _codice(f, codici: dict) -> str:

@@ -1363,6 +1363,25 @@ import delle quietanze nei dati; pagamenti abbinati dalla banca, residuo credito
 - **Da fare (utente)**: caricare i PDF dalla scheda e «Conferma tutti»; poi svuotare `uploads/tesoreria_campioni/fisco`
   (i file restano archiviati in `uploads/tesoreria/documenti_fiscali/`).
 
+### Scadenzario: importo della fattura elettronica quando è più basso di Passcom (03/12/2026, v4.42.1)
+Segnalato dall'utente: Sky 351697231 del 01/04/2026 risultava scaduta per 604,12 €. Totale del documento 724,68 €, ma
+nella fattura c'è una sola rata (`DatiPagamento`) da **120,56 €** (il resto lo scala Sky), pagata con SDD il 28/04 e
+registrata dallo studio come pareggio; Passcom però ha la scadenza al totale del documento.
+- Regola pura `services/tesoreria_fatture.importo_dovuto(fattura, scadenze_passcom)`: se la fattura collegata (stesso
+  collegamento della Fase 5, `trova_in_passcom`) ha **una sola** scadenza Passcom e la somma delle rate del file, tutte
+  valorizzate, è **minore** dell'importo Passcom (oltre il centesimo), vale quella. Mai per note di credito o
+  autofatture, mai per alzare Passcom, mai con più scadenze Passcom per la stessa fattura.
+- `routers/tesoreria_fatture_stato.importi_da_fatture(db)` → `{chiave: {dovuto, fattura}}`, usato da `stato_scadenze()`
+  **prima** di `compensa_pareggi()`: `importo` = dovuto, nuovi campi `importo_passcom`, `non_dovuto`, `fattura_xml`;
+  totale `non_dovuto` e `non_dovuto` per fornitore. Dovuto zero → `compensata`. Previsione, Piani e KPI ricevono già
+  il dovuto vero (leggono `aperto`/`importo`).
+- Scheda Scadenzario: sotto l'importo "Passcom …" quando è diverso; vista Da segnalare con la card "Importo in Passcom
+  più alto della fattura elettronica"; l'export da segnalare aggiunge queste righe con il motivo.
+- **Dati reali**: 4 fatture su 1.052 collegate. Sky (604,12 €) e 3 Adriagelo con rate 52,40 € sotto il totale: i
+  pareggi dello studio (3.662,52 €) erano uguali **al centesimo** alle rate, e i 157,20 € di differenza risultavano come
+  falso scaduto sulla Ri.Ba. 3386. Non dovuto da segnalare: 761,32 €. Stato da 0,17 a 0,34 s.
+- Test: 2 in `test_tesoreria_fatture_api.py` (regola pura + caso Sky con pareggio ed export).
+
 ### Da fare più avanti (idee approvate dall'utente, non ancora pianificate)
 - **Ritmo di incasso da più anni** (03/11/2026): oggi entrate e caparre della previsione usano un solo anno di
   riferimento (`anno_riferimento()`, il più recente). ⚠️ Per l'utente i dati affidabili partono dalla **stagione 2026**
@@ -1405,6 +1424,9 @@ esistenti, mai query duplicate sulle loro tabelle.
   da intestazioni + righe) usata dagli export di Movimenti e Consuntivo.
 
 ### Diario sessioni
+- **03/12/2026** — Scaduti segnalati dall'utente come pagati. Bagni Peppo ft 7 (11/08, 4.270 €): nessun pagamento in
+  banca (pagate ft 4 e ft 10, saltata la 7), lasciata com'è. Sky 351697231: importo della fattura elettronica più basso
+  di Passcom → regola `importo_dovuto()` (v4.42.1, sezione sopra).
 - **02/12/2026 (2)** — Passo 2 dei documenti fiscali (v4.42.0): quietanze F24 e F23 lette e solo archiviate (scelta
   dell'utente), avviso in Home. Serve riavvio backend + build. Prossimo: import dei PDF storici dalla scheda da parte
   dell'utente, poi pulizia della cartella campioni. Fase 4 C/D: dati ancora insufficienti.

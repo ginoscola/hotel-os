@@ -3,7 +3,8 @@
 // più vecchie: ogni riga ha `aperto` (da pagare) e `da_segnalare` (pagata ma non registrata). Viste: per settimana
 // (con selezione multipla e "Segna pagate"), abbinamenti da confermare, da segnalare allo studio (pagate in
 // banca o a mano ma ancora aperte in Passcom, con export), per fornitore (dettaglio con pagamenti in banca e
-// abbinamento manuale), residui degli anni precedenti.
+// abbinamento manuale), residui degli anni precedenti. Se la fattura elettronica chiede meno di quanto registrato in
+// Passcom, `importo` è quello della fattura e `non_dovuto` la differenza (da segnalare allo studio).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import api from '../../api/client.js'
 import { ExportMenu } from '../../components/ExportMenu.jsx'
@@ -57,6 +58,11 @@ function lunedi(iso) {
 
 function documento(r) {
   return `${r.tipo_documento || ''} ${r.numero_documento || ''}`.trim() || '—'
+}
+
+function titoloNonDovuto(r) {
+  return `In Passcom ${formatEuro(r.importo_passcom)}, la fattura elettronica ${r.fattura_xml} chiede ${formatEuro(r.importo)}: `
+    + `${formatEuro(r.non_dovuto)} non dovuti, da segnalare allo studio`
 }
 
 // ── Segna pagate a mano ──────────────────────────────────────────────────────
@@ -129,7 +135,10 @@ function TabellaScadenze({ righe, selezione, onSeleziona, mostraFornitore = true
             <Td title={r.descrizione || undefined}>{documento(r)}</Td>
             <Td muted>{formatData(r.data_documento)}</Td>
             <Td muted>{r.tipo_pagamento}</Td>
-            <Td num><Importo v={r.importo} /></Td>
+            <Td num title={r.non_dovuto > 0 ? titoloNonDovuto(r) : undefined}>
+              <Importo v={r.importo} />
+              {r.non_dovuto > 0 && <div className="ui-text-muted" style={{ fontSize: 11 }}>Passcom {formatEuro(r.importo_passcom)}</div>}
+            </Td>
             <Td num title={r.compensato ? `${formatEuro(r.compensato)} coperti dai pareggi di Passcom` : undefined}>
               {['aperta', 'scaduta', 'da_confermare', 'residuo'].includes(r.stato) ? <Importo v={r.aperto} /> : '—'}
             </Td>
@@ -364,7 +373,10 @@ function VistaSegnalare({ dati, filtri, onFornitore }) {
     for (const r of righe) g.set(r.fornitore, (g.get(r.fornitore) || 0) + r.da_segnalare)
     return [...g.entries()].sort((a, b) => b[1] - a[1])
   }, [righe])
+  const diverse = dati.scadenze.filter(r => r.non_dovuto > 0)
+    .sort((a, b) => a.fornitore.localeCompare(b.fornitore) || a.data_scadenza.localeCompare(b.data_scadenza))
   return (
+    <>
     <Card title={`Pagate ma ancora aperte in Passcom — ${righe.length} scadenze, ${formatEuro(righe.reduce((s, r) => s + r.da_segnalare, 0))}`}
       actions={<ExportMenu nome="scadenze_da_registrare" url={`/tesoreria/scadenzario/da-segnalare/export?${queryString({
         scadenza_da: filtri.da, scadenza_a: filtri.a, modalita: filtri.modalita, fornitore: filtri.fornitore.trim() })}`} />}>
@@ -376,6 +388,41 @@ function VistaSegnalare({ dati, filtri, onFornitore }) {
       {righe.length === 0 ? <StatoVuoto>Niente da segnalare.</StatoVuoto>
         : <TabellaScadenze righe={righe} onFornitore={onFornitore} maxHeight="60vh" />}
     </Card>
+    {diverse.length > 0 && (
+      <Card title={`Importo in Passcom più alto della fattura elettronica — ${diverse.length} scadenze, ${formatEuro(diverse.reduce((s, r) => s + r.non_dovuto, 0))} non dovuti`}
+        style={{ marginTop: 16 }}>
+        <p className="ui-text-muted" style={{ marginBottom: 8 }}>
+          Lo studio ha registrato il totale del documento, ma la fattura chiede di pagare meno (il fornitore ha scalato
+          un credito o un acconto): qui conta solo l'importo della fattura, la differenza va segnalata perché la chiuda.
+          Sono comprese nell'export qui sopra.
+        </p>
+        <Table compact>
+          <thead>
+            <tr>
+              <Th>Fornitore</Th><Th>Fattura</Th><Th>Data doc.</Th><Th>Scadenza</Th><Th num>In Passcom</Th>
+              <Th num>Da fattura</Th><Th num tot>Non dovuto</Th><Th>Stato</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {diverse.map(r => (
+              <tr key={r.chiave}>
+                <Td>
+                  <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm" onClick={() => onFornitore(r.codice_fornitore)}>{r.fornitore}</button>
+                </Td>
+                <Td>{r.fattura_xml}</Td>
+                <Td muted>{formatData(r.data_documento)}</Td>
+                <Td>{formatData(r.data_scadenza)}</Td>
+                <Td num muted><Importo v={r.importo_passcom} /></Td>
+                <Td num><Importo v={r.importo} /></Td>
+                <Td num tot><Importo v={r.non_dovuto} /></Td>
+                <Td><BadgeStato stato={r.stato} /></Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </Card>
+    )}
+    </>
   )
 }
 
@@ -621,17 +668,19 @@ function riassumi(dati, scadenze) {
     da_segnalare: somma(r => ['pagata_banca', 'pagata_manuale'].includes(r.stato), 'da_segnalare'),
     da_confermare: somma(r => r.stato === 'da_confermare'),
     residui: somma(r => r.stato === 'residuo'),
+    non_dovuto: somma(r => r.non_dovuto > 0, 'non_dovuto'),
   }
   const orig = new Map(dati.fornitori.map(f => [f.codice_fornitore, f]))
   const g = new Map()
   for (const r of scadenze) {
     const o = orig.get(r.codice_fornitore)
     if (!g.has(r.codice_fornitore)) {
-      g.set(r.codice_fornitore, { ...o, n: 0, da_pagare: 0, scaduto: 0, da_segnalare: 0, n_da_confermare: 0,
+      g.set(r.codice_fornitore, { ...o, n: 0, da_pagare: 0, scaduto: 0, da_segnalare: 0, non_dovuto: 0, n_da_confermare: 0,
         residui: 0, prossima_scadenza: null })
     }
     const f = g.get(r.codice_fornitore)
     f.n += 1
+    f.non_dovuto += r.non_dovuto
     if (STATI_DA_PAGARE.includes(r.stato)) {
       f.da_pagare += r.aperto
       if (r.stato === 'aperta' && (!f.prossima_scadenza || r.data_scadenza < f.prossima_scadenza)) f.prossima_scadenza = r.data_scadenza
@@ -741,7 +790,8 @@ export default function TabScadenzario({ permessi, onVaiA }) {
         <KpiTile label="Scaduto non pagato" value={formatEuro(t.scaduto.importo)} sub={`${formatN(t.scaduto.n)} scadenze`}
           colore={t.scaduto.importo > 0 ? colors.danger : undefined} />
         <KpiTile label="Pagato, da segnalare allo studio" value={formatEuro(t.da_segnalare.importo)}
-          sub={`${formatN(t.da_segnalare.n)} scadenze`} />
+          sub={`${formatN(t.da_segnalare.n)} scadenze`
+            + (t.non_dovuto?.importo > 0 ? ` · + ${formatEuro(t.non_dovuto.importo)} non dovuti` : '')} />
         <KpiTile label="Da confermare" value={formatN(t.da_confermare.n)} sub={formatEuro(t.da_confermare.importo)}
           colore={t.da_confermare.n > 0 ? colors.warning : undefined} />
         <KpiTile label="Aperto per Passcom" value={formatEuro(t.aperto_passcom)}

@@ -8,6 +8,10 @@ va nella lista da segnalare, lo studio lo registra con l'estratto), `da_conferma
 precedenti, da verificare con lo studio), `scaduta`, `aperta`. Poi `compensa_pareggi()` distribuisce i
 pareggi del fornitore: le righe coperte per intero diventano `compensata` (`stato_originale` dice cosa
 erano), le altre hanno `aperto` (da pagare) o `da_segnalare` (pagata ma non ancora registrata dallo studio).
+
+Importo: quello di Passcom, salvo che la fattura elettronica collegata chieda meno (`importo_dovuto()`): allora
+`importo` = dovuto secondo la fattura, `importo_passcom` = registrato dallo studio, `non_dovuto` = differenza (da
+segnalare allo studio perché la chiuda). Così una scadenza pagata per l'importo della fattura non resta scaduta.
 """
 
 from collections import defaultdict
@@ -25,9 +29,11 @@ from app.models.tesoreria import (
 )
 from app.routers.corrispettivi_documenti import _risposta_tabella
 from app.routers.tesoreria_abbinamenti import _abbinamenti_json, _alias, _uscite_pagamento, fornitori_carta, fotografia_corrente
+from app.routers.tesoreria_fatture_stato import importi_da_fatture
 from app.routers.tesoreria_shared import cella_data, cella_importo, euro, puo_vedere
 from app.services.tesoreria_abbinamento import forza_nome
 from app.services.tesoreria_scadenzario import compensa_pareggi, e_residuo, per_fornitore, riepilogo
+from app.utils.locale_it import formatta_euro_it
 
 router = APIRouter()
 
@@ -66,6 +72,7 @@ def stato_scadenze(db: Session, oggi: Optional[date] = None) -> dict:
     pagamenti = _pagamenti_per_chiave(db)
     manuali = {p.chiave: p for p in db.query(TesoreriaPagataManuale)}
     carta = fornitori_carta(db)
+    da_fattura = importi_da_fatture(db)
     fornitori = {f["codice_fornitore"]: f for f in per_fornitore(scadenze, data_foto)}
 
     righe = []
@@ -87,13 +94,16 @@ def stato_scadenze(db: Session, oggi: Optional[date] = None) -> dict:
             stato = "scaduta"
         else:
             stato = "aperta"
+        x = da_fattura.get(s.chiave)
+        importo = x["dovuto"] if x else s.importo
         data_pag = (p["data_pagamento"] if p and stato == "pagata_banca"
                     else m.data_pagamento if stato == "pagata_manuale" else None)
         righe.append({
             "chiave": s.chiave, "stato": stato, "data_scadenza": s.data_scadenza, "tipo_pagamento": s.tipo_pagamento,
             "tipo_documento": s.tipo_documento, "numero_documento": s.numero_documento,
             "data_documento": s.data_documento, "codice_fornitore": s.codice_fornitore, "fornitore": s.fornitore,
-            "importo": s.importo, "descrizione": s.descrizione,
+            "importo": importo, "importo_passcom": s.importo, "non_dovuto": s.importo - importo,
+            "fattura_xml": x["fattura"] if x else None, "descrizione": s.descrizione,
             "abbinamento_id": p["abbinamento_id"] if p else None,
             "abbinamento_stato": p["stato"] if p else None,
             "pagata_come": (ETICHETTE_REGOLA.get(p["regola"], p["regola"]) if stato == "pagata_banca"
@@ -102,6 +112,9 @@ def stato_scadenze(db: Session, oggi: Optional[date] = None) -> dict:
             "data_pagamento": data_pag, "nota_manuale": m.nota if m else None, "pareggio": s.pareggio,
         })
     compensa_pareggi(righe)
+    for r in righe:            # dovuto zero secondo la fattura (tutto scalato dal fornitore): niente da pagare
+        if r["importo"] == 0 and not r["pareggio"] and r["stato"] in (*STATI_DA_PAGARE, "residuo"):
+            r["stato_originale"], r["stato"] = r["stato"], "compensata"
 
     def somma(filtro, campo="aperto"):
         sel = [r for r in righe if filtro(r)]
@@ -121,10 +134,12 @@ def stato_scadenze(db: Session, oggi: Optional[date] = None) -> dict:
         "da_confermare": somma(lambda r: r["stato"] == "da_confermare"),
         "residui": somma(lambda r: r["stato"] == "residuo"),
         "compensate": somma(lambda r: r["stato"] == "compensata", "compensato"),
+        "non_dovuto": somma(lambda r: r["non_dovuto"] > 0, "non_dovuto"),
         "giorni_in_scadenza": GIORNI_IN_SCADENZA, "limite_residui": tot_riep["limite_residui"],
     }
 
-    per_forn = defaultdict(lambda: {"da_pagare": ZERO, "scaduto": ZERO, "da_segnalare": ZERO, "n_da_confermare": 0,
+    per_forn = defaultdict(lambda: {"da_pagare": ZERO, "scaduto": ZERO, "da_segnalare": ZERO, "non_dovuto": ZERO,
+                                    "n_da_confermare": 0,
                                     "residui": ZERO, "n": 0, "prossima_scadenza": None})
     for r in righe:
         f = per_forn[r["codice_fornitore"]]
@@ -137,6 +152,7 @@ def stato_scadenze(db: Session, oggi: Optional[date] = None) -> dict:
             f["scaduto"] += r["aperto"]
         if r["stato"] in STATI_PAGATE:
             f["da_segnalare"] += r["da_segnalare"]
+        f["non_dovuto"] += r["non_dovuto"]
         if r["stato"] == "da_confermare":
             f["n_da_confermare"] += 1
         if r["stato"] == "residuo":
@@ -255,14 +271,17 @@ def export_da_segnalare(
     db: Session = Depends(get_db),
     _=Depends(puo_vedere),
 ):
-    """Scadenze pagate (in banca o a mano) ma ancora aperte in Passcom: la lista da mandare allo studio.
+    """Scadenze pagate (in banca o a mano) ma ancora aperte in Passcom, poi quelle registrate per un importo più
+    alto di quello della fattura elettronica: la lista da mandare allo studio.
     Filtri facoltativi come nella scheda: data di scadenza, modalità di pagamento, fornitore (parte del nome)."""
     st = stato_scadenze(db)
-    pagate = [r for r in st["scadenze"] if r["stato"] in STATI_PAGATE and r["da_segnalare"] != 0
-              and (not scadenza_da or r["data_scadenza"] >= scadenza_da)
-              and (not scadenza_a or r["data_scadenza"] <= scadenza_a)
-              and (not modalita or r["tipo_pagamento"] == modalita)
-              and (not fornitore or fornitore.strip().lower() in r["fornitore"].lower())]
+    filtrate = [r for r in st["scadenze"]
+                if (not scadenza_da or r["data_scadenza"] >= scadenza_da)
+                and (not scadenza_a or r["data_scadenza"] <= scadenza_a)
+                and (not modalita or r["tipo_pagamento"] == modalita)
+                and (not fornitore or fornitore.strip().lower() in r["fornitore"].lower())]
+    pagate = [r for r in filtrate if r["stato"] in STATI_PAGATE and r["da_segnalare"] != 0]
+    diverse = sorted((r for r in filtrate if r["non_dovuto"] > 0), key=lambda r: (r["fornitore"], r["data_scadenza"]))
     per_forn = defaultdict(lambda: ZERO)
     for r in pagate:
         per_forn[r["codice_fornitore"]] += r["da_segnalare"]
@@ -273,8 +292,13 @@ def export_da_segnalare(
               f"{r['tipo_documento'] or ''} {r['numero_documento'] or ''}".strip(), cella_data(r["data_documento"]),
               cella_data(r["data_scadenza"]), cella_importo(r["da_segnalare"], formato), cella_data(r["data_pagamento"]),
               r["pagata_come"] or ""] for r in righe]
-    corpo.append(["TOTALE", "", f"{len(righe)} scadenze", "", "",
-                  cella_importo(sum((r["da_segnalare"] for r in righe), ZERO), formato), "", ""])
+    corpo += [[r["fornitore"], r["codice_fornitore"],
+               f"{r['tipo_documento'] or ''} {r['numero_documento'] or ''}".strip(), cella_data(r["data_documento"]),
+               cella_data(r["data_scadenza"]), cella_importo(r["non_dovuto"], formato), "",
+               f"Non dovuto: in Passcom {formatta_euro_it(r['importo_passcom'])}, la fattura elettronica "
+               f"{r['fattura_xml']} chiede {formatta_euro_it(r['importo'])}"] for r in diverse]
+    totale = sum((r["da_segnalare"] for r in righe), ZERO) + sum((r["non_dovuto"] for r in diverse), ZERO)
+    corpo.append(["TOTALE", "", f"{len(righe) + len(diverse)} scadenze", "", "", cella_importo(totale, formato), "", ""])
     foto = st["data_fotografia"].strftime("%d/%m/%Y") if st["data_fotografia"] else "—"
     return _risposta_tabella(
         formato, f"scadenze_da_registrare_{date.today().isoformat()}",

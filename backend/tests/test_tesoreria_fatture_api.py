@@ -27,7 +27,7 @@ from app.models.tesoreria import (  # noqa: E402
 )
 from app.routers.tesoreria_fatture_stato import stato_fatture  # noqa: E402
 from app.services.tesoreria_fatture import (  # noqa: E402
-    RataXml, compensa_note, giorni_abituali, numero_passcom, rate_da_pagare,
+    RataXml, compensa_note, giorni_abituali, importo_dovuto, numero_passcom, rate_da_pagare,
 )
 
 from tests._db import TEST_DB_URL  # noqa: E402
@@ -534,3 +534,52 @@ def test_fattura_vecchia_pagata_da_bonifico_gia_straordinario_non_tolta_due_volt
     with Sessione() as db:
         pagate = _straordinarie_pagate(db, dati_previsione(db, OGGI), date(2000, 1, 1))
     assert pagate == {(pagato.year, pagato.month): Decimal("5544.90")}
+
+
+def test_importo_dovuto_solo_se_la_fattura_chiede_meno_di_passcom():
+    def f(rate, **k):
+        k.setdefault("autofattura", False)
+        return _f(rate=[_r(i + 1, "MP19", None, v) for i, v in enumerate(rate)], **k)
+    sc = [SimpleNamespace(importo=Decimal("724.68"))]
+    assert importo_dovuto(f([Decimal("120.56")]), sc) == Decimal("120.56")       # caso Sky
+    assert importo_dovuto(f([Decimal("0.00")]), sc) == Decimal("0.00")           # tutto scalato dal fornitore
+    assert importo_dovuto(f([Decimal("724.68")]), sc) is None                     # uguale
+    assert importo_dovuto(f([Decimal("724.67")]), sc) is None                     # entro il centesimo
+    assert importo_dovuto(f([Decimal("800.00")]), sc) is None                     # mai alzare Passcom
+    assert importo_dovuto(f([Decimal("100.00"), None]), sc) is None               # rata senza importo
+    assert importo_dovuto(f([]), sc) is None                                      # nessuna rata nel file
+    assert importo_dovuto(f([Decimal("120.56")]), sc * 2) is None                 # più scadenze Passcom
+    assert importo_dovuto(f([Decimal("120.56")], nota_credito=True), sc) is None
+    assert importo_dovuto(f([Decimal("120.56")], autofattura=True), sc) is None
+
+
+def test_scadenzario_usa_importo_della_fattura_elettronica(client, Sessione, test_engine):
+    """Fattura con totale 724,68 e rata da 120,56; Passcom registra 724,68 e un pareggio da 120,56 (il pagamento
+    in banca): la scadenza è chiusa, i 604,12 restanti sono non dovuti e vanno nell'export per lo studio."""
+    reg = OGGI - timedelta(days=1)
+    doc = date(2026, 4, 1)
+    _passcom(Sessione, reg, [
+        ("601.00359", "TV SATELLITE S.R.L.", "697231", doc, "724.68", date(2026, 4, 1)),
+        ("601.00360", "ALTRO SNC", "11", doc, "50.00", date(2026, 4, 1)),
+    ])
+    with Sessione() as db:
+        imp = db.query(TesoreriaScadImport).one()
+        db.add(TesoreriaScadenza(import_id=imp.id, chiave="601.00359||2026-04-28|-120.56", data_scadenza=date(2026, 4, 28),
+                                 tipo_pagamento="*PAREGGIO*", pareggio=True, data_documento=date(2026, 4, 28),
+                                 codice_fornitore="601.00359", fornitore="TV SATELLITE S.R.L.", importo=Decimal("-120.56")))
+        db.commit()
+    _importa(client, zip_fatture([
+        ("1", doc, fattura_xml("07777777777", "Tv Satellite Srl", "351697231", doc.isoformat(), "724.68",
+                               modalita="MP19", scadenza="2026-04-28", rata="120.56")),
+        ("2", doc, fattura_xml("08888888888", "Altro Snc", "11", doc.isoformat(), "50.00", modalita="MP05", rata="50.00")),
+    ]))
+    st = client.get("/tesoreria/scadenzario/stato").json()
+    righe = {r["numero_documento"]: r for r in st["scadenze"] if not r["pareggio"]}
+    sky = righe["697231"]
+    assert (sky["stato"], sky["importo"], sky["importo_passcom"], sky["non_dovuto"], sky["aperto"], sky["fattura_xml"]) \
+        == ("compensata", 120.56, 724.68, 604.12, 0, "351697231")
+    assert righe["11"]["non_dovuto"] == 0 and righe["11"]["stato"] == "scaduta"   # importo uguale: non toccata
+    assert st["totali"]["non_dovuto"] == {"n": 1, "importo": 604.12}
+    assert st["totali"]["scaduto"]["importo"] == 50
+    e = client.get("/tesoreria/scadenzario/da-segnalare/export", params={"formato": "csv"}).content.decode("utf-8-sig")
+    assert "TV SATELLITE" in e and "Non dovuto: in Passcom 724,68 €" in e and "chiede 120,56 €" in e

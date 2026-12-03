@@ -75,6 +75,22 @@ def trova_in_passcom(fattura, indice: dict, codice_noto: Optional[str], forza_no
             or forza_nome(fattura.cedente_denominazione, s.fornitore) >= 1]
 
 
+def importo_dovuto(fattura, scadenze_passcom: list) -> Optional[Decimal]:
+    """Importo da pagare secondo la fattura elettronica quando è **minore** di quello registrato in Passcom, altrimenti
+    None. Caso reale (03/12/2026): Sky 351697231, totale 724,68 € ma una sola rata da 120,56 € (il resto scalato da Sky)
+    → Passcom teneva aperti 604,12 € mai dovuti; Adriagelo, rate 52,40 € sotto il totale, pareggi dello studio uguali
+    alle rate → 157,20 € di falso scaduto. Solo con una scadenza Passcom per la fattura (con più rate non si sa a
+    quale togliere la differenza) e con tutte le rate del file valorizzate; mai per note di credito e autofatture, mai
+    per alzare l'importo di Passcom."""
+    if fattura.nota_credito or fattura.autofattura or len(scadenze_passcom) != 1:
+        return None
+    if not fattura.rate or any(r.importo is None for r in fattura.rate):
+        return None
+    dovuto = sum((r.importo for r in fattura.rate), ZERO)
+    passcom = scadenze_passcom[0].importo
+    return dovuto if ZERO <= dovuto < passcom - Decimal("0.01") else None
+
+
 def giorni_abituali(fatture_rate) -> dict:
     """{partita IVA: giorni tipici tra data documento e scadenza} dalle rate con data delle sue fatture."""
     per_piva = defaultdict(list)
