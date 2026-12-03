@@ -23,7 +23,8 @@ from app.models.tesoreria import (
 from app.services.tesoreria_abbinamento import forza_nome
 from app.services.tesoreria_fatture import (
     PREFISSO_CHIAVE, STATI_DEBITO, compensa_note, da_abbinare, data_ricevuta, giorni_abituali, impronta_da_chiave,
-    importo_dovuto, indice_passcom, limite_da_registrare, rate_da_pagare, stato_fattura, trova_in_passcom,
+    importo_dovuto, indice_passcom, limite_da_registrare, omaggio_senza_rivalsa, rate_da_pagare, stato_fattura,
+    trova_in_passcom,
 )
 
 CAMPI_ELENCO = (
@@ -108,7 +109,8 @@ def importi_da_fatture(db: Session, ctx: Optional[dict] = None) -> dict:
     for fid, trovate in ctx["in_passcom"].items():
         dovuto = importo_dovuto(fatture[fid], trovate)
         if dovuto is not None:
-            out[trovate[0].chiave] = {"dovuto": dovuto, "fattura": fatture[fid].numero}
+            out[trovate[0].chiave] = {"dovuto": dovuto, "fattura": fatture[fid].numero,
+                                     "omaggio": omaggio_senza_rivalsa(fatture[fid])}
     return out
 
 

@@ -75,6 +75,19 @@ def trova_in_passcom(fattura, indice: dict, codice_noto: Optional[str], forza_no
             or forza_nome(fattura.cedente_denominazione, s.fornitore) >= 1]
 
 
+_NULLA_DOVUTO = re.compile(r"NULLA\s+(?:E'?|È)?\s*DOVUTO", re.I)
+_OMAGGIO_SENZA_RIVALSA = re.compile(r"OMAGGI.*SENZA\b.{0,40}RIVALSA", re.I | re.S)
+
+
+def omaggio_senza_rivalsa(f) -> bool:
+    """Cessione gratuita senza rivalsa dell'IVA: la fattura ha importi e rata (anche con IBAN), ma al fornitore non
+    si paga nulla; lo dice solo la causale. Caso reale CHS 155/OMA del 02/04/2026, 54,11 €: "SENZA OBBLIGO DI
+    RIVALSA IVA ART. 18 DPR 633/72 — NULLA E' DOVUTO AL CEDENTE". Ricerca stretta: "non … dovuto" prenderebbe le
+    condizioni di vendita di altri fornitori."""
+    causale = getattr(f, "causale", None) or ""
+    return bool(_NULLA_DOVUTO.search(causale) or _OMAGGIO_SENZA_RIVALSA.search(causale))
+
+
 def importo_dovuto(fattura, scadenze_passcom: list) -> Optional[Decimal]:
     """Importo da pagare secondo la fattura elettronica quando è **minore** di quello registrato in Passcom, altrimenti
     None. Caso reale (03/12/2026): Sky 351697231, totale 724,68 € ma una sola rata da 120,56 € (il resto scalato da Sky)
@@ -85,7 +98,9 @@ def importo_dovuto(fattura, scadenze_passcom: list) -> Optional[Decimal]:
     si sa a quale togliere la differenza); mai per note di credito e autofatture, mai per alzare l'importo di Passcom."""
     if fattura.nota_credito or fattura.autofattura or len(scadenze_passcom) != 1:
         return None
-    if fattura.rate and all(r.importo is not None for r in fattura.rate):
+    if omaggio_senza_rivalsa(fattura):
+        dovuto = ZERO
+    elif fattura.rate and all(r.importo is not None for r in fattura.rate):
         dovuto = sum((r.importo for r in fattura.rate), ZERO)
     else:
         dovuto = fattura.totale - (fattura.ritenuta or ZERO)
@@ -120,7 +135,10 @@ class RataXml:
 
 def rate_da_pagare(f, codice_fornitore: str, giorni: Optional[int]) -> list:
     """Rate di una fattura. Da pagare = Σ rate del file (al netto di ritenute, acconti...), altrimenti
-    totale − ritenuta. Senza data di scadenza: data documento + giorni abituali del fornitore (o 30)."""
+    totale − ritenuta. Senza data di scadenza: data documento + giorni abituali del fornitore (o 30). Omaggio senza
+    rivalsa IVA: nessuna rata (non è un debito)."""
+    if omaggio_senza_rivalsa(f):
+        return []
     segno = -1 if f.nota_credito else 1
     ripiego = f.data_documento + timedelta(days=giorni if giorni is not None else GIORNI_PAGAMENTO_RIPIEGO)
     rate = [r for r in f.rate if r.importo is not None]

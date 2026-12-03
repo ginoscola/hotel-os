@@ -1386,6 +1386,13 @@ registrata dallo studio come pareggio; Passcom però ha la scadenza al totale de
   del 20/03); in Passcom 1.339,50 € (l'imponibile delle merci). Senza rate nel file ora vale totale − ritenuta, come in
   `rate_da_pagare()`; sui dati reali cambia solo CHS 3031 (Gianmarco Gianni ha Passcom più basso: ignorato). Dovuto
   zero → `compensata`, badge "chiusa: fattura a zero". Non dovuto totale: 2.100,82 € su 5 scadenze.
+- **v4.42.3** (stesso giorno, segnalato dall'utente): CHS 155/OMA, 54,11 €, è un **omaggio senza rivalsa IVA**: la
+  fattura ha importi e una rata con IBAN, lo dice solo la causale ("SENZA OBBLIGO DI RIVALSA IVA ART. 18 — NULLA E'
+  DOVUTO AL CEDENTE"). `omaggio_senza_rivalsa(f)`: causale con "NULLA (E') DOVUTO" oppure "OMAGGI… SENZA … RIVALSA"
+  (ricerca stretta: "non … dovuto" prendeva le condizioni di vendita di La Ferramenta). Dovuto zero in
+  `importo_dovuto()`, nessuna rata in `rate_da_pagare()` (non è un debito né in banca né in Previsione). Campo `omaggio`
+  nello stato, badge "omaggio, nulla dovuto", motivo apposito nell'export. Sui dati reali solo la 155/OMA. Non dovuto
+  totale: 2.154,93 € su 6 scadenze; scaduto 16.093,23 € (14).
 
 ### Da fare più avanti (idee approvate dall'utente, non ancora pianificate)
 - **Ritmo di incasso da più anni** (03/11/2026): oggi entrate e caparre della previsione usano un solo anno di
@@ -1433,7 +1440,7 @@ esistenti, mai query duplicate sulle loro tabelle.
   banca (pagate ft 4 e ft 10, saltata la 7), lasciata com'è. Sky 351697231: importo della fattura elettronica più basso
   di Passcom → regola `importo_dovuto()` (v4.42.1, sezione sopra).
   CHS 3031/I a totale zero (saldo d'ordine già pagato con l'anticipo) → regola estesa alle fatture senza rate (v4.42.2).
-  CHS 155/OMA 54,11 € (bonifico, 02/04): nessun pagamento in banca, resta scaduta.
+  CHS 155/OMA 54,11 €: omaggio senza rivalsa IVA (lo dice la causale) → dovuto zero (v4.42.3).
 - **02/12/2026 (2)** — Passo 2 dei documenti fiscali (v4.42.0): quietanze F24 e F23 lette e solo archiviate (scelta
   dell'utente), avviso in Home. Serve riavvio backend + build. Prossimo: import dei PDF storici dalla scheda da parte
   dell'utente, poi pulizia della cartella campioni. Fase 4 C/D: dati ancora insufficienti.

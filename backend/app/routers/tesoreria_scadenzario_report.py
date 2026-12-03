@@ -103,7 +103,8 @@ def stato_scadenze(db: Session, oggi: Optional[date] = None) -> dict:
             "tipo_documento": s.tipo_documento, "numero_documento": s.numero_documento,
             "data_documento": s.data_documento, "codice_fornitore": s.codice_fornitore, "fornitore": s.fornitore,
             "importo": importo, "importo_passcom": s.importo, "non_dovuto": s.importo - importo,
-            "fattura_xml": x["fattura"] if x else None, "descrizione": s.descrizione,
+            "fattura_xml": x["fattura"] if x else None,
+            "omaggio": bool(x and x["omaggio"]), "descrizione": s.descrizione,
             "abbinamento_id": p["abbinamento_id"] if p else None,
             "abbinamento_stato": p["stato"] if p else None,
             "pagata_come": (ETICHETTE_REGOLA.get(p["regola"], p["regola"]) if stato == "pagata_banca"
@@ -295,6 +296,8 @@ def export_da_segnalare(
     corpo += [[r["fornitore"], r["codice_fornitore"],
                f"{r['tipo_documento'] or ''} {r['numero_documento'] or ''}".strip(), cella_data(r["data_documento"]),
                cella_data(r["data_scadenza"]), cella_importo(r["non_dovuto"], formato), "",
+               f"Omaggio senza rivalsa IVA (fattura elettronica {r['fattura_xml']}): nulla è dovuto al cedente"
+               if r["omaggio"] else
                f"Non dovuto: in Passcom {formatta_euro_it(r['importo_passcom'])}, la fattura elettronica "
                f"{r['fattura_xml']} chiede {formatta_euro_it(r['importo'])}"] for r in diverse]
     totale = sum((r["da_segnalare"] for r in righe), ZERO) + sum((r["non_dovuto"] for r in diverse), ZERO)

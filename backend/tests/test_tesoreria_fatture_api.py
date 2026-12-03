@@ -550,6 +550,15 @@ def test_importo_dovuto_solo_se_la_fattura_chiede_meno_di_passcom():
     assert importo_dovuto(f([Decimal("100.00"), None]), sc) is None               # totale 1.220 > Passcom
     assert importo_dovuto(f([], totale=Decimal("0.00")), sc) == Decimal("0.00")   # caso CHS: saldo d'ordine già pagato
     assert importo_dovuto(f([], totale=Decimal("724.68"), ritenuta=Decimal("100.00")), sc) == Decimal("624.68")
+    # omaggio senza rivalsa IVA (caso CHS 155/OMA): la rata c'è, ma non è dovuto nulla
+    omaggio = ("FATTURA IMMEDIATA OMAGGIO\nCESSIONE GRATUITA A TITOLO DI OMAGGIO AI SENSI DELL'ART. 2 DPR 633/72, "
+               "SENZA OBBLIGO DI RIVALSA IVA ART. 18 DPR 633/72\nNULLA E' DOVUTO AL CEDENTE")
+    assert importo_dovuto(f([Decimal("54.11")], causale=omaggio), [SimpleNamespace(importo=Decimal("54.11"))]) == 0
+    assert rate_da_pagare(f([Decimal("54.11")], causale=omaggio), "C", None) == []
+    assert importo_dovuto(f([Decimal("54.11")], causale="OMAGGIO CON RIVALSA IVA"),
+                          [SimpleNamespace(importo=Decimal("54.11"))]) is None
+    assert importo_dovuto(f([Decimal("54.11")], causale="Non si assumono responsabilità... importo dovuto"),
+                          [SimpleNamespace(importo=Decimal("54.11"))]) is None
     assert importo_dovuto(f([Decimal("120.56")]), sc * 2) is None                 # più scadenze Passcom
     assert importo_dovuto(f([Decimal("120.56")], nota_credito=True), sc) is None
     assert importo_dovuto(f([Decimal("120.56")], autofattura=True), sc) is None

@@ -46,7 +46,7 @@ const VISTE = [
 export function BadgeStato({ stato, riga }) {
   // dovuto zero secondo la fattura elettronica (es. saldo d'ordine già pagato con la fattura d'anticipo)
   if (stato === 'compensata' && riga && riga.importo === 0 && riga.non_dovuto > 0) {
-    return <Badge tono="info">chiusa: fattura a zero</Badge>
+    return <Badge tono="info">{riga.omaggio ? 'omaggio, nulla dovuto' : 'chiusa: fattura a zero'}</Badge>
   }
   const s = STATI_SCADENZA[stato] || { label: stato, tono: 'neutral' }
   return <Badge tono={s.tono}>{s.label}</Badge>
@@ -65,6 +65,7 @@ function documento(r) {
 }
 
 function titoloNonDovuto(r) {
+  if (r.omaggio) return `Omaggio senza rivalsa IVA (fattura ${r.fattura_xml}): nulla è dovuto al cedente, da segnalare allo studio`
   return `In Passcom ${formatEuro(r.importo_passcom)}, la fattura elettronica ${r.fattura_xml} chiede ${formatEuro(r.importo)}: `
     + `${formatEuro(r.non_dovuto)} non dovuti, da segnalare allo studio`
 }
