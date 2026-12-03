@@ -1381,6 +1381,11 @@ registrata dallo studio come pareggio; Passcom però ha la scadenza al totale de
   pareggi dello studio (3.662,52 €) erano uguali **al centesimo** alle rate, e i 157,20 € di differenza risultavano come
   falso scaduto sulla Ri.Ba. 3386. Non dovuto da segnalare: 761,32 €. Stato da 0,17 a 0,34 s.
 - Test: 2 in `test_tesoreria_fatture_api.py` (regola pura + caso Sky con pareggio ed export).
+- **v4.42.2** (stesso giorno, segnalato dall'utente): CHS 3031/I è una "fattura immediata" a **totale 0,00 € senza rate**
+  (merci stornate dalla riga "SALDO ORD. 2906/MO", già pagate con la fattura d'anticipo 2321/I da 7.787,27 €, bonifico
+  del 20/03); in Passcom 1.339,50 € (l'imponibile delle merci). Senza rate nel file ora vale totale − ritenuta, come in
+  `rate_da_pagare()`; sui dati reali cambia solo CHS 3031 (Gianmarco Gianni ha Passcom più basso: ignorato). Dovuto
+  zero → `compensata`, badge "chiusa: fattura a zero". Non dovuto totale: 2.100,82 € su 5 scadenze.
 
 ### Da fare più avanti (idee approvate dall'utente, non ancora pianificate)
 - **Ritmo di incasso da più anni** (03/11/2026): oggi entrate e caparre della previsione usano un solo anno di
@@ -1427,6 +1432,8 @@ esistenti, mai query duplicate sulle loro tabelle.
 - **03/12/2026** — Scaduti segnalati dall'utente come pagati. Bagni Peppo ft 7 (11/08, 4.270 €): nessun pagamento in
   banca (pagate ft 4 e ft 10, saltata la 7), lasciata com'è. Sky 351697231: importo della fattura elettronica più basso
   di Passcom → regola `importo_dovuto()` (v4.42.1, sezione sopra).
+  CHS 3031/I a totale zero (saldo d'ordine già pagato con l'anticipo) → regola estesa alle fatture senza rate (v4.42.2).
+  CHS 155/OMA 54,11 € (bonifico, 02/04): nessun pagamento in banca, resta scaduta.
 - **02/12/2026 (2)** — Passo 2 dei documenti fiscali (v4.42.0): quietanze F24 e F23 lette e solo archiviate (scelta
   dell'utente), avviso in Home. Serve riavvio backend + build. Prossimo: import dei PDF storici dalla scheda da parte
   dell'utente, poi pulizia della cartella campioni. Fase 4 C/D: dati ancora insufficienti.

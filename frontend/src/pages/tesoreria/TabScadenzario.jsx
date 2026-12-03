@@ -43,7 +43,11 @@ const VISTE = [
   { value: 'residui', label: 'Residui' },
 ]
 
-export function BadgeStato({ stato }) {
+export function BadgeStato({ stato, riga }) {
+  // dovuto zero secondo la fattura elettronica (es. saldo d'ordine già pagato con la fattura d'anticipo)
+  if (stato === 'compensata' && riga && riga.importo === 0 && riga.non_dovuto > 0) {
+    return <Badge tono="info">chiusa: fattura a zero</Badge>
+  }
   const s = STATI_SCADENZA[stato] || { label: stato, tono: 'neutral' }
   return <Badge tono={s.tono}>{s.label}</Badge>
 }
@@ -142,7 +146,7 @@ function TabellaScadenze({ righe, selezione, onSeleziona, mostraFornitore = true
             <Td num title={r.compensato ? `${formatEuro(r.compensato)} coperti dai pareggi di Passcom` : undefined}>
               {['aperta', 'scaduta', 'da_confermare', 'residuo'].includes(r.stato) ? <Importo v={r.aperto} /> : '—'}
             </Td>
-            <Td><BadgeStato stato={r.stato} /></Td>
+            <Td><BadgeStato stato={r.stato} riga={r} /></Td>
             <Td muted style={{ whiteSpace: 'nowrap' }}>
               {r.data_pagamento ? `${formatData(r.data_pagamento)} · ${r.pagata_come}` : r.pagata_come || ''}
               {r.nota_manuale ? ` (${r.nota_manuale})` : ''}
@@ -415,7 +419,7 @@ function VistaSegnalare({ dati, filtri, onFornitore }) {
                 <Td num muted><Importo v={r.importo_passcom} /></Td>
                 <Td num><Importo v={r.importo} /></Td>
                 <Td num tot><Importo v={r.non_dovuto} /></Td>
-                <Td><BadgeStato stato={r.stato} /></Td>
+                <Td><BadgeStato stato={r.stato} riga={r} /></Td>
               </tr>
             ))}
           </tbody>

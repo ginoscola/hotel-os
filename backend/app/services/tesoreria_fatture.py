@@ -79,14 +79,16 @@ def importo_dovuto(fattura, scadenze_passcom: list) -> Optional[Decimal]:
     """Importo da pagare secondo la fattura elettronica quando è **minore** di quello registrato in Passcom, altrimenti
     None. Caso reale (03/12/2026): Sky 351697231, totale 724,68 € ma una sola rata da 120,56 € (il resto scalato da Sky)
     → Passcom teneva aperti 604,12 € mai dovuti; Adriagelo, rate 52,40 € sotto il totale, pareggi dello studio uguali
-    alle rate → 157,20 € di falso scaduto. Solo con una scadenza Passcom per la fattura (con più rate non si sa a
-    quale togliere la differenza) e con tutte le rate del file valorizzate; mai per note di credito e autofatture, mai
-    per alzare l'importo di Passcom."""
+    alle rate → 157,20 € di falso scaduto; CHS 3031/I, fattura a saldo di un ordine già pagato con la fattura
+    d'anticipo: totale 0,00 € senza rate, in Passcom 1.339,50 €. Da pagare come in `rate_da_pagare()`: somma delle rate
+    se tutte valorizzate, altrimenti totale − ritenuta. Solo con una scadenza Passcom per la fattura (con più rate non
+    si sa a quale togliere la differenza); mai per note di credito e autofatture, mai per alzare l'importo di Passcom."""
     if fattura.nota_credito or fattura.autofattura or len(scadenze_passcom) != 1:
         return None
-    if not fattura.rate or any(r.importo is None for r in fattura.rate):
-        return None
-    dovuto = sum((r.importo for r in fattura.rate), ZERO)
+    if fattura.rate and all(r.importo is not None for r in fattura.rate):
+        dovuto = sum((r.importo for r in fattura.rate), ZERO)
+    else:
+        dovuto = fattura.totale - (fattura.ritenuta or ZERO)
     passcom = scadenze_passcom[0].importo
     return dovuto if ZERO <= dovuto < passcom - Decimal("0.01") else None
 

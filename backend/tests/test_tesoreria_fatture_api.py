@@ -546,8 +546,10 @@ def test_importo_dovuto_solo_se_la_fattura_chiede_meno_di_passcom():
     assert importo_dovuto(f([Decimal("724.68")]), sc) is None                     # uguale
     assert importo_dovuto(f([Decimal("724.67")]), sc) is None                     # entro il centesimo
     assert importo_dovuto(f([Decimal("800.00")]), sc) is None                     # mai alzare Passcom
-    assert importo_dovuto(f([Decimal("100.00"), None]), sc) is None               # rata senza importo
-    assert importo_dovuto(f([]), sc) is None                                      # nessuna rata nel file
+    # senza rate (o con una rata senza importo): totale − ritenuta, come in rate_da_pagare()
+    assert importo_dovuto(f([Decimal("100.00"), None]), sc) is None               # totale 1.220 > Passcom
+    assert importo_dovuto(f([], totale=Decimal("0.00")), sc) == Decimal("0.00")   # caso CHS: saldo d'ordine già pagato
+    assert importo_dovuto(f([], totale=Decimal("724.68"), ritenuta=Decimal("100.00")), sc) == Decimal("624.68")
     assert importo_dovuto(f([Decimal("120.56")]), sc * 2) is None                 # più scadenze Passcom
     assert importo_dovuto(f([Decimal("120.56")], nota_credito=True), sc) is None
     assert importo_dovuto(f([Decimal("120.56")], autofattura=True), sc) is None
