@@ -169,3 +169,17 @@ def test_saldo_di_apertura():
     e = estratto(righe, [2025, 2026])
     assert e["anni"][0]["saldo_finale"] == 0 and e["anni"][1]["saldo_iniziale"] == 0
     assert e["anni"][1]["righe"][0][0].tipo == "apertura" and e["saldo"] == D("30.00")
+
+
+def test_rate_che_citano_la_fattura_prima_dell_apertura():
+    """Affitto 2025 pagato a rate nel 2026 con il numero in causale ('FT 4-1', 'saldo ft 4/1'): entra nell'apertura."""
+    ap = date(2026, 1, 1)
+    righe = [Riga("f", date(2025, 11, 27), "fattura", "Fattura n. 4/1 del 27/11/2025", avere=D("158600"), fattura_id=1),
+             Riga("a", date(2026, 3, 10), "banca", "Bonifico – saldo ft 4/1 seconda rata", dare=D("30000")),
+             Riga("b", date(2026, 7, 6), "banca", "Bonifico – SALDO FINALE FT 4-1 AFFIT", dare=D("38600")),
+             Riga("c", date(2026, 7, 13), "banca", "Bonifico – RIADDEBITO COSTI ft 14/12", dare=D("500"))]
+    assert [(f.fattura_id, d) for f, d in fatture_pagate_dopo(righe, ap)] == [(1, D("68600"))]
+    # numero troppo corto: nessuna citazione
+    corta = [Riga("f", date(2025, 11, 1), "fattura", "Fattura n. 7 del 01/11/2025", avere=D("90"), fattura_id=1),
+             Riga("a", date(2026, 2, 1), "banca", "Bonifico – ft 7 e altre", dare=D("50"))]
+    assert fatture_pagate_dopo(corta, ap) == []

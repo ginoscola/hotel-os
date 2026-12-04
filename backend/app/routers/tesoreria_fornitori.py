@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.revenue import AppConfig
 from app.models.tesoreria import (
-    TesoreriaAbbinamento, TesoreriaAbbinamentoMovimento, TesoreriaConto, TesoreriaEstrattoChiusura,
+    TesoreriaAbbinamento, TesoreriaAbbinamentoMovimento, TesoreriaCategoria, TesoreriaConto, TesoreriaEstrattoChiusura,
     TesoreriaEstrattoNota, TesoreriaFattura,
     TesoreriaFatturaScadenza, TesoreriaFornitoreBanca, TesoreriaFornitorePiva, TesoreriaMovimento,
     TesoreriaMovimentoFornitore, TesoreriaPagataManuale,
@@ -41,6 +41,8 @@ from app.utils.locale_it import formatta_euro_it
 router = APIRouter()
 
 ZERO = Decimal("0.00")
+CATEGORIE_NON_FORNITORI = ("Giroconti interni", "Tassa di soggiorno", "F24 imposte e contributi",
+                           "Personale – stipendi", "Mutuo – rate e spese", "Mutuo – erogazione")
 CHIAVE_APERTURA = "tesoreria_estratti_apertura"     # app_config: data da cui partono gli estratti (gg/mm/aaaa o ISO)
 APERTURA_PREDEFINITA = date(2026, 1, 1)             # dati completi solo dal 2026 (decisione dell'utente, 04/12/2026)
 
@@ -125,7 +127,12 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
         if piva:
             da_abbinamenti[mov_id] = piva
 
-    movimenti = {m.id: m for m in _uscite_pagamento(db, set())}
+    # mai pagamenti di fatture: giroconti verso le società del gruppo (KM DI MARE andava su MARE.A per nome), imposta di
+    # soggiorno versata al Comune (un bonifico per hotel), F24, stipendi, mutuo
+    escluse = {i for (i,) in db.query(TesoreriaMovimento.id)
+               .join(TesoreriaCategoria, TesoreriaCategoria.id == TesoreriaMovimento.categoria_id)
+               .filter(TesoreriaCategoria.nome.in_(CATEGORIE_NON_FORNITORI))}
+    movimenti = {m.id: m for m in _uscite_pagamento(db, escluse)}
     manuali = {m.movimento_id: m.piva for m in db.query(TesoreriaMovimentoFornitore)}
     assegnati, ambigui = assegna_movimenti(list(fornitori.values()), list(movimenti.values()), manuali, da_abbinamenti)
 

@@ -234,6 +234,19 @@ def aggiungi_chiusure(righe: list, anni_chiusi: set) -> None:
 TIPI_PAGAMENTO = ("banca", "manuale", "contanti", "carta")
 
 
+def _re_numero(descrizione: str):
+    """Regex che riconosce il numero della fattura citato in una causale ('FT 4/1', 'fattura n. 4-1'), o None se il
+    numero è troppo corto per non confondersi (almeno 3 caratteri, separatori compresi)."""
+    m = re.search(r"n\. (.+?) del \d", descrizione)
+    if not m:
+        return None
+    numero = m.group(1).strip().upper()
+    if len(numero) < 3:
+        return None
+    parti = [re.escape(p) for p in re.split(r"[/\-\s]+", numero) if p]
+    return re.compile(r"\b(?:FT|FATT\w*)\.?\s*(?:N\.?\s*)?" + r"\s*[/\-]\s*".join(parti) + r"(?![\w/])")
+
+
 def fatture_pagate_dopo(righe: list, apertura: date) -> list:
     """Fatture prima dell'apertura pagate dopo (es. dicembre 2025 pagata a gennaio 2026): un pagamento dopo l'apertura
     di pari importo, entro 180 gg dalla fattura, che non è di una fattura di pari importo dopo l'apertura. Ogni
@@ -245,8 +258,22 @@ def fatture_pagate_dopo(righe: list, apertura: date) -> list:
                                                   and x.fattura_id == r.fattura_id), ZERO)
     prima = [r for r in righe if r.tipo == "fattura" and r.data < apertura]
     dopo = [r for r in righe if r.tipo == "fattura" and r.data >= apertura]
-    usate, out = set(), []
-    for pag in sorted((r for r in righe if r.tipo in TIPI_PAGAMENTO and r.data >= apertura), key=lambda r: r.data):
+    usate, out, pagamenti_usati = set(), [], set()
+    pagamenti = sorted((r for r in righe if r.tipo in TIPI_PAGAMENTO and r.data >= apertura), key=lambda r: r.data)
+    # rate che citano il numero della fattura ('saldo ft 4/1', 'FT 4-1'): affitto Du Parc 2025 pagato in 5 bonifici
+    for f in sorted(prima, key=lambda f: f.data):
+        cita = _re_numero(f.descrizione)
+        if cita is None:
+            continue
+        mie = [p for p in pagamenti if p.chiave not in pagamenti_usati and cita.search(p.descrizione.upper())]
+        if mie:
+            pagato = min(sum((p.dare for p in mie), ZERO), dovuti[f.fattura_id])
+            pagamenti_usati.update(p.chiave for p in mie)
+            usate.add(f.fattura_id)
+            out.append((f, pagato))
+    for pag in pagamenti:
+        if pag.chiave in pagamenti_usati:
+            continue
         if any(abs(dovuti[f.fattura_id] - pag.dare) <= TOLLERANZA and abs((pag.data - f.data).days)
                <= GIORNI_FATTURA_PAGAMENTO for f in dopo):
             continue

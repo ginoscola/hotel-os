@@ -1504,8 +1504,15 @@ scrittura in Corrispettivi. Passi: 1 backend estratto · 2 collegamento Cassa ne
 - Codice Passcom per nome ai fornitori che non l'hanno (fatture non nell'ultima fotografia): solo se il nome è unico da
   entrambe le parti (11 collegati: Corif, Meta, Google, Canva, GLAM…; esclusi BOGHI/Marconi, Du Parc, Metro/Giulianelli).
 - Il flag "Considera chiuso l'anno precedente" vale solo per gli anni dopo quello dell'apertura (`chiusura_possibile`).
-- Restano da guardare saldi 2026 molto negativi (MARE.A −830.890, Hotel Du Parc −181.904, Comune di Gabicce −39.943):
-  pagamenti senza fattura elettronica collegata (affitti, riaddebiti, tributi), non dovuti all'apertura.
+
+**v4.45.1 — saldi 2026 molto negativi**
+- Esclusi dagli estratti i movimenti di categorie che non pagano mai fatture (`CATEGORIE_NON_FORNITORI`: Giroconti
+  interni, Tassa di soggiorno, F24, stipendi, mutuo). MARE.A prendeva per nome ('MARE') 16 giroconti verso KM DI MARE
+  SRL (−830.890 → +109,80); il Comune di Gabicce l'imposta di soggiorno, versata con un bonifico per hotel (→ 0).
+- Apertura: contano anche le **rate che citano il numero** della fattura prima dell'apertura (`_re_numero()`: 'FT 4/1',
+  'saldo ft 4-1', numero di almeno 3 caratteri), fino al dovuto. Affitto Du Parc ft 4/1 del 27/11/2025 (158.600):
+  rata 1 30.000 l'11/12/2025, apertura 128.600 pagati nel 2026 in 5 bonifici. Resta −53.304,36 (riaddebito costi del
+  13/07/2026 senza fattura elettronica di Hotel Du Parc snc).
 
 ### Da fare più avanti (idee approvate dall'utente, non ancora pianificate)
 - **Ritmo di incasso da più anni** (03/11/2026): oggi entrate e caparre della previsione usano un solo anno di
