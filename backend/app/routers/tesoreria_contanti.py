@@ -69,22 +69,26 @@ def contanti_per_fornitore(db: Session) -> dict:
 # ── Documenti di un fornitore e proposte ────────────────────────────────────────
 
 def _contesto(db: Session) -> dict:
-    from app.routers.tesoreria_fatture_stato import stato_fatture
-    from app.routers.tesoreria_scadenzario_report import stato_scadenze
-    sf = stato_fatture(db)
-    st = stato_scadenze(db)
-    nomi, codici, fatture = {}, {}, {}
-    for r in sf["righe"]:
-        f = r["fattura"]
-        if f.autofattura:
-            continue
-        piva = f.cedente_piva or f.cedente_cf
-        nomi[piva] = f.cedente_denominazione
-        if r["codice_fornitore"]:
-            codici.setdefault(piva, set()).add(r["codice_fornitore"])
-        fatture.setdefault(piva, []).append(r)
-    return {"nomi": nomi, "codici": codici, "fatture": fatture, "scadenze": st["scadenze"],
-            "collegate": {s.chiave: s.contanti_id for s in db.query(TesoreriaContantiScadenza)}}
+    """Fatture, scadenze e nomi dei fornitori, dagli stessi dati dell'estratto conto (`dati_fornitori`): anche i nomi
+    con cui il fornitore compare in banca, per riconoscerlo nella nota ('marta gluten free' = MARTHA GLUTEN FREE DI
+    BENELLI CINZIA, mentre le fatture dicono BENELLI CINZIA)."""
+    from app.routers.tesoreria_fornitori import dati_fornitori
+    dati = dati_fornitori(db)
+    nomi, codici, fatture, banca = {}, {}, {}, {}
+    for piva, righe in dati["fatture_di"].items():
+        for r in righe:
+            if r["fattura"].autofattura:
+                continue
+            nomi[piva] = r["fattura"].cedente_denominazione
+            if r["codice_fornitore"]:
+                codici.setdefault(piva, set()).add(r["codice_fornitore"])
+            fatture.setdefault(piva, []).append(r)
+    for mov_id, (piva, regola) in dati["assegnati"].items():
+        controparte = dati["movimenti"][mov_id].controparte
+        if regola != "nome_debole" and controparte and piva in nomi:
+            banca.setdefault(piva, set()).add(controparte)
+    return {"nomi": nomi, "codici": codici, "fatture": fatture, "scadenze": list(dati["scadenze"].values()),
+            "banca": banca, "collegate": {s.chiave: s.contanti_id for s in db.query(TesoreriaContantiScadenza)}}
 
 
 def documenti(ctx: dict, piva: str, intorno: date, gia_mie: set = frozenset()) -> list:
@@ -118,7 +122,9 @@ def fornitore_dalla_nota(ctx: dict, nota: Optional[str]) -> Optional[str]:
     if not nota:
         return None
     pc = set(parole(nota))
-    punti = {p: (forza_nome(n, nota), len(pc & set(parole(n)))) for p, n in ctx["nomi"].items()}
+    # per ogni fornitore il migliore tra il nome delle fatture e i nomi con cui compare in banca
+    punti = {p: max((forza_nome(x, nota), len(pc & set(parole(x)))) for x in {n} | ctx.get("banca", {}).get(p, set()))
+             for p, n in ctx["nomi"].items()}
     migliore = max(punti.values(), default=(0, 0))
     if migliore[0] == 0:
         return None

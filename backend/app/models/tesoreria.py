@@ -699,3 +699,16 @@ class TesoreriaContantiScadenza(Base):
     data_documento   = Column(Date, nullable=True)
     data_scadenza    = Column(Date, nullable=True)
     importo          = Column(Numeric(14, 2), nullable=False)
+
+
+class TesoreriaEstrattoChiusura(Base):
+    """Anno dell'estratto conto di un fornitore che riparte da zero: il saldo degli anni precedenti è considerato
+    chiuso (riga di chiusura al 31/12 dell'anno prima). Scelta a mano, es. vecchie fatture pagate senza traccia."""
+    __tablename__ = "tesoreria_estratto_chiusure"
+    __table_args__ = (UniqueConstraint("piva", "anno", name="uq_tesoreria_estratto_chiusura"),)
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    piva       = Column(String(30), nullable=False)
+    anno       = Column(Integer, nullable=False)
+    utente_id  = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

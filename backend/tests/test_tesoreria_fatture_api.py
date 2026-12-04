@@ -127,7 +127,7 @@ def pulisci(test_engine):
         conn.execute(text(
             "TRUNCATE tesoreria_fatture_import, tesoreria_fornitori_piva, tesoreria_abbinamenti, "
             "tesoreria_pagate_manuali, tesoreria_fornitori_banca, tesoreria_movimenti, tesoreria_conti, "
-            "tesoreria_scadenze, tesoreria_scad_import, tesoreria_estratto_note, cassa_movimenti, user_module_permissions, module_permissions, modules, users "
+            "tesoreria_scadenze, tesoreria_scad_import, tesoreria_estratto_note, tesoreria_estratto_chiusure, cassa_movimenti, user_module_permissions, module_permissions, modules, users "
             "RESTART IDENTITY CASCADE"))
         conn.execute(text("INSERT INTO modules (code, name, ordine, attivo) VALUES ('tesoreria', 'TESORERIA', 30, true)"))
         conn.execute(text("""
@@ -641,6 +641,21 @@ def test_estratto_conto_fornitore(client, Sessione):
     assert client.get("/tesoreria/fornitori/02222222222/estratto").json()["saldo"] == 80
     assert client.delete(f"/tesoreria/fornitori/movimenti/{mov_id}").status_code == 200
     assert client.get("/tesoreria/fornitori/02222222222/estratto").json()["saldo"] == 0
+
+    # "considera chiuso l'anno precedente": il bonifico del 2025 tolto lascia 122 € di saldo, il 2026 riparte da zero
+    pag25 = next(r["movimento_id"] for r in a25["righe"] if r["tipo"] == "banca")
+    assert client.put(f"/tesoreria/fornitori/movimenti/{pag25}", json={"piva": None}).status_code == 200
+    e = client.get("/tesoreria/fornitori/01111111111/estratto", params={"anni": "2026"}).json()
+    assert (e["anni"][0]["saldo_iniziale"], e["saldo"], e["anni"][0]["chiusura_precedente"]) == (122, 302, False)
+    assert client.put("/tesoreria/fornitori/01111111111/chiusura/2026", json={"chiusa": True}).status_code == 200
+    e = client.get("/tesoreria/fornitori/01111111111/estratto", params={"anni": "2025,2026"}).json()
+    assert (e["anni"][1]["saldo_iniziale"], e["saldo"], e["anni"][1]["chiusura_precedente"], e["anni_chiusi"]) == \
+        (0, 180, True, [2026])
+    assert [(r["tipo"], r["dare"]) for r in e["anni"][0]["righe"]][-1] == ("chiusura", 122)
+    assert client.put("/tesoreria/fornitori/01111111111/chiusura/2026", json={"chiusa": False}).status_code == 200
+    assert client.get("/tesoreria/fornitori/01111111111/estratto").json()["saldo"] == 302
+    assert client.put("/tesoreria/fornitori/99999999999/chiusura/2026", json={"chiusa": True}).status_code == 404
+    assert client.delete(f"/tesoreria/fornitori/movimenti/{pag25}").status_code == 200
 
     x = client.get("/tesoreria/fornitori/01111111111/estratto/export", params={"anni": "2025,2026", "formato": "csv"})
     testo = x.content.decode("utf-8-sig")

@@ -1465,6 +1465,28 @@ scrittura in Corrispettivi. Passi: 1 backend estratto · 2 collegamento Cassa ne
 - **Corrispettivi → Cassa** (`TabCassa.jsx`): card "Uscite di contante ai fornitori" (solo admin, filtrata per anno)
   con `UsciteContanti`; dopo un collegamento ricarica il riepilogo della Cassa.
 
+**v4.44.0 — Benelli Cinzia (saldo iniziale 2026 di 279,30 € che non era un debito)**
+- **Contanti presunti** (`contanti_presunti()`): fattura con modalità contanti (MP01) in tutte le rate, **chiusa in
+  Passcom**, senza uscita di Cassa né pagata a mano collegate e senza pagamenti in banca del fornitore entro 40 gg →
+  riga in Dare "Pagata in contanti (presunto…)", chiave `Q:{impronta}` (sparisce collegando l'uscita di Cassa). La sola
+  modalità non basta: Ortofrutta ha 43 fatture MP01 e le paga in banca. Se c'è un **assegno senza beneficiario** di pari
+  importo entro 60 gg lo dice la descrizione (Benelli ft 62, Fausto Fabi, Legnami). Dati reali: 8.445,67 € in tutto.
+- **Rimborsi del fornitore** (`e_rimborso()`, `riga_entrata()`): entrate in banca in **Avere**, solo se la causale
+  dice reso / rimborso / storno / restituzione / nota di credito / accredito errato / doppio pagamento (o scelte a mano),
+  poi assegnate con le regole dei pagamenti senza "nome simile". Per nome soltanto prendevano caparre dei clienti
+  ('MARCO …' → Hotel Marconi), accrediti NEXI → NEXIS, riaddebiti tra società. Dati reali: 5 rimborsi, tutti veri
+  (Universal Lift 1.728, Ortofrutta 176,58, Hotel Marconi 150, Benelli 125, Vesti il lavoro 123,10). «Non è suo» vale
+  anche per loro.
+- **Proposte dei contanti**: il fornitore si riconosce nella nota anche dai **nomi con cui compare in banca** (pagamenti
+  assegnati, non per nome simile): 'marta gluten free' → Benelli (MARTHA GLUTEN FREE DI BENELLI CINZIA), ft 80.
+  `_contesto()` ora parte da `dati_fornitori()` (stessi dati dell'estratto).
+- **"Considera chiuso l'anno precedente"** (flag per fornitore e anno, tabella `tesoreria_estratto_chiusure`,
+  `tes025_2026`, applicata al DB reale): riga di chiusura al 31/12 dell'anno prima che porta il saldo a zero
+  (`aggiungi_chiusure()`, chiave `Z:{anno}`); vale anche per saldo dell'elenco ed export.
+  `PUT /fornitori/{piva}/chiusura/{anno}` `{chiusa}`; nell'estratto `anni_chiusi` e `chiusura_precedente` per anno.
+- Benelli dopo le correzioni: 2025 a zero; 2026 saldo 42 € (ft 105), che diventa **−21 €** (credito: ft 98 pagata due
+  volte, 146 − 125 restituiti) confermando i contanti del 09/07 per la ft 80.
+
 ### Da fare più avanti (idee approvate dall'utente, non ancora pianificate)
 - **Ritmo di incasso da più anni** (03/11/2026): oggi entrate e caparre della previsione usano un solo anno di
   riferimento (`anno_riferimento()`, il più recente). ⚠️ Per l'utente i dati affidabili partono dalla **stagione 2026**
@@ -1515,6 +1537,8 @@ esistenti, mai query duplicate sulle loro tabelle.
   fatto; poi passo 2 (contanti = uscite della Cassa collegate, sezione sopra) e passo 3 (frontend, **v4.43.0**):
   scheda Fornitori, "Pagata in contanti" in estratto e Scadenzario, uscite collegabili in Corrispettivi → Cassa.
   Serve il riavvio del backend (`hotelos-restart`). Prossimo: uso reale, conferma delle proposte (A2A, Sky, contanti).
+  Poi Benelli (saldo iniziale 279,30 € falso) → **v4.44.0**: contanti presunti, rimborsi del fornitore in Avere, nomi in
+  banca nelle proposte dei contanti, flag "Considera chiuso l'anno precedente" (sezione sopra).
 - **03/12/2026** — Scaduti segnalati dall'utente come pagati. Bagni Peppo ft 7 (11/08, 4.270 €): nessun pagamento in
   banca (pagate ft 4 e ft 10, saltata la 7), lasciata com'è. Sky 351697231: importo della fattura elettronica più basso
   di Passcom → regola `importo_dovuto()` (v4.42.1, sezione sopra).

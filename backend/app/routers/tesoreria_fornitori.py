@@ -13,24 +13,26 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.tesoreria import (
-    TesoreriaAbbinamento, TesoreriaAbbinamentoMovimento, TesoreriaEstrattoNota, TesoreriaFattura,
+    TesoreriaAbbinamento, TesoreriaAbbinamentoMovimento, TesoreriaConto, TesoreriaEstrattoChiusura,
+    TesoreriaEstrattoNota, TesoreriaFattura,
     TesoreriaFatturaScadenza, TesoreriaFornitoreBanca, TesoreriaFornitorePiva, TesoreriaMovimento,
     TesoreriaMovimentoFornitore, TesoreriaPagataManuale,
 )
 from app.routers.corrispettivi_documenti import _risposta_tabella
-from app.routers.tesoreria_abbinamenti import _uscite_pagamento, fornitori_carta
+from app.routers.tesoreria_abbinamenti import MovimentoUscita, _uscite_pagamento, fornitori_carta
 from app.routers.tesoreria_contanti import contanti_per_fornitore
 from app.routers.tesoreria_fatture_stato import stato_fatture
 from app.routers.tesoreria_scadenzario_report import stato_scadenze
 from app.routers.tesoreria_shared import cella_data, cella_importo, euro, puo_modificare, puo_vedere
 from app.services.tesoreria_abbinamento import forza_nome, normalizza_nome
 from app.services.tesoreria_estratto import (
-    REGOLE, Fornitore, Riga, assegna_movimenti, estratto, nota_pagamento_senza_fattura, possibili_pagamenti,
-    riga_movimento, righe_fattura,
+    GIORNI_SENZA_BANCA, NOMI_ABI, REGOLE, Fornitore, Riga, aggiungi_chiusure, assegna_movimenti, contanti_presunti, e_rimborso,
+    estratto, nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, righe_fattura,
 )
 from app.services.tesoreria_fatture import PREFISSO_CHIAVE, impronta_da_chiave, omaggio_senza_rivalsa
 from app.utils.locale_it import formatta_euro_it
@@ -100,6 +102,22 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
     manuali = {m.movimento_id: m.piva for m in db.query(TesoreriaMovimentoFornitore)}
     assegnati, ambigui = assegna_movimenti(list(fornitori.values()), list(movimenti.values()), manuali, da_abbinamenti)
 
+    # soldi che tornano dal fornitore: solo rimborsi riconosciuti dalla causale (o scelti a mano), mai per nome debole
+    entrate = [MovimentoUscita(id=m.id, data=m.data_contabile, importo=m.importo, causale_abi=m.causale_abi,
+                               controparte=m.controparte, testo=f"{m.causale or ''} {m.descrizione}")
+               for m in db.query(TesoreriaMovimento).join(TesoreriaConto, TesoreriaConto.id == TesoreriaMovimento.conto_id)
+               .filter(TesoreriaConto.tipo == "conto", TesoreriaMovimento.importo > 0)]
+    entrate = [m for m in entrate if m.id in manuali or e_rimborso(m.testo)]
+    ass_entrate, _ = assegna_movimenti(list(fornitori.values()), entrate, manuali, {})
+    per_id = {m.id: m for m in entrate}
+    entrate_di = defaultdict(list)
+    for mov_id, (piva, regola) in ass_entrate.items():
+        if regola != "nome_debole":
+            entrate_di[piva].append((per_id[mov_id], regola))
+    chiusure = defaultdict(set)
+    for piva, anno in db.query(TesoreriaEstrattoChiusura.piva, TesoreriaEstrattoChiusura.anno):
+        chiusure[piva].add(anno)
+
     piva_di_impronta = {r["fattura"].impronta: _piva(r["fattura"]) for r in sf["righe"]}
     pagate = defaultdict(list)
     for p in db.query(TesoreriaPagataManuale):
@@ -120,7 +138,11 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
     contanti = contanti_per_fornitore(db)
     return {"oggi": oggi, "fornitori": fornitori, "fatture_di": fatture_di, "scadenze": scad, "movimenti": movimenti,
             "assegnati": assegnati, "ambigui": ambigui, "manuali": manuali, "pagate": pagate, "carta": carta,
-            "note": note, "data_fotografia": sf["data_fotografia"], "contanti": contanti}
+            "note": note, "data_fotografia": sf["data_fotografia"], "contanti": contanti, "entrate": entrate_di,
+            "chiusure": chiusure,
+            # assegni senza beneficiario e senza fornitore: possibili pagamenti delle fatture "presunte in contanti"
+            "assegni_liberi": [m for m in movimenti.values() if NOMI_ABI.get(m.causale_abi) == "Assegno"
+                               and m.id not in assegnati and m.id not in ambigui]}
 
 
 def _note_fattura(r: dict, dati: dict) -> list:
@@ -142,26 +164,42 @@ def _note_fattura(r: dict, dati: dict) -> list:
     return note
 
 
-GIORNI_CARTA = 40     # Google nel 2025 pagava con addebito SEPA (ADWORDS), poi con carta: niente carta presunta vicino
+GIORNI_ASSEGNO = 60      # assegno di pari importo vicino a una fattura presunta pagata in contanti
 
 
 def righe_fornitore(dati: dict, piva: str) -> list:
     righe = []
     pagamenti = [riga_movimento(dati["movimenti"][m], regola)
                  for m, (p, regola) in dati["assegnati"].items() if p == piva]
+    # scadenze già pagate in contanti (Cassa) o a mano: niente contanti presunti
+    pagate_chiavi = {s.chiave for c in dati["contanti"].get(piva, []) for s in c["scadenze"]} \
+        | {p.chiave for p in dati["pagate"].get(piva, [])}
     for r in dati["fatture_di"].get(piva, []):
         f = r["fattura"]
         nuove = righe_fattura(f, abs(r["da_pagare"]), omaggio_senza_rivalsa(f))
         if nuove and nuove[0].tipo == "fattura" and not f.autofattura:
             nuove[0].note.extend(_note_fattura(r, dati))
         righe.extend(nuove)
-        in_banca = any(abs((m.data - f.data_documento).days) <= GIORNI_CARTA for m in pagamenti)
+        in_banca = any(abs((m.data - f.data_documento).days) <= GIORNI_SENZA_BANCA for m in pagamenti)
+        dovuto = (nuove[0].avere - sum((x.dare for x in nuove if x.tipo == "non_dovuto"), ZERO)) \
+            if nuove and nuove[0].tipo == "fattura" else ZERO
         if piva in dati["carta"] and nuove and nuove[0].avere > 0 and not in_banca:
-            dovuto = nuove[0].avere - sum((x.dare for x in nuove if x.tipo == "non_dovuto"), ZERO)
             righe.append(Riga(f"K:{f.impronta}", f.data_documento, "carta",
                               "Pagata con carta di credito (fornitore pagato sempre con carta)", dare=dovuto,
                               fattura_id=f.id))
+        elif nuove and not f.autofattura:
+            chiavi = {x.chiave for x in r["rate"]} | {p["chiave"] for p in r["passcom"]}
+            presunta = contanti_presunti(f, dovuto, r["rate"], r["stato"] == "chiusa", bool(chiavi & pagate_chiavi),
+                                         in_banca)
+            if presunta:
+                assegni = [m for m in dati["assegni_liberi"] if -m.importo == dovuto
+                           and abs((m.data - f.data_documento).days) <= GIORNI_ASSEGNO]
+                if assegni:
+                    presunta.descrizione += (f" – oppure l'assegno del {assegni[0].data.strftime('%d/%m/%Y')} di pari "
+                                             "importo, senza beneficiario in banca")
+                righe.append(presunta)
     righe.extend(pagamenti)
+    righe.extend(riga_entrata(m, regola) for m, regola in dati["entrate"].get(piva, []))
     for c in dati["contanti"].get(piva, []):
         numeri = ", ".join(s.numero_documento or "" for s in c["scadenze"])
         riga = Riga(f"C:{c['cassa_id']}", c["data"], "contanti",
@@ -181,6 +219,7 @@ def righe_fornitore(dati: dict, piva: str) -> list:
                           f"Pagata a mano – {p.numero_documento or ''} {('(' + p.nota + ')') if p.nota else ''}".strip(" –"),
                           dare=p.importo, note=["Pagamento fuori dal conto corrente (segnato a mano)"]))
     nota_pagamento_senza_fattura(righe)
+    aggiungi_chiusure(righe, dati["chiusure"].get(piva, set()))
     return righe
 
 
@@ -228,7 +267,9 @@ def _estratto_fornitore(db: Session, piva: str, anni: Optional[str]) -> dict:
     return {
         "piva": forn.piva, "nome": forn.nome, "codice_conto": codice, "anni_disponibili": tutto["anni_disponibili"],
         "saldo": euro(tutto["saldo"]), "passcom": passcom, "data_fotografia": dati["data_fotografia"],
-        "anni": [{"anno": b["anno"], "saldo_iniziale": euro(b["saldo_iniziale"]), "dare": euro(b["dare"]),
+        "anni_chiusi": sorted(dati["chiusure"].get(piva, set())),
+        "anni": [{"anno": b["anno"], "chiusura_precedente": b["anno"] in dati["chiusure"].get(piva, set()),
+                  "saldo_iniziale": euro(b["saldo_iniziale"]), "dare": euro(b["dare"]),
                   "avere": euro(b["avere"]), "saldo_finale": euro(b["saldo_finale"]),
                   "righe": [_riga_json(r, s, dati["note"]) for r, s in b["righe"]]} for b in est["anni"]],
         "da_assegnare": sorted(da_assegnare, key=lambda x: x["data"], reverse=True),
@@ -339,6 +380,25 @@ def salva_codice_conto(piva: str, body: dict = Body(...), db: Session = Depends(
         db.add(TesoreriaFornitorePiva(piva=piva, codice_fornitore=codice, fornitore=nome))
     db.commit()
     return {"piva": piva, "codice_conto": codice or None}
+
+
+@router.put("/fornitori/{piva}/chiusura/{anno}")
+def salva_chiusura(piva: str, anno: int, body: dict = Body(...), db: Session = Depends(get_db),
+                   utente=Depends(puo_modificare)):
+    """`{chiusa: true}`: l'anno riparte da zero, il saldo degli anni precedenti è considerato chiuso; false lo toglie."""
+    if not 2000 <= anno <= 2100:
+        raise HTTPException(400, "Anno non valido")
+    if db.query(TesoreriaFattura.id).filter(or_(TesoreriaFattura.cedente_piva == piva,
+                                                TesoreriaFattura.cedente_cf == piva)).first() is None:
+        raise HTTPException(404, "Fornitore senza fatture elettroniche")
+    riga = db.query(TesoreriaEstrattoChiusura).filter(TesoreriaEstrattoChiusura.piva == piva,
+                                                      TesoreriaEstrattoChiusura.anno == anno).first()
+    if body.get("chiusa") and riga is None:
+        db.add(TesoreriaEstrattoChiusura(piva=piva, anno=anno, utente_id=getattr(utente, "id", None)))
+    elif not body.get("chiusa") and riga is not None:
+        db.delete(riga)
+    db.commit()
+    return {"piva": piva, "anno": anno, "chiusa": bool(body.get("chiusa"))}
 
 
 @router.put("/fornitori/note")

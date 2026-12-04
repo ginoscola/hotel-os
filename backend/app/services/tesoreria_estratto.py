@@ -26,6 +26,11 @@ TOLLERANZA = Decimal("0.01")
 TIPI_INTEGRAZIONE = ("TD16", "TD17", "TD18", "TD19")   # fatture estere: unica traccia dell'acquisto
 GIORNI_FATTURA_PAGAMENTO = 180                         # fatture di pari importo cercate fino a 180 gg prima del pagamento
 RE_IBAN = re.compile(r"IT\d{2}[A-Z]\d{10}[0-9A-Z]{12}")
+# soldi che tornano dal fornitore: solo con una di queste parole nella causale. Per nome soltanto le entrate prendevano
+# le caparre dei clienti ('MARCO …' → Hotel Marconi), gli accrediti POS (NEXI → NEXIS) e i riaddebiti tra società
+RE_RIMBORSO = re.compile(r"\b(RESO|RESA|RIMBORS\w*|STORN\w*|RESTITU\w*|NOTA\s+(?:DI\s+)?CREDITO|"
+                         r"(?:ACCREDITO|BONIFICO|PAGAMENTO|ADDEBITO)\s+ERRAT\w*|DOPPI\w*\s+PAGAMENT\w*)\b")
+GIORNI_SENZA_BANCA = 40     # fattura "presunta pagata" (carta, contanti) se il fornitore non ha pagamenti così vicini
 
 NOMI_ABI = {"26//11": "Bonifico", "26//10": "Bonifico", "26//31": "Bonifico", "31//48": "Ri.Ba.",
             "31//22": "Addebito SEPA", "31//21": "Addebito SEPA", "13//00": "Assegno"}
@@ -46,7 +51,8 @@ class Fornitore:
 class Riga:
     chiave: str                 # chiave della nota manuale
     data: date
-    tipo: str                   # fattura | nota_credito | non_dovuto | banca | manuale | carta
+    tipo: str                   # fattura | nota_credito | non_dovuto | banca | entrata | manuale | carta | contanti
+                                # | chiusura
     descrizione: str
     dare: Decimal = ZERO
     avere: Decimal = ZERO
@@ -185,6 +191,45 @@ def riga_movimento(m, regola: str) -> Riga:
     return riga
 
 
+def e_rimborso(testo: Optional[str]) -> bool:
+    """Entrata in banca che è un rimborso del fornitore (reso, storno, accredito errato, nota di credito)."""
+    return bool(RE_RIMBORSO.search((testo or "").upper()))
+
+
+def riga_entrata(m, regola: str) -> Riga:
+    """Soldi ricevuti dal fornitore (rimborso): in Avere, riducono quanto gli è stato pagato."""
+    return Riga(f"M:{m.id}", m.data, "entrata",
+                f"Rimborso ricevuto il {m.data.strftime('%d/%m/%Y')} – {causale_breve(m.testo)}",
+                avere=m.importo, movimento_id=m.id, regola=regola)
+
+
+def contanti_presunti(f, dovuto: Decimal, rate: list, chiusa_in_passcom: bool, gia_pagata: bool,
+                      pagamenti_vicini: bool) -> Optional[Riga]:
+    """Fattura da pagare in contanti (MP01 in tutte le rate), chiusa dallo studio in Passcom, senza uscita di Cassa né
+    pagamento a mano collegati e senza pagamenti in banca del fornitore entro 40 giorni: pagata in contanti, presunto
+    (es. Benelli 2025, prima che la Cassa registrasse le uscite). Non basta la modalità da sola: Ortofrutta ne ha 43
+    con MP01 e le paga in banca."""
+    if not rate or dovuto <= 0 or not chiusa_in_passcom or gia_pagata or pagamenti_vicini:
+        return None
+    if any(r.tipo_pagamento != "CONTANTI" for r in rate):
+        return None
+    return Riga(f"Q:{f.impronta}", f.data_documento, "contanti",
+                "Pagata in contanti (presunto: fattura con pagamento in contanti, chiusa in Passcom, nessuna uscita "
+                "collegata in Cassa)", dare=dovuto, fattura_id=f.id)
+
+
+def aggiungi_chiusure(righe: list, anni_chiusi: set) -> None:
+    """Per ogni anno scelto "chiusura dell'anno precedente" aggiunge al 31/12 dell'anno prima una riga che porta il
+    saldo a zero: l'anno riparte da zero (vecchie fatture pagate senza traccia nei dati, saldi già verificati)."""
+    for anno in sorted(anni_chiusi):
+        saldo = sum((r.avere - r.dare for r in righe if r.data.year < anno), ZERO)
+        if abs(saldo) <= TOLLERANZA:
+            continue
+        righe.append(Riga(f"Z:{anno}", date(anno - 1, 12, 31), "chiusura",
+                          f"Saldo al 31/12/{anno - 1} considerato chiuso (scelta a mano)",
+                          dare=saldo if saldo > 0 else ZERO, avere=-saldo if saldo < 0 else ZERO))
+
+
 def nota_pagamento_senza_fattura(righe: list) -> None:
     """Pagamenti in banca senza una fattura di pari importo (totale o da pagare) nei 180 giorni prima né dopo: acconti,
     proforma o più fatture pagate insieme. Esclusi quelli già abbinati a una scadenza e le Ri.Ba. (pagano di regola
@@ -200,7 +245,8 @@ def nota_pagamento_senza_fattura(righe: list) -> None:
             r.note.append("Nessuna fattura di pari importo: acconto, proforma o più fatture pagate insieme?")
 
 
-ORDINE_TIPO = {"fattura": 0, "nota_credito": 1, "non_dovuto": 2, "carta": 3, "manuale": 4, "contanti": 5, "banca": 6}
+ORDINE_TIPO = {"fattura": 0, "nota_credito": 1, "non_dovuto": 2, "carta": 3, "manuale": 4, "contanti": 5, "banca": 6,
+               "entrata": 7, "chiusura": 8}
 
 
 def estratto(righe: list, anni: list) -> dict:

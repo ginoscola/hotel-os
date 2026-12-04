@@ -217,7 +217,7 @@ function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContan
           <Td num tot>{formatEuro(b.saldo_iniziale)}</Td><Td></Td>{puoModificare && <Td></Td>}
         </tr>
         {b.righe.map(r => (
-          <tr key={r.chiave} className={r.tipo === 'non_dovuto' ? 'ui-riga-attenuata' : r.note.length ? 'ui-riga-avviso' : undefined}>
+          <tr key={r.chiave} className={['non_dovuto', 'chiusura'].includes(r.tipo) ? 'ui-riga-attenuata' : r.note.length ? 'ui-riga-avviso' : undefined}>
             <Td style={{ whiteSpace: 'nowrap' }}>{formatData(r.data)}</Td>
             <Td>
               {r.descrizione}
@@ -229,12 +229,12 @@ function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContan
             <Td style={{ fontSize: 12 }}><NoteRiga r={r} /></Td>
             {puoModificare && (
               <Td style={{ whiteSpace: 'nowrap' }}>
-                {r.tipo !== 'non_dovuto' && <Button size="sm" variant="ghost" onClick={() => onNota(r)}>Nota</Button>}
-                {r.tipo === 'banca' && <Button size="sm" variant="ghost" onClick={() => onTogli(r)}>Non è suo</Button>}
-                {r.tipo === 'banca' && r.collegato_con === 'scelto a mano' && (
+                {!['non_dovuto', 'chiusura'].includes(r.tipo) && <Button size="sm" variant="ghost" onClick={() => onNota(r)}>Nota</Button>}
+                {['banca', 'entrata'].includes(r.tipo) && <Button size="sm" variant="ghost" onClick={() => onTogli(r)}>Non è suo</Button>}
+                {['banca', 'entrata'].includes(r.tipo) && r.collegato_con === 'scelto a mano' && (
                   <Button size="sm" variant="ghost" onClick={() => onAutomatico(r)}>Automatico</Button>
                 )}
-                {r.tipo === 'contanti' && <Button size="sm" variant="ghost" onClick={() => onContanti(r)}>Fatture…</Button>}
+                {r.tipo === 'contanti' && r.chiave.startsWith('C:') && <Button size="sm" variant="ghost" onClick={() => onContanti(r)}>Fatture…</Button>}
               </Td>
             )}
           </tr>
@@ -277,9 +277,12 @@ function Estratto({ piva, permessi, onIndietro }) {
     `${g.n} pagamenti collegati: il nome "${g.controparte}" è imparato`)
   const assegnaQui = m => azione(() => api.put(`/tesoreria/fornitori/movimenti/${m.movimento_id}`, { piva }), 'Pagamento assegnato')
   const togli = async r => {
-    if (!await conferma({ titolo: 'Non è di questo fornitore', messaggio: `Il pagamento del ${formatData(r.data)} di ${formatEuro(r.dare)} non sarà più attribuito a ${e.nome}.`, confermaLabel: 'Togli' })) return
+    const cosa = r.tipo === 'entrata' ? 'Il rimborso' : 'Il pagamento'
+    if (!await conferma({ titolo: 'Non è di questo fornitore', messaggio: `${cosa} del ${formatData(r.data)} di ${formatEuro(r.dare || r.avere)} non sarà più attribuito a ${e.nome}.`, confermaLabel: 'Togli' })) return
     azione(() => api.put(`/tesoreria/fornitori/movimenti/${r.movimento_id}`, { piva: null }), 'Pagamento tolto')
   }
+  const chiusura = (anno, chiusa) => azione(() => api.put(`/tesoreria/fornitori/${encodeURIComponent(piva)}/chiusura/${anno}`, { chiusa }),
+    chiusa ? `${anno}: il saldo degli anni precedenti è considerato chiuso` : `${anno}: torna il saldo degli anni precedenti`)
   const automatico = r => azione(() => api.delete(`/tesoreria/fornitori/movimenti/${r.movimento_id}`), 'Torna all\'assegnazione automatica')
 
   if (errore) return <><Button variant="ghost" onClick={onIndietro}>← Tutti i fornitori</Button><Messaggio>{errore}</Messaggio></>
@@ -352,7 +355,14 @@ function Estratto({ piva, permessi, onIndietro }) {
 
       {e.anni.map(b => (
         <Fragment key={b.anno}>
-          <Card title={`${b.anno} — saldo finale ${formatEuro(b.saldo_finale)}`}>
+          <Card title={`${b.anno} — saldo finale ${formatEuro(b.saldo_finale)}`} actions={(puoModificare || b.chiusura_precedente) && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}
+              title="L'anno riparte da zero: il saldo al 31/12 dell'anno prima è chiuso con una riga apposta (es. vecchie fatture pagate senza traccia nei dati)">
+              <input type="checkbox" checked={b.chiusura_precedente} disabled={!puoModificare}
+                onChange={ev => chiusura(b.anno, ev.target.checked)} />
+              Considera chiuso l'anno precedente
+            </label>
+          )}>
             {b.righe.length === 0 && <p className="ui-text-muted" style={{ marginTop: 0 }}>Nessun movimento nell'anno.</p>}
             <TabellaAnno b={b} puoModificare={puoModificare} onNota={setNota} onTogli={togli} onAutomatico={automatico}
               onContanti={r => setContanti({ cassaId: Number(r.chiave.slice(2)), data: r.data, importo: r.dare })} />
@@ -360,8 +370,10 @@ function Estratto({ piva, permessi, onIndietro }) {
         </Fragment>
       ))}
       <p className="ui-text-muted">
-        Ricostruito da fatture elettroniche e pagamenti (banca, contanti in Cassa, pagate a mano, carta). In giallo le righe
-        con cose da verificare. «Non è suo» toglie un pagamento attribuito a torto; «Nota» aggiunge un appunto alla riga.
+        Ricostruito da fatture elettroniche e pagamenti (banca, contanti in Cassa, pagate a mano, carta), più i rimborsi
+        ricevuti dal fornitore. Le fatture da pagare in contanti già chiuse in Passcom, senza uscita in Cassa, risultano
+        pagate in contanti (presunto). In giallo le righe con cose da verificare. «Non è suo» toglie un pagamento attribuito
+        a torto; «Nota» aggiunge un appunto alla riga.
       </p>
 
       {nota && <ModaleNota riga={nota} piva={piva} onChiudi={() => setNota(null)} onFatto={() => { setNota(null); carica() }} />}

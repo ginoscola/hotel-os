@@ -8,8 +8,8 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.services.tesoreria_estratto import (  # noqa: E402
-    Fornitore, Riga, assegna_movimenti, estratto, nota_pagamento_senza_fattura, possibili_pagamenti, riga_movimento,
-    righe_fattura, causale_breve,
+    Fornitore, Riga, aggiungi_chiusure, assegna_movimenti, contanti_presunti, e_rimborso, estratto,
+    nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, righe_fattura, causale_breve,
 )
 
 D = Decimal
@@ -105,3 +105,45 @@ def test_causale_breve():
     t = ("Bonifico tramite Internet Banking *BAGNI PEPPO SNC DI DELLAsaldo FT 10 ID.BON:0899500025583034486832067750IT "
          "Info aggiuntive: Codice Riferimento Operazione")
     assert causale_breve(t) == "BAGNI PEPPO SNC DI DELLAsaldo FT 10"
+
+
+def test_rimborsi_del_fornitore():
+    assert e_rimborso("RESO PER ACCREDITO ERRATO SU FT 98 DEL 31 AGOSTO")
+    assert e_rimborso("restituzione pagamento doppio fattura n. 200")
+    assert e_rimborso("RIMBORSO PER ERRATO BONIFICO FT 232")
+    assert e_rimborso("Bonifico a vs favore RESO PER DOPPIO ADDEBITO")
+    assert not e_rimborso("CAPARRA PER SOGGIORNO PRESSO HOTEL DU PARC A NOME MARCO")
+    assert not e_rimborso("giroconto per versamento assegno su conto errato")
+    assert not e_rimborso("FATTURA DEL 3 7 2026 RIADDEBITO SPESE")
+    r = riga_entrata(mov(9, "Fornitore X", testo="RESO FT 98", importo="125.00", giorno=date(2026, 9, 24)), "nome")
+    assert (r.tipo, r.avere, r.dare, r.chiave) == ("entrata", D("125.00"), 0, "M:9")
+
+
+def test_contanti_presunti():
+    f = fatt(totale="211.00", giorno=date(2025, 6, 30))
+    contanti, bonifico = SimpleNamespace(tipo_pagamento="CONTANTI"), SimpleNamespace(tipo_pagamento="BONIFICO")
+    r = contanti_presunti(f, D("211.00"), [contanti], True, False, False)
+    assert (r.tipo, r.dare, r.chiave) == ("contanti", D("211.00"), "Q:SDI:1")
+    assert contanti_presunti(f, D("211.00"), [contanti], False, False, False) is None     # aperta in Passcom
+    assert contanti_presunti(f, D("211.00"), [contanti], True, True, False) is None      # già collegata (Cassa/mano)
+    assert contanti_presunti(f, D("211.00"), [contanti], True, False, True) is None      # pagamenti in banca vicini
+    assert contanti_presunti(f, D("211.00"), [contanti, bonifico], True, False, False) is None
+    assert contanti_presunti(f, D("0"), [contanti], True, False, False) is None          # nulla da pagare
+
+
+def test_chiusura_anno_precedente():
+    righe = [Riga("a", date(2024, 3, 1), "fattura", "F1", avere=D("100")),
+             Riga("b", date(2025, 3, 1), "fattura", "F2", avere=D("50")),
+             Riga("c", date(2025, 4, 1), "banca", "B1", dare=D("80")),
+             Riga("d", date(2026, 2, 1), "fattura", "F3", avere=D("30"))]
+    aggiungi_chiusure(righe, {2025, 2026})
+    z25, z26 = [r for r in righe if r.tipo == "chiusura"]
+    assert (z25.data, z25.dare, z25.avere) == (date(2024, 12, 31), D("100"), 0)
+    assert (z26.data, z26.dare, z26.avere) == (date(2025, 12, 31), 0, D("30"))         # pagato in più: in Avere
+    e = estratto(righe, [2025, 2026])
+    assert [b["saldo_iniziale"] for b in e["anni"]] == [0, 0] and e["saldo"] == D("30")
+    assert e["anni"][0]["righe"][-1][0].tipo == "chiusura" and e["anni"][0]["saldo_finale"] == 0
+    # anno senza saldo precedente: nessuna riga
+    righe = [Riga("a", date(2026, 3, 1), "fattura", "F1", avere=D("100"))]
+    aggiungi_chiusure(righe, {2026})
+    assert len(righe) == 1
