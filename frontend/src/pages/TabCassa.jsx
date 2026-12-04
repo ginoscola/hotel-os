@@ -6,6 +6,7 @@ import {
   Button, Card, Field, Input, Loading, Messaggio, Select, Table, Td, Th, useConferma,
 } from '../components/ui'
 import { colors } from '../styles/tokens.js'
+import UsciteContanti from './tesoreria/UsciteContanti.jsx'
 
 const annoCorrente = new Date().getFullYear()
 const oggiIso = oggiLocale()
@@ -247,6 +248,18 @@ export default function TabCassa() {
                   ))}
                 </tbody>
               </Table>
+            </Card>
+          )}
+
+          {/* Uscite di contante pagate ai fornitori: collegate a fornitore e fatture della Tesoreria (v4.43.0).
+              Solo admin: gli stessi dati si vedono anche in Tesoreria → Fornitori. */}
+          {admin && (
+            <Card title="Uscite di contante ai fornitori" style={{ marginTop: 24 }}>
+              <p className="ui-text-muted" style={{ marginTop: 0, fontSize: 'var(--fs-xs)' }}>
+                Le rettifiche negative sono uscite di contante: collegandole a un fornitore e alle sue fatture,
+                le fatture risultano pagate nello Scadenzario e nell'estratto conto della Tesoreria.
+              </p>
+              <UsciteContanti puoModificare anno={anno} onCambio={carica} />
             </Card>
           )}
         </>

@@ -14,7 +14,9 @@ import {
   Badge, Button, Card, Drawer, Field, Input, KpiTile, Loading, Messaggio, Modal, SegmentedControl, Select, StatoVuoto,
   Table, Td, Th, useAvvisi, useConferma,
 } from '../../components/ui'
+import { isAdmin } from '../../utils/auth.js'
 import { Importo, isoLocale, oggiISO, queryString } from './helpers.jsx'
+import ModaleContanti from './ModaleContanti.jsx'
 
 const LS_VISTA = 'tesoreria_scadenzario_vista'
 
@@ -547,6 +549,7 @@ function DettaglioFornitore({ codice, permessi, versione, onChiudi, onCambio }) 
   const [d, setD] = useState(null)
   const [manuale, setManuale] = useState(null)
   const [pagate, setPagate] = useState(null)
+  const [contanti, setContanti] = useState(null)
   const { sel, imposta, svuota } = useSelezione()
   const avvisi = useAvvisi()
   const conferma = useConferma()
@@ -592,6 +595,11 @@ function DettaglioFornitore({ codice, permessi, versione, onChiudi, onCambio }) 
               <Button size="sm" disabled={!selezionate.length} onClick={() => setManuale(selezionate)}>Abbina a un pagamento</Button>
               <Button size="sm" variant="secondary" disabled={!selezionate.some(r => r.stato !== 'pagata_manuale')}
                 onClick={() => setPagate(selezionate.filter(r => r.stato !== 'pagata_manuale'))}>Segna pagate</Button>
+              {d.piva && isAdmin() && (
+                <Button size="sm" variant="secondary" disabled={!selezionate.some(r => r.stato !== 'pagata_manuale')}
+                  title="Registra l'uscita di contante in Corrispettivi → Cassa e chiude le scadenze scelte"
+                  onClick={() => setContanti(selezionate.filter(r => r.stato !== 'pagata_manuale'))}>Pagata in contanti</Button>
+              )}
               {selezionate.some(r => r.stato === 'pagata_manuale') && (
                 <Button size="sm" variant="ghost" onClick={togliManuali}>Togli "pagata a mano"</Button>
               )}
@@ -645,6 +653,11 @@ function DettaglioFornitore({ codice, permessi, versione, onChiudi, onCambio }) 
         onFatto={() => { setManuale(null); svuota(); onCambio() }} />}
       {pagate && <ModalePagate righe={pagate} onChiudi={() => setPagate(null)}
         onFatto={() => { setPagate(null); svuota(); onCambio() }} />}
+      {contanti && (
+        <ModaleContanti piva={d.piva} fornitore={d.fornitore} fornitoreFisso chiavi={contanti.map(r => r.chiave)}
+          importo={Math.round(contanti.reduce((x, r) => x + (r.aperto || r.importo), 0) * 100) / 100}
+          onChiudi={() => setContanti(null)} onFatto={() => { setContanti(null); svuota(); onCambio() }} />
+      )}
     </Drawer>
   )
 }

@@ -1394,7 +1394,7 @@ registrata dallo studio come pareggio; Passcom però ha la scadenza al totale de
   nello stato, badge "omaggio, nulla dovuto", motivo apposito nell'export. Sui dati reali solo la 155/OMA. Non dovuto
   totale: 2.154,93 € su 6 scadenze; scaduto 16.093,23 € (14).
 
-### Estratti conto dei fornitori (04/12/2026, v4.43.0 in corso) — passi 1 e 2 di 3 fatti
+### Estratti conto dei fornitori (04/12/2026, v4.43.0) — fatto (3 passi)
 **Decisioni dell'utente (04/12/2026)**: scheda nuova "Fornitori" in Tesoreria (non dentro lo Scadenzario); formato
 contabile Data · Descrizione · Dare · Avere · Saldo · Note; uno o più anni (anche non consecutivi); intestazione con il
 **codice conto dello studio** (601.xxxxx: da Passcom, altrimenti inserito a mano una volta); note automatiche **e**
@@ -1451,6 +1451,20 @@ scrittura in Corrispettivi. Passi: 1 backend estratto · 2 collegamento Cassa ne
   "caparra restituita" e "marta gluten free": nessun fornitore. Elenco 1,0 s.
 - Test: 1 in `test_tesoreria_fatture_api.py` (proposta, collegamento, creazione in Cassa, 409, cancellazione, permessi).
 
+**Passo 3 — frontend (v4.43.0)**
+- Scheda **Fornitori** in Tesoreria (`pages/tesoreria/TabFornitori.jsx`, dopo Scadenzario). Elenco ordinabile con filtri
+  Tutti / Con saldo / Con note; sezioni apribili "Pagamenti da assegnare" e "Pagamenti in contanti". Estratto del
+  fornitore: codice conto modificabile, KPI saldo a oggi e aperto in Passcom, scelta degli anni (checkbox), export,
+  card "Pagamenti forse di questo fornitore" ("Sono suoi") e pagamenti ambigui ("È suo"); una tabella per anno (saldo
+  iniziale, righe, totali) con azioni Nota / Non è suo / Automatico / Fatture….
+- `ModaleContanti.jsx`: senza `cassaId` crea l'uscita in Cassa ("Pagata in contanti", solo admin), con `cassaId`
+  collega/scollega un'uscita esistente; fornitore da datalist, documenti con checkbox, totale e differenza.
+  `UsciteContanti.jsx` (prop `anno` facoltativa): elenco delle uscite con collegamento o proposta (Conferma / Collega…).
+- **Scadenzario** → dettaglio fornitore: pulsante "Pagata in contanti" sulle scadenze selezionate (serve `piva` unica
+  del codice Passcom, restituita da `dettaglio_fornitore`; solo admin).
+- **Corrispettivi → Cassa** (`TabCassa.jsx`): card "Uscite di contante ai fornitori" (solo admin, filtrata per anno)
+  con `UsciteContanti`; dopo un collegamento ricarica il riepilogo della Cassa.
+
 ### Da fare più avanti (idee approvate dall'utente, non ancora pianificate)
 - **Ritmo di incasso da più anni** (03/11/2026): oggi entrate e caparre della previsione usano un solo anno di
   riferimento (`anno_riferimento()`, il più recente). ⚠️ Per l'utente i dati affidabili partono dalla **stagione 2026**
@@ -1498,7 +1512,9 @@ esistenti, mai query duplicate sulle loro tabelle.
 
 ### Diario sessioni
 - **04/12/2026** — Estratti conto dei fornitori: strategia approvata (6 decisioni, sezione sopra) e passo 1 (backend)
-  fatto; poi passo 2 (contanti = uscite della Cassa collegate, sezione sopra). Prossimo: passo 3 (frontend, v4.43.0).
+  fatto; poi passo 2 (contanti = uscite della Cassa collegate, sezione sopra) e passo 3 (frontend, **v4.43.0**):
+  scheda Fornitori, "Pagata in contanti" in estratto e Scadenzario, uscite collegabili in Corrispettivi → Cassa.
+  Serve il riavvio del backend (`hotelos-restart`). Prossimo: uso reale, conferma delle proposte (A2A, Sky, contanti).
 - **03/12/2026** — Scaduti segnalati dall'utente come pagati. Bagni Peppo ft 7 (11/08, 4.270 €): nessun pagamento in
   banca (pagate ft 4 e ft 10, saltata la 7), lasciata com'è. Sky 351697231: importo della fattura elettronica più basso
   di Passcom → regola `importo_dovuto()` (v4.42.1, sezione sopra).

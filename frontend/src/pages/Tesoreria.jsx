@@ -1,5 +1,6 @@
 // Modulo Tesoreria — flusso di cassa di KM di Mare S.r.l.: posizione attuale, consuntivo,
-// movimenti bancari, scadenzario fornitori (Passcom ↔ banca), fatture ricevute dallo SDI, import di estratti conto,
+// movimenti bancari, scadenzario fornitori (Passcom ↔ banca), estratti conto dei fornitori, fatture ricevute dallo SDI,
+// import di estratti conto,
 // scadenzario e ZIP delle fatture, documenti fiscali in PDF (dichiarazioni, avvisi TARI).
 // Configurazione in Admin → Tesoreria.
 import { useState } from 'react'
@@ -8,6 +9,7 @@ import TabCaparre from './tesoreria/TabCaparre.jsx'
 import TabConsuntivo from './tesoreria/TabConsuntivo.jsx'
 import TabDocumentiFiscali from './tesoreria/TabDocumentiFiscali.jsx'
 import TabFatture from './tesoreria/TabFatture.jsx'
+import TabFornitori from './tesoreria/TabFornitori.jsx'
 import TabImpegni from './tesoreria/TabImpegni.jsx'
 import TabImport from './tesoreria/TabImport.jsx'
 import TabKpi from './tesoreria/TabKpi.jsx'
@@ -29,6 +31,7 @@ const TABS = [
   { id: 'caparre', label: 'Caparre' },
   { id: 'movimenti', label: 'Movimenti' },
   { id: 'scadenzario', label: 'Scadenzario' },
+  { id: 'fornitori', label: 'Fornitori' },
   { id: 'fatture', label: 'Fatture' },
   { id: 'import', label: 'Import e saldi' },
   { id: 'documenti', label: 'Documenti fiscali' },
@@ -79,6 +82,7 @@ export default function Tesoreria() {
           filtroIniziale={filtroMovimenti} />
       )}
       {tab === 'scadenzario' && <TabScadenzario key={versione} permessi={permessi} onVaiA={vaiA} />}
+      {tab === 'fornitori' && <TabFornitori key={versione} permessi={permessi} />}
       {tab === 'fatture' && <TabFatture key={versione} permessi={permessi} onVaiA={vaiA} />}
       {tab === 'import' && <TabImport conti={conti} permessi={permessi} onCambio={datiCambiati} />}
       {tab === 'documenti' && <TabDocumentiFiscali key={versione} permessi={permessi} />}

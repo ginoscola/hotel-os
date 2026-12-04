@@ -24,8 +24,8 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.tesoreria import (
-    TesoreriaAbbinamento, TesoreriaAbbinamentoMovimento, TesoreriaAbbinamentoScadenza, TesoreriaMovimento,
-    TesoreriaPagataManuale,
+    TesoreriaAbbinamento, TesoreriaAbbinamentoMovimento, TesoreriaAbbinamentoScadenza, TesoreriaFornitorePiva,
+    TesoreriaMovimento, TesoreriaPagataManuale,
 )
 from app.routers.corrispettivi_documenti import _risposta_tabella
 from app.routers.tesoreria_abbinamenti import _abbinamenti_json, _alias, _uscite_pagamento, fornitori_carta, fotografia_corrente
@@ -255,8 +255,10 @@ def dettaglio_fornitore(codice: str, db: Session = Depends(get_db), _=Depends(pu
         mensile[m.data.strftime("%Y-%m")] += -m.importo
     abbinamenti = db.query(TesoreriaAbbinamento).filter(TesoreriaAbbinamento.codice_fornitore == codice) \
         .order_by(TesoreriaAbbinamento.id.desc()).all()
+    pive = [p for (p,) in db.query(TesoreriaFornitorePiva.piva).filter(TesoreriaFornitorePiva.codice_fornitore == codice)]
     return _json({
         "codice_fornitore": codice, "fornitore": nome, "riepilogo": riepilogo_f,
+        "piva": pive[0] if len(pive) == 1 else None,        # per "Pagata in contanti" e l'estratto conto
         "nomi_in_banca": sorted(alias),
         "scadenze": sorted(scadenze, key=lambda r: r["data_scadenza"]),
         "pagamenti": [{"id": m.id, "data_contabile": m.data, "importo": m.importo, "controparte": m.controparte,

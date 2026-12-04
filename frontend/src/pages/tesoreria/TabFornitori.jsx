@@ -1,0 +1,393 @@
+// Estratti conto dei fornitori (v4.43.0). Ricostruiti da fatture elettroniche (SDI) e pagamenti (banca, contanti dalla
+// Cassa, pagate a mano, carta): fattura in Avere, pagamenti/note di credito/quote non dovute in Dare, saldo = debito.
+// Elenco con ricerca → estratto del fornitore per uno o più anni, con note automatiche (cose da verificare) e manuali,
+// codice conto dello studio, pagamenti da collegare (nome in banca da imparare, pagamenti ambigui), export.
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import api from '../../api/client.js'
+import { ExportMenu } from '../../components/ExportMenu.jsx'
+import { colors } from '../../styles/tokens.js'
+import { formatData, formatEuro, formatN, mostraErrore } from '../../utils/format.js'
+import { isAdmin } from '../../utils/auth.js'
+import {
+  Badge, Button, Card, Checkbox, Field, Input, KpiTile, Loading, Messaggio, Modal, SegmentedControl, SezioneApribile,
+  Select, StatoVuoto, Table, Td, Textarea, Th, ThOrdinabile, useAvvisi, useConferma,
+} from '../../components/ui'
+import { queryString } from './helpers.jsx'
+import ModaleContanti from './ModaleContanti.jsx'
+import UsciteContanti from './UsciteContanti.jsx'
+
+const FILTRI = [
+  { value: 'tutti', label: 'Tutti' },
+  { value: 'aperti', label: 'Con saldo' },
+  { value: 'note', label: 'Con note' },
+]
+
+// ── Elenco ─────────────────────────────────────────────────────────────────────
+
+function PagamentiDaAssegnare({ puoModificare, onCambio }) {
+  const [righe, setRighe] = useState(null)
+  const [scelte, setScelte] = useState({})
+  const avvisi = useAvvisi()
+  const carica = useCallback(() => {
+    api.get('/tesoreria/fornitori/da-assegnare').then(r => setRighe(r.data))
+      .catch(e => { setRighe([]); avvisi.errore(mostraErrore(e)) })
+  }, [avvisi])
+  useEffect(() => { carica() }, [carica])
+
+  async function assegna(r) {
+    const piva = scelte[r.movimento_id]
+    try {
+      await api.put(`/tesoreria/fornitori/movimenti/${r.movimento_id}`, { piva: piva === 'nessuno' ? null : piva })
+      avvisi.successo('Pagamento assegnato')
+      carica()
+      onCambio()
+    } catch (e) { avvisi.errore(mostraErrore(e)) }
+  }
+
+  if (righe === null) return <Loading />
+  if (!righe.length) return <StatoVuoto>Nessun pagamento da assegnare.</StatoVuoto>
+  return (
+    <Table compact maxHeight="45vh">
+      <thead><tr><Th>Data</Th><Th num>Importo</Th><Th>In banca</Th><Th>Di quale fornitore?</Th><Th></Th></tr></thead>
+      <tbody>
+        {righe.map(r => (
+          <tr key={r.movimento_id}>
+            <Td style={{ whiteSpace: 'nowrap' }}>{formatData(r.data)}</Td>
+            <Td num>{formatEuro(r.importo)}</Td>
+            <Td title={r.descrizione}>{r.controparte}</Td>
+            <Td>
+              <Select value={scelte[r.movimento_id] || ''} disabled={!puoModificare}
+                onChange={e => setScelte(s => ({ ...s, [r.movimento_id]: e.target.value }))}>
+                <option value="">— scegli —</option>
+                {r.fornitori.map(f => <option key={f.piva} value={f.piva}>{f.nome}</option>)}
+                <option value="nessuno">Nessuno di questi</option>
+              </Select>
+            </Td>
+            <Td>{puoModificare && <Button size="sm" disabled={!scelte[r.movimento_id]} onClick={() => assegna(r)}>Assegna</Button>}</Td>
+          </tr>
+        ))}
+      </tbody>
+    </Table>
+  )
+}
+
+function Elenco({ dati, onApri, permessi, onCambio }) {
+  const [testo, setTesto] = useState('')
+  const [filtro, setFiltro] = useState('tutti')
+  const [ordine, setOrdine] = useState({ campo: 'nome', dir: 'asc' })
+  const [aperte, setAperte] = useState({ assegnare: false, contanti: false })
+  const ordina = campo => setOrdine(o => ({ campo, dir: o.campo === campo && o.dir === 'asc' ? 'desc' : 'asc' }))
+  const elenco = useMemo(() => {
+    const t = testo.trim().toLowerCase()
+    const sel = dati.fornitori.filter(f => (!t || f.nome.toLowerCase().includes(t) || f.piva.includes(t)
+      || (f.codice_conto || '').includes(t))
+      && (filtro !== 'aperti' || Math.abs(f.saldo) >= 0.01) && (filtro !== 'note' || f.n_note > 0))
+    const segno = ordine.dir === 'asc' ? 1 : -1
+    return [...sel].sort((a, b) => {
+      const x = a[ordine.campo], y = b[ordine.campo]
+      return segno * (typeof x === 'string' ? x.localeCompare(y || '') : (x || 0) - (y || 0))
+    })
+  }, [dati, testo, filtro, ordine])
+  const th = (campo, label, num) => (
+    <ThOrdinabile campo={campo} ordinaPer={ordine.campo} direzione={ordine.dir} onOrdina={ordina} num={num}>{label}</ThOrdinabile>
+  )
+
+  return (
+    <>
+      <SezioneApribile titolo={`Pagamenti da assegnare (${formatN(dati.n_da_assegnare)})`}
+        nota="pagamenti in banca con un nome simile a più fornitori"
+        aperta={aperte.assegnare} onToggle={() => setAperte(a => ({ ...a, assegnare: !a.assegnare }))}>
+        <PagamentiDaAssegnare puoModificare={permessi.puo_modificare} onCambio={onCambio} />
+      </SezioneApribile>
+      <SezioneApribile titolo="Pagamenti in contanti (Cassa)" nota="uscite di contante di Corrispettivi → Cassa e i loro fornitori"
+        aperta={aperte.contanti} onToggle={() => setAperte(a => ({ ...a, contanti: !a.contanti }))}>
+        <UsciteContanti puoModificare={permessi.puo_modificare} onCambio={onCambio} />
+      </SezioneApribile>
+      <Card title={`Fornitori — ${formatN(elenco.length)}`}
+        actions={<div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+          <SegmentedControl options={FILTRI} value={filtro} onChange={setFiltro} />
+          <Input value={testo} placeholder="Nome, P.IVA o conto" onChange={e => setTesto(e.target.value)} />
+        </div>}>
+        <Table compact maxHeight="65vh">
+          <thead>
+            <tr>
+              {th('nome', 'Fornitore')}{th('codice_conto', 'Conto')}{th('n_fatture', 'Fatture', true)}
+              {th('avere', 'Avere', true)}{th('dare', 'Dare', true)}{th('saldo', 'Saldo', true)}
+              {th('ultima_data', 'Ultimo movimento')}{th('n_note', 'Note', true)}
+            </tr>
+          </thead>
+          <tbody>
+            {elenco.map(f => (
+              <tr key={f.piva} className={Math.abs(f.saldo) < 0.01 ? 'ui-riga-attenuata' : undefined}>
+                <Td>
+                  <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm" onClick={() => onApri(f.piva)}>{f.nome}</button>
+                </Td>
+                <Td muted>{f.codice_conto || '—'}</Td>
+                <Td num>{formatN(f.n_fatture)}</Td>
+                <Td num>{formatEuro(f.avere)}</Td>
+                <Td num>{formatEuro(f.dare)}</Td>
+                <Td num tot style={f.saldo < -0.01 ? { color: colors.info } : undefined}>{formatEuro(f.saldo)}</Td>
+                <Td muted>{formatData(f.ultima_data)}</Td>
+                <Td num>{f.n_note ? <Badge tono="warn">{f.n_note}</Badge> : '—'}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+        <p className="ui-text-muted" style={{ marginTop: 8 }}>
+          Saldo = fatture − pagamenti, note di credito e quote non dovute: positivo = da pagare, negativo = pagato in
+          anticipo (o fatture prima del 2025, non presenti). In grigio i fornitori a saldo zero. Dati da gennaio 2025.
+        </p>
+      </Card>
+    </>
+  )
+}
+
+// ── Estratto di un fornitore ───────────────────────────────────────────────────
+
+function ModaleNota({ riga, piva, onChiudi, onFatto }) {
+  const [nota, setNota] = useState(riga.nota_manuale || '')
+  const [lavoro, setLavoro] = useState(false)
+  const avvisi = useAvvisi()
+  async function salva() {
+    setLavoro(true)
+    try {
+      await api.put('/tesoreria/fornitori/note', { chiave: riga.chiave, piva, nota })
+      onFatto()
+    } catch (e) { avvisi.errore(mostraErrore(e)); setLavoro(false) }
+  }
+  return (
+    <Modal titolo="Nota sulla riga" onChiudi={onChiudi} larghezza={520}
+      footer={<>
+        <Button variant="secondary" onClick={onChiudi}>Annulla</Button>
+        <Button onClick={salva} disabled={lavoro}>{nota.trim() ? 'Salva' : 'Togli la nota'}</Button>
+      </>}>
+      <p className="ui-text-muted" style={{ marginTop: 0 }}>{formatData(riga.data)} · {riga.descrizione}</p>
+      <Textarea rows={4} value={nota} style={{ width: '100%' }} autoFocus onChange={e => setNota(e.target.value)} />
+    </Modal>
+  )
+}
+
+function CodiceConto({ e, puoModificare, onFatto }) {
+  const [modifica, setModifica] = useState(false)
+  const [codice, setCodice] = useState(e.codice_conto || '')
+  const avvisi = useAvvisi()
+  async function salva() {
+    try {
+      await api.put(`/tesoreria/fornitori/${e.piva}/codice-conto`, { codice })
+      setModifica(false)
+      onFatto()
+    } catch (err) { avvisi.errore(mostraErrore(err)) }
+  }
+  if (modifica) {
+    return (
+      <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+        <Input value={codice} placeholder="601.xxxxx" style={{ width: 120 }} onChange={ev => setCodice(ev.target.value)} />
+        <Button size="sm" onClick={salva}>Salva</Button>
+        <Button size="sm" variant="ghost" onClick={() => setModifica(false)}>Annulla</Button>
+      </span>
+    )
+  }
+  return (
+    <span>
+      Conto <strong>{e.codice_conto || 'non indicato'}</strong>
+      {puoModificare && <Button size="sm" variant="ghost" onClick={() => setModifica(true)} style={{ marginLeft: 4 }}>
+        {e.codice_conto ? 'Cambia' : 'Inserisci'}</Button>}
+    </span>
+  )
+}
+
+function NoteRiga({ r }) {
+  return (
+    <>
+      {r.note.map(n => <div key={n} style={{ color: 'var(--color-warning-text)' }}>{n}</div>)}
+      {r.nota_manuale && <div style={{ fontStyle: 'italic' }}>{r.nota_manuale}</div>}
+    </>
+  )
+}
+
+function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContanti }) {
+  return (
+    <Table compact>
+      <thead>
+        <tr><Th>Data</Th><Th>Descrizione</Th><Th num>Dare</Th><Th num>Avere</Th><Th num tot>Saldo</Th><Th>Note</Th>{puoModificare && <Th></Th>}</tr>
+      </thead>
+      <tbody>
+        <tr className="ui-riga-subtotale">
+          <Td>{formatData(`${b.anno}-01-01`)}</Td><Td>Saldo iniziale {b.anno}</Td><Td num></Td><Td num></Td>
+          <Td num tot>{formatEuro(b.saldo_iniziale)}</Td><Td></Td>{puoModificare && <Td></Td>}
+        </tr>
+        {b.righe.map(r => (
+          <tr key={r.chiave} className={r.tipo === 'non_dovuto' ? 'ui-riga-attenuata' : r.note.length ? 'ui-riga-avviso' : undefined}>
+            <Td style={{ whiteSpace: 'nowrap' }}>{formatData(r.data)}</Td>
+            <Td>
+              {r.descrizione}
+              {r.collegato_con && <span className="ui-text-muted"> · collegato per {r.collegato_con}</span>}
+            </Td>
+            <Td num>{r.dare ? formatEuro(r.dare) : ''}</Td>
+            <Td num>{r.avere ? formatEuro(r.avere) : ''}</Td>
+            <Td num tot>{formatEuro(r.saldo)}</Td>
+            <Td style={{ fontSize: 12 }}><NoteRiga r={r} /></Td>
+            {puoModificare && (
+              <Td style={{ whiteSpace: 'nowrap' }}>
+                {r.tipo !== 'non_dovuto' && <Button size="sm" variant="ghost" onClick={() => onNota(r)}>Nota</Button>}
+                {r.tipo === 'banca' && <Button size="sm" variant="ghost" onClick={() => onTogli(r)}>Non è suo</Button>}
+                {r.tipo === 'banca' && r.collegato_con === 'scelto a mano' && (
+                  <Button size="sm" variant="ghost" onClick={() => onAutomatico(r)}>Automatico</Button>
+                )}
+                {r.tipo === 'contanti' && <Button size="sm" variant="ghost" onClick={() => onContanti(r)}>Fatture…</Button>}
+              </Td>
+            )}
+          </tr>
+        ))}
+        <tr className="ui-riga-totale">
+          <Td></Td><Td>Totali {b.anno}</Td><Td num>{formatEuro(b.dare)}</Td><Td num>{formatEuro(b.avere)}</Td>
+          <Td num tot>{formatEuro(b.saldo_finale)}</Td><Td></Td>{puoModificare && <Td></Td>}
+        </tr>
+      </tbody>
+    </Table>
+  )
+}
+
+function Estratto({ piva, permessi, onIndietro }) {
+  const [anni, setAnni] = useState(null)        // null = quelli proposti dal server (ultimo anno)
+  const [e, setE] = useState(null)
+  const [errore, setErrore] = useState(null)
+  const [nota, setNota] = useState(null)
+  const [contanti, setContanti] = useState(null)
+  const avvisi = useAvvisi()
+  const conferma = useConferma()
+  const puoModificare = permessi.puo_modificare
+
+  const carica = useCallback(() => {
+    api.get(`/tesoreria/fornitori/${encodeURIComponent(piva)}/estratto`, { params: { anni: anni ? anni.join(',') : undefined } })
+      .then(r => { setE(r.data); if (!anni) setAnni(r.data.anni.map(b => b.anno)) })
+      .catch(err => setErrore(mostraErrore(err)))
+  }, [piva, anni])
+  useEffect(() => { carica() }, [carica])
+
+  const cambiaAnno = (anno, on) => setAnni(a => {
+    const n = on ? [...new Set([...(a || []), anno])] : (a || []).filter(x => x !== anno)
+    return n.length ? n.sort() : a          // almeno un anno
+  })
+
+  async function azione(fn, messaggio) {
+    try { await fn(); if (messaggio) avvisi.successo(messaggio); carica() } catch (err) { avvisi.errore(mostraErrore(err)) }
+  }
+  const imparaNome = g => azione(() => api.post(`/tesoreria/fornitori/${encodeURIComponent(piva)}/nome-banca`, { nome_banca: g.nome_banca }),
+    `${g.n} pagamenti collegati: il nome "${g.controparte}" è imparato`)
+  const assegnaQui = m => azione(() => api.put(`/tesoreria/fornitori/movimenti/${m.movimento_id}`, { piva }), 'Pagamento assegnato')
+  const togli = async r => {
+    if (!await conferma({ titolo: 'Non è di questo fornitore', messaggio: `Il pagamento del ${formatData(r.data)} di ${formatEuro(r.dare)} non sarà più attribuito a ${e.nome}.`, confermaLabel: 'Togli' })) return
+    azione(() => api.put(`/tesoreria/fornitori/movimenti/${r.movimento_id}`, { piva: null }), 'Pagamento tolto')
+  }
+  const automatico = r => azione(() => api.delete(`/tesoreria/fornitori/movimenti/${r.movimento_id}`), 'Torna all\'assegnazione automatica')
+
+  if (errore) return <><Button variant="ghost" onClick={onIndietro}>← Tutti i fornitori</Button><Messaggio>{errore}</Messaggio></>
+  if (!e) return <Loading />
+  const urlExport = `/tesoreria/fornitori/${encodeURIComponent(piva)}/estratto/export?${queryString({ anni: (anni || []).join(',') })}`
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div><Button variant="ghost" onClick={onIndietro}>← Tutti i fornitori</Button></div>
+      <Card title={e.nome} actions={<div style={{ display: 'flex', gap: 8 }}>
+        {puoModificare && isAdmin() && <Button size="sm" variant="secondary" onClick={() => setContanti({})}>Pagata in contanti</Button>}
+        <ExportMenu nome={`estratto_conto_${e.piva}`} url={urlExport} />
+      </div>}>
+        <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
+          <span>P.IVA <strong>{e.piva}</strong></span>
+          <CodiceConto e={e} puoModificare={puoModificare} onFatto={carica} />
+        </div>
+        <div className="ui-kpi-row" style={{ marginBottom: 12 }}>
+          <KpiTile label="Saldo a oggi" value={formatEuro(e.saldo)} sub={e.saldo < -0.01 ? 'pagato in anticipo' : e.saldo > 0.01 ? 'da pagare' : 'in pari'}
+            colore={e.saldo > 0.01 ? colors.danger : undefined} />
+          {e.passcom && <KpiTile label="Aperto in Passcom" value={formatEuro(e.passcom.aperto)}
+            sub={`${formatN(e.passcom.n_scadenze)} righe nello scadenzario del ${formatData(e.data_fotografia)}`} />}
+        </div>
+        <Field label="Anni">
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+            {e.anni_disponibili.map(a => (
+              <Checkbox key={a} label={String(a)} checked={(anni || []).includes(a)} onChange={on => cambiaAnno(a, on)} />
+            ))}
+          </div>
+        </Field>
+      </Card>
+      {e.note_generali.map(n => <Messaggio key={n} tipo="warn">{n}</Messaggio>)}
+
+      {e.possibili.length > 0 && (
+        <Card title="Pagamenti forse di questo fornitore" style={{ marginBottom: 0 }}>
+          <p className="ui-text-muted" style={{ marginTop: 0 }}>
+            In banca con un nome simile ma non abbastanza per collegarli da soli. Confermando il nome, HotelOS lo impara e
+            collega tutti i pagamenti con quel nome (anche i prossimi).
+          </p>
+          <Table compact>
+            <thead><tr><Th>Nome in banca</Th><Th num>Pagamenti</Th><Th num>Totale</Th><Th>Periodo</Th><Th></Th></tr></thead>
+            <tbody>
+              {e.possibili.map(g => (
+                <tr key={g.nome_banca}>
+                  <Td>{g.controparte}</Td><Td num>{formatN(g.n)}</Td><Td num>{formatEuro(g.importo)}</Td>
+                  <Td muted>{formatData(g.dal)} – {formatData(g.al)}</Td>
+                  <Td>{puoModificare && <Button size="sm" onClick={() => imparaNome(g)}>Sono suoi</Button>}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+      )}
+      {e.da_assegnare.length > 0 && (
+        <Card title="Pagamenti con un nome simile anche ad altri fornitori">
+          <Table compact>
+            <thead><tr><Th>Data</Th><Th num>Importo</Th><Th>In banca</Th><Th>Altri possibili</Th><Th></Th></tr></thead>
+            <tbody>
+              {e.da_assegnare.map(m => (
+                <tr key={m.movimento_id}>
+                  <Td>{formatData(m.data)}</Td><Td num>{formatEuro(m.importo)}</Td><Td title={m.descrizione}>{m.controparte}</Td>
+                  <Td muted>{m.fornitori.filter(f => f.piva !== piva).map(f => f.nome).join(', ')}</Td>
+                  <Td>{puoModificare && <Button size="sm" onClick={() => assegnaQui(m)}>È suo</Button>}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+      )}
+
+      {e.anni.map(b => (
+        <Fragment key={b.anno}>
+          <Card title={`${b.anno} — saldo finale ${formatEuro(b.saldo_finale)}`}>
+            {b.righe.length === 0 && <p className="ui-text-muted" style={{ marginTop: 0 }}>Nessun movimento nell'anno.</p>}
+            <TabellaAnno b={b} puoModificare={puoModificare} onNota={setNota} onTogli={togli} onAutomatico={automatico}
+              onContanti={r => setContanti({ cassaId: Number(r.chiave.slice(2)), data: r.data, importo: r.dare })} />
+          </Card>
+        </Fragment>
+      ))}
+      <p className="ui-text-muted">
+        Ricostruito da fatture elettroniche e pagamenti (banca, contanti in Cassa, pagate a mano, carta). In giallo le righe
+        con cose da verificare. «Non è suo» toglie un pagamento attribuito a torto; «Nota» aggiunge un appunto alla riga.
+      </p>
+
+      {nota && <ModaleNota riga={nota} piva={piva} onChiudi={() => setNota(null)} onFatto={() => { setNota(null); carica() }} />}
+      {contanti && (
+        <ModaleContanti cassaId={contanti.cassaId} data={contanti.data} importo={contanti.importo} collegata={!!contanti.cassaId}
+          piva={piva} fornitore={e.nome} fornitoreFisso={!contanti.cassaId}
+          onChiudi={() => setContanti(null)} onFatto={() => { setContanti(null); carica() }} />
+      )}
+    </div>
+  )
+}
+
+// ── Scheda ─────────────────────────────────────────────────────────────────────
+
+export default function TabFornitori({ permessi, pivaIniziale }) {
+  const [dati, setDati] = useState(null)
+  const [errore, setErrore] = useState(null)
+  const [piva, setPiva] = useState(pivaIniziale || null)
+
+  const carica = useCallback(() => {
+    api.get('/tesoreria/fornitori').then(r => setDati(r.data)).catch(e => setErrore(mostraErrore(e)))
+  }, [])
+  useEffect(() => { carica() }, [carica])
+
+  if (piva) return <Estratto piva={piva} permessi={permessi} onIndietro={() => { setPiva(null); carica() }} />
+  if (errore) return <Messaggio>{errore}</Messaggio>
+  if (!dati) return <Loading />
+  return <Elenco dati={dati} onApri={setPiva} permessi={permessi} onCambio={carica} />
+}
