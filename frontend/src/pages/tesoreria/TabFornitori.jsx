@@ -232,7 +232,10 @@ function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContan
             {puoModificare && (
               <Td style={{ whiteSpace: 'nowrap' }}>
                 {!['non_dovuto', 'chiusura'].includes(r.tipo) && <Button size="sm" variant="ghost" onClick={() => onNota(r)}>Nota</Button>}
-                {['banca', 'entrata'].includes(r.tipo) && <Button size="sm" variant="ghost" onClick={() => onTogli(r)}>Non è suo</Button>}
+                {['banca', 'entrata'].includes(r.tipo) && (
+                  <Button size="sm" variant="danger-soft" style={{ marginLeft: 4 }} onClick={() => onTogli(r)}
+                    title="Questo pagamento non è di questo fornitore: toglilo dall'estratto">Non è suo</Button>
+                )}
                 {['banca', 'entrata'].includes(r.tipo) && r.collegato_con === 'scelto a mano' && (
                   <Button size="sm" variant="ghost" onClick={() => onAutomatico(r)}>Automatico</Button>
                 )}
@@ -280,7 +283,13 @@ function Estratto({ piva, permessi, onIndietro }) {
   const assegnaQui = m => azione(() => api.put(`/tesoreria/fornitori/movimenti/${m.movimento_id}`, { piva }), 'Pagamento assegnato')
   const togli = async r => {
     const cosa = r.tipo === 'entrata' ? 'Il rimborso' : 'Il pagamento'
-    if (!await conferma({ titolo: 'Non è di questo fornitore', messaggio: `${cosa} del ${formatData(r.data)} di ${formatEuro(r.dare || r.avere)} non sarà più attribuito a ${e.nome}.`, confermaLabel: 'Togli' })) return
+    if (!await conferma({
+      titolo: `Togliere ${cosa.toLowerCase()} da ${e.nome}?`,
+      messaggio: `${cosa} del ${formatData(r.data)} di ${formatEuro(r.dare || r.avere)} (${r.descrizione}) non sarà più attribuito `
+        + `a questo fornitore e sparirà dal suo estratto conto. La scelta resta anche dopo nuovi import; non viene `
+        + `spostato a un altro fornitore (per farlo usa «È suo» nel suo estratto).`,
+      confermaLabel: 'Sì, non è suo', pericolo: true,
+    })) return
     azione(() => api.put(`/tesoreria/fornitori/movimenti/${r.movimento_id}`, { piva: null }), 'Pagamento tolto')
   }
   const chiusura = (anno, chiusa) => azione(() => api.put(`/tesoreria/fornitori/${encodeURIComponent(piva)}/chiusura/${anno}`, { chiusa }),
