@@ -127,7 +127,7 @@ def pulisci(test_engine):
         conn.execute(text(
             "TRUNCATE tesoreria_fatture_import, tesoreria_fornitori_piva, tesoreria_abbinamenti, "
             "tesoreria_pagate_manuali, tesoreria_fornitori_banca, tesoreria_movimenti, tesoreria_conti, "
-            "tesoreria_scadenze, tesoreria_scad_import, user_module_permissions, module_permissions, modules, users "
+            "tesoreria_scadenze, tesoreria_scad_import, tesoreria_estratto_note, user_module_permissions, module_permissions, modules, users "
             "RESTART IDENTITY CASCADE"))
         conn.execute(text("INSERT INTO modules (code, name, ordine, attivo) VALUES ('tesoreria', 'TESORERIA', 30, true)"))
         conn.execute(text("""
@@ -594,3 +594,57 @@ def test_scadenzario_usa_importo_della_fattura_elettronica(client, Sessione, tes
     assert st["totali"]["scaduto"]["importo"] == 50
     e = client.get("/tesoreria/scadenzario/da-segnalare/export", params={"formato": "csv"}).content.decode("utf-8-sig")
     assert "TV SATELLITE" in e and "Non dovuto: in Passcom 724,68 €" in e and "chiede 120,56 €" in e
+
+
+def test_estratto_conto_fornitore(client, Sessione):
+    """Fatture SDI + pagamenti in banca per nome e IBAN, codice conto da Passcom, nota manuale, nome in banca imparato,
+    export. Dati sintetici."""
+    reg = OGGI - timedelta(days=1)
+    _passcom(Sessione, reg, [("601.00001", "PESCE FRESCO S.R.L.", "2", date(2026, 3, 1), "200.00", date(2026, 4, 30))])
+    _importa(client, zip_fatture([
+        ("1", date(2025, 11, 2), fattura_xml("01111111111", "Pesce Fresco Srl", "1", "2025-11-02", "122.00")),
+        ("2", date(2026, 3, 1), fattura_xml("01111111111", "Pesce Fresco Srl", "2", "2026-03-01", "200.00")),
+        ("3", date(2026, 3, 5), fattura_xml("01111111111", "Pesce Fresco Srl", "NC3", "2026-03-05", "20.00", tipo="TD04")),
+        ("4", date(2026, 2, 1), fattura_xml("02222222222", "A2A Energia SpA", "E1", "2026-02-01", "80.00")),
+    ]))
+    _uscita(Sessione, date(2025, 11, 20), "-122.00", "PESCE FRESCO SRL")
+    _uscita(Sessione, date(2026, 2, 20), "-80.00", "A2A SPA", abi="31//22")
+    el = client.get("/tesoreria/fornitori").json()
+    pesce = next(f for f in el["fornitori"] if f["piva"] == "01111111111")
+    assert (pesce["codice_conto"], pesce["avere"], pesce["dare"], pesce["saldo"]) == ("601.00001", 322.0, 142.0, 180.0)
+
+    e = client.get("/tesoreria/fornitori/01111111111/estratto", params={"anni": "2025,2026"}).json()
+    a25, a26 = e["anni"]
+    assert (a25["saldo_iniziale"], a25["saldo_finale"], a26["saldo_iniziale"], a26["saldo_finale"]) == (0, 0, 0, 180)
+    assert [(r["tipo"], r["dare"], r["avere"], r["saldo"]) for r in a26["righe"]] == \
+        [("fattura", 0, 200, 200), ("nota_credito", 20, 0, 180)]
+    assert e["passcom"] == {"aperto": 200.0, "n_scadenze": 1} and e["note_generali"]       # 180 ≠ 200
+
+    chiave = a26["righe"][0]["chiave"]
+    assert client.put("/tesoreria/fornitori/note", json={"chiave": chiave, "piva": "01111111111",
+                                                        "nota": "chiedere la nota"}).status_code == 200
+    e = client.get("/tesoreria/fornitori/01111111111/estratto", params={"anni": "2026"}).json()
+    assert e["anni"][0]["righe"][0]["nota_manuale"] == "chiedere la nota"
+
+    # A2A: 'A2A SPA' non basta per il nome (parola corta) → possibile, poi imparato con un clic
+    a2a = client.get("/tesoreria/fornitori/02222222222/estratto").json()
+    assert a2a["saldo"] == 80 and a2a["possibili"][0]["nome_banca"] == "A2A" and a2a["possibili"][0]["n"] == 1
+    assert client.post("/tesoreria/fornitori/02222222222/nome-banca", json={"nome_banca": "A2A"}).status_code == 200
+    a2a = client.get("/tesoreria/fornitori/02222222222/estratto").json()
+    assert a2a["saldo"] == 0 and a2a["possibili"] == [] and a2a["codice_conto"] is None
+    assert client.put("/tesoreria/fornitori/02222222222/codice-conto", json={"codice": "601.09999"}).status_code == 200
+    assert client.get("/tesoreria/fornitori/02222222222/estratto").json()["codice_conto"] == "601.09999"
+
+    # pagamento tolto a mano al fornitore
+    mov_id = next(r["movimento_id"] for r in a2a["anni"][0]["righe"] if r["movimento_id"])
+    assert client.put(f"/tesoreria/fornitori/movimenti/{mov_id}", json={"piva": None}).status_code == 200
+    assert client.get("/tesoreria/fornitori/02222222222/estratto").json()["saldo"] == 80
+    assert client.delete(f"/tesoreria/fornitori/movimenti/{mov_id}").status_code == 200
+    assert client.get("/tesoreria/fornitori/02222222222/estratto").json()["saldo"] == 0
+
+    x = client.get("/tesoreria/fornitori/01111111111/estratto/export", params={"anni": "2025,2026", "formato": "csv"})
+    testo = x.content.decode("utf-8-sig")
+    assert x.status_code == 200 and "Saldo iniziale 2026" in testo and "chiedere la nota" in testo
+    assert client.get("/tesoreria/fornitori/99999999999/estratto").status_code == 404
+    utente_corrente["u"] = VIEWER
+    assert client.put("/tesoreria/fornitori/note", json={"chiave": chiave, "piva": "x", "nota": "y"}).status_code == 403

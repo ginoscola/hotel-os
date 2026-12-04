@@ -1,0 +1,224 @@
+"""Estratti conto dei fornitori (Tesoreria, v4.43.0). Funzioni pure, nessun accesso DB.
+
+L'estratto è **ricostruito** da fatture elettroniche (SDI) e pagamenti (banca, pagate a mano, carta): Passcom ha solo le
+scadenze aperte dell'ultima fotografia, non lo storico, e serve da controllo (saldo aperto per lo studio).
+Convenzione contabile del conto fornitore: fattura in **Avere**; pagamento, nota di credito e importo non dovuto in
+**Dare**; saldo = Avere − Dare = debito verso il fornitore (negativo = pagato in anticipo, es. un proforma).
+
+Il fornitore è la **partita IVA** (o il codice fiscale) delle sue fatture. Un pagamento in banca va al fornitore, in
+quest'ordine (`assegna_movimenti`): scelta a mano → abbinamento con una scadenza (automatico o confermato) → IBAN del
+beneficiario uguale a quello scritto nelle sue fatture (solo bonifici) → nome (alias imparato, poi somiglianza con
+`forza_nome`: vince il nome più simile se è uno solo, altrimenti il pagamento resta "da assegnare").
+"""
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from typing import Optional
+
+from app.services.tesoreria_abbinamento import forza_nome, normalizza_nome, parole
+from app.utils.locale_it import formatta_euro_it
+
+ZERO = Decimal("0.00")
+TOLLERANZA = Decimal("0.01")
+TIPI_INTEGRAZIONE = ("TD16", "TD17", "TD18", "TD19")   # fatture estere: unica traccia dell'acquisto
+GIORNI_FATTURA_PAGAMENTO = 180                         # fatture di pari importo cercate fino a 180 gg prima del pagamento
+RE_IBAN = re.compile(r"IT\d{2}[A-Z]\d{10}[0-9A-Z]{12}")
+
+NOMI_ABI = {"26//11": "Bonifico", "26//10": "Bonifico", "26//31": "Bonifico", "31//48": "Ri.Ba.",
+            "31//22": "Addebito SEPA", "31//21": "Addebito SEPA", "13//00": "Assegno"}
+REGOLE = {"manuale": "scelto a mano", "abbinamento": "abbinato alla scadenza", "iban": "IBAN delle fatture",
+          "alias": "nome imparato", "nome": "nome", "nome_debole": "nome simile"}
+
+
+@dataclass
+class Fornitore:
+    piva: str
+    nome: str
+    codici: set = field(default_factory=set)        # codici Passcom (conto dello studio)
+    alias: set = field(default_factory=set)         # nomi in banca imparati (normalizzati)
+    iban: set = field(default_factory=set)
+
+
+@dataclass
+class Riga:
+    chiave: str                 # chiave della nota manuale
+    data: date
+    tipo: str                   # fattura | nota_credito | non_dovuto | banca | manuale | carta
+    descrizione: str
+    dare: Decimal = ZERO
+    avere: Decimal = ZERO
+    note: list = field(default_factory=list)
+    fattura_id: Optional[int] = None
+    movimento_id: Optional[int] = None
+    regola: Optional[str] = None
+
+
+def iban_nel_testo(testo: Optional[str]) -> list:
+    return RE_IBAN.findall((testo or "").replace(" ", "").upper())
+
+
+def causale_breve(testo: Optional[str], limite: int = 90) -> str:
+    """Causale leggibile di un movimento: senza prefissi della banca, identificativi e "Info aggiuntive"."""
+    t = re.sub(r"\s+", " ", testo or "").strip()
+    t = re.split(r"ID\.BON:|Info aggiuntive|Codice Riferimento", t)[0]
+    t = re.sub(r"^(Bonifico tramite Internet Banking|SDD Core - Richiesta Incasso SEPA|Addebito RIBA CBI attivo)\s*\*?",
+               "", t).strip(" *-")
+    return t[:limite].strip()
+
+
+def _chiave_parola(p: str) -> str:
+    return p[:4]
+
+
+def assegna_movimenti(fornitori: list, movimenti: list, manuali: dict, da_abbinamenti: dict) -> tuple:
+    """(assegnati {movimento_id: (piva, regola)}, ambigui {movimento_id: [piva, ...]}).
+    `movimenti`: oggetti con id, controparte, testo, causale_abi. `manuali`: {movimento_id: piva o None (nessuno)}.
+    `da_abbinamenti`: {movimento_id: piva} dagli abbinamenti automatici/confermati con le scadenze."""
+    per_iban = defaultdict(set)
+    per_alias = defaultdict(set)
+    indice = defaultdict(set)                       # prime 4 lettere di una parola del nome → fornitori
+    for f in fornitori:
+        for i in f.iban:
+            per_iban[i].add(f.piva)
+        for a in f.alias:
+            per_alias[a].add(f.piva)
+        for p in parole(f.nome):
+            if len(p) >= 3:
+                indice[_chiave_parola(p)].add(f.piva)
+    per_piva = {f.piva: f for f in fornitori}
+
+    assegnati, ambigui = {}, {}
+    for m in movimenti:
+        if m.id in manuali:
+            if manuali[m.id] in per_piva:
+                assegnati[m.id] = (manuali[m.id], "manuale")
+            continue
+        if m.id in da_abbinamenti and da_abbinamenti[m.id] in per_piva:
+            assegnati[m.id] = (da_abbinamenti[m.id], "abbinamento")
+            continue
+        if NOMI_ABI.get(m.causale_abi) == "Bonifico":
+            da_iban = set().union(*(per_iban.get(i, set()) for i in iban_nel_testo(m.testo)))
+            if len(da_iban) == 1:
+                assegnati[m.id] = (next(iter(da_iban)), "iban")
+                continue
+        nome = normalizza_nome(m.controparte)
+        if nome and len(per_alias.get(nome, ())) == 1:
+            assegnati[m.id] = (next(iter(per_alias[nome])), "alias")
+            continue
+        candidati = set()
+        for p in parole(m.controparte):
+            candidati |= indice.get(_chiave_parola(p), set())
+        pc = set(parole(m.controparte))
+        # a parità di forza vince chi ha più parole identiche: 'Hotel Du Parc Snc' è HOTEL DU PARC SNC, non
+        # HOTELPERFORMANCE (troncamento 'HOTEL') né 'Hotel and Meeting Center' (una parola sola)
+        forze = {piva: (forza_nome(per_piva[piva].nome, m.controparte), len(pc & set(parole(per_piva[piva].nome))))
+                 for piva in candidati}
+        migliore = max(forze.values(), default=(0, 0))
+        if migliore[0] == 0:
+            continue
+        vincitori = [p for p, v in forze.items() if v == migliore]
+        if len(vincitori) == 1:
+            assegnati[m.id] = (vincitori[0], "nome" if migliore[0] == 2 else "nome_debole")
+        else:
+            ambigui[m.id] = sorted(vincitori)
+    return assegnati, ambigui
+
+
+def possibili_pagamenti(fornitore: Fornitore, movimenti: list, assegnati: dict, ambigui: dict, manuali: dict) -> list:
+    """Pagamenti senza fornitore con la prima parola del nome in comune (anche corta, es. 'A2A SPA' per 'A2A Energia
+    SpA'), raggruppati per nome in banca: [{nome, controparte, movimenti}]. Confermando il nome, HotelOS lo impara e
+    collega tutti i pagamenti con quel nome."""
+    # solo la prima parola del nome: 'Sky Italia' con 'ITALIA' prendeva anche American Express Italia
+    mie = {p for p in parole(fornitore.nome) if len(p) >= 3}
+    mie = {next(p for p in parole(fornitore.nome) if p in mie)} if mie else set()
+    gruppi = {}
+    for m in movimenti:
+        if m.id in assegnati or m.id in ambigui or m.id in manuali or not m.controparte:
+            continue
+        pc = set(parole(m.controparte))
+        if not any(a == b or (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a)))
+                   for a in mie for b in pc):
+            continue
+        nome = normalizza_nome(m.controparte)
+        gruppi.setdefault(nome, {"nome": nome, "controparte": m.controparte, "movimenti": []})["movimenti"].append(m)
+    return sorted(gruppi.values(), key=lambda g: -len(g["movimenti"]))
+
+
+def righe_fattura(f, da_pagare: Decimal, omaggio: bool) -> list:
+    """Righe di una fattura: Avere il totale (Dare per le note di credito, l'imponibile per le integrazioni estere),
+    più una riga in Dare per la parte che non si paga al fornitore (ritenuta, omaggio, importo scalato)."""
+    chiave = f"F:{f.impronta}"
+    numero = f"n. {f.numero} del {f.data_documento.strftime('%d/%m/%Y')}"
+    if f.autofattura:
+        if f.tipo_documento not in TIPI_INTEGRAZIONE:
+            return []
+        imponibile = f.imponibile if f.imponibile is not None else f.totale
+        return [Riga(chiave, f.data_documento, "fattura",
+                     f"Fattura estera {numero} (integrazione {f.tipo_documento}: al fornitore si paga l'imponibile)",
+                     avere=imponibile, fattura_id=f.id)]
+    if f.nota_credito:
+        return [Riga(chiave, f.data_documento, "nota_credito", f"Nota di credito {numero}", dare=abs(f.totale),
+                     fattura_id=f.id)]
+    out = [Riga(chiave, f.data_documento, "fattura", f"Fattura {numero}", avere=f.totale, fattura_id=f.id)]
+    dovuto = ZERO if omaggio else da_pagare
+    differenza = f.totale - dovuto
+    if differenza > TOLLERANZA:
+        if omaggio:
+            testo = "Omaggio senza rivalsa IVA: nulla è dovuto al fornitore"
+        elif f.ritenuta and abs(differenza - f.ritenuta) <= TOLLERANZA:
+            testo = "Ritenuta d'acconto (si versa con l'F24, non al fornitore)"
+        else:
+            testo = f"Non da pagare secondo la fattura (da pagare {formatta_euro_it(dovuto)})"
+        out.append(Riga(f"{chiave}:nd", f.data_documento, "non_dovuto", testo, dare=differenza, fattura_id=f.id))
+    return out
+
+
+def riga_movimento(m, regola: str) -> Riga:
+    tipo = NOMI_ABI.get(m.causale_abi, "Pagamento")
+    riga = Riga(f"M:{m.id}", m.data, "banca", f"{tipo} del {m.data.strftime('%d/%m/%Y')} – {causale_breve(m.testo)}",
+                dare=-m.importo, movimento_id=m.id, regola=regola)
+    if regola == "nome_debole":
+        riga.note.append("Collegato al fornitore solo per somiglianza del nome: da verificare")
+    return riga
+
+
+def nota_pagamento_senza_fattura(righe: list) -> None:
+    """Pagamenti in banca senza una fattura di pari importo (totale o da pagare) nei 180 giorni prima né dopo: acconti,
+    proforma o più fatture pagate insieme. Esclusi quelli già abbinati a una scadenza e le Ri.Ba. (pagano di regola
+    tutte le fatture di un mese insieme: MARR)."""
+    importi = [(r.data, r.avere - sum((x.dare for x in righe if x.tipo == "non_dovuto" and x.fattura_id == r.fattura_id),
+                                      ZERO), r.avere)
+               for r in righe if r.tipo == "fattura"]
+    for r in righe:
+        if r.tipo != "banca" or r.regola in ("abbinamento", "manuale") or r.descrizione.startswith("Ri.Ba."):
+            continue
+        vicine = [(d, dov, tot) for d, dov, tot in importi if abs((r.data - d).days) <= GIORNI_FATTURA_PAGAMENTO]
+        if not any(abs(r.dare - dov) <= TOLLERANZA or abs(r.dare - tot) <= TOLLERANZA for _, dov, tot in vicine):
+            r.note.append("Nessuna fattura di pari importo: acconto, proforma o più fatture pagate insieme?")
+
+
+ORDINE_TIPO = {"fattura": 0, "nota_credito": 1, "non_dovuto": 2, "carta": 3, "manuale": 4, "banca": 5}
+
+
+def estratto(righe: list, anni: list) -> dict:
+    """Saldo progressivo per gli anni scelti: per ogni anno saldo iniziale (tutto ciò che viene prima), righe, totali e
+    saldo finale. Anche anni non consecutivi: ognuno riparte dal saldo calcolato su tutti i precedenti."""
+    ordinate = sorted(righe, key=lambda r: (r.data, ORDINE_TIPO.get(r.tipo, 9), r.chiave))
+    blocchi = []
+    for anno in sorted(set(anni)):
+        saldo = sum((r.avere - r.dare for r in ordinate if r.data.year < anno), ZERO)
+        iniziale, dare, avere, out = saldo, ZERO, ZERO, []
+        for r in ordinate:
+            if r.data.year != anno:
+                continue
+            saldo += r.avere - r.dare
+            dare += r.dare
+            avere += r.avere
+            out.append((r, saldo))
+        blocchi.append({"anno": anno, "saldo_iniziale": iniziale, "dare": dare, "avere": avere, "saldo_finale": saldo,
+                        "righe": out})
+    return {"anni": blocchi, "saldo": sum((r.avere - r.dare for r in ordinate), ZERO),
+            "anni_disponibili": sorted({r.data.year for r in ordinate})}

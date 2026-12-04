@@ -1,0 +1,107 @@
+"""Estratti conto dei fornitori: regole pure (services/tesoreria_estratto.py). Dati sintetici."""
+import os
+import sys
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from app.services.tesoreria_estratto import (  # noqa: E402
+    Fornitore, Riga, assegna_movimenti, estratto, nota_pagamento_senza_fattura, possibili_pagamenti, riga_movimento,
+    righe_fattura, causale_breve,
+)
+
+D = Decimal
+
+
+def mov(i, controparte, testo="", abi="26//11", importo="-100.00", giorno=date(2026, 3, 1)):
+    return SimpleNamespace(id=i, controparte=controparte, testo=testo, causale_abi=abi, importo=D(importo), data=giorno)
+
+
+def fatt(numero="1", totale="122.00", tipo="TD01", ritenuta=None, imponibile="100.00", giorno=date(2026, 2, 1)):
+    return SimpleNamespace(id=1, impronta=f"SDI:{numero}", numero=numero, data_documento=giorno, totale=D(totale),
+                           tipo_documento=tipo, ritenuta=D(ritenuta) if ritenuta else None, imponibile=D(imponibile),
+                           autofattura=tipo in ("TD16", "TD17", "TD18", "TD19", "TD20"),
+                           nota_credito=tipo in ("TD04", "TD08"))
+
+
+FORNITORI = [
+    Fornitore("01", "HOTEL DU PARC SNC"), Fornitore("02", "HOTELPERFORMANCE S.R.L."),
+    Fornitore("03", "Hotel and Meeting Center Gross di Regina Hotel srl"),
+    Fornitore("04", "Pesce Fresco Srl", iban={"IT60X0542811101000000123456"}),
+    Fornitore("05", "Pesce Azzurro Snc"), Fornitore("06", "A2A Energia SpA", alias={"A2A"}),
+    Fornitore("07", "Mario Rossi Ferramenta"), Fornitore("08", "Rossi Mario Impianti"),
+]
+
+
+def test_assegna_movimenti_per_regola():
+    movimenti = [
+        mov(1, "Hotel Du Parc Snc"),                                     # parole identiche battono il troncamento
+        mov(2, "PESCE", testo="Iban beneficiario: IT60 X054 2811 1010 0000 0123 456"),   # IBAN prima del nome
+        mov(3, "PESCE"),                                                 # due Pesce, nessun IBAN: ambiguo
+        mov(4, "A2A SPA", abi="31//22"),                                 # alias imparato
+        mov(5, "ROSSI MARIO"),                                           # due fornitori con le stesse parole
+        mov(6, "Ditta sconosciuta"),
+        mov(7, "Hotel Du Parc Snc"),                                     # scelto a mano: nessun fornitore
+        mov(8, "Pesce Fresco Srl"),                                      # abbinamento con una scadenza
+    ]
+    assegnati, ambigui = assegna_movimenti(FORNITORI, movimenti, manuali={7: None}, da_abbinamenti={8: "05"})
+    assert assegnati == {1: ("01", "nome"), 2: ("04", "iban"), 4: ("06", "alias"), 8: ("05", "abbinamento")}
+    assert ambigui == {3: ["04", "05"], 5: ["07", "08"]}
+
+
+def test_righe_fattura():
+    f = fatt()
+    assert [(r.tipo, r.avere, r.dare) for r in righe_fattura(f, D("122.00"), False)] == [("fattura", D("122.00"), 0)]
+    # rata più bassa del totale (Sky): differenza in Dare
+    r = righe_fattura(fatt(totale="724.68"), D("120.56"), False)
+    assert [(x.tipo, x.avere, x.dare) for x in r] == [("fattura", D("724.68"), 0), ("non_dovuto", 0, D("604.12"))]
+    assert "da pagare 120,56 €" in r[1].descrizione
+    # omaggio senza rivalsa: tutto in Dare
+    r = righe_fattura(fatt(totale="54.11"), D("54.11"), True)
+    assert r[1].dare == D("54.11") and r[1].descrizione.startswith("Omaggio")
+    # ritenuta d'acconto
+    r = righe_fattura(fatt(totale="1220.00", ritenuta="200.00"), D("1020.00"), False)
+    assert r[1].dare == D("200.00") and r[1].descrizione.startswith("Ritenuta")
+    # nota di credito in Dare; integrazione estera all'imponibile; altre autofatture escluse
+    assert righe_fattura(fatt(tipo="TD04", totale="50.00"), D("-50.00"), False)[0].dare == D("50.00")
+    assert righe_fattura(fatt(tipo="TD17", totale="122.00"), D("0"), False)[0].avere == D("100.00")
+    assert righe_fattura(fatt(tipo="TD20"), D("0"), False) == []
+
+
+def test_estratto_per_anni_con_saldo_iniziale():
+    righe = [Riga("a", date(2025, 3, 1), "fattura", "F1", avere=D("100")),
+             Riga("b", date(2025, 4, 1), "banca", "B1", dare=D("60")),
+             Riga("c", date(2026, 1, 10), "fattura", "F2", avere=D("50")),
+             Riga("d", date(2026, 1, 10), "banca", "B2", dare=D("90")),     # stesso giorno: prima la fattura
+             Riga("e", date(2027, 5, 1), "fattura", "F3", avere=D("10"))]
+    e = estratto(righe, [2025, 2027])                                       # anni non consecutivi
+    assert e["anni_disponibili"] == [2025, 2026, 2027] and e["saldo"] == D("10")
+    a25, a27 = e["anni"]
+    assert (a25["saldo_iniziale"], a25["dare"], a25["avere"], a25["saldo_finale"]) == (0, D("60"), D("100"), D("40"))
+    assert [s for _, s in a25["righe"]] == [D("100"), D("40")]
+    assert (a27["saldo_iniziale"], a27["saldo_finale"]) == (D("0"), D("10"))
+    assert [r.chiave for r, _ in estratto(righe, [2026])["anni"][0]["righe"]] == ["c", "d"]
+
+
+def test_nota_pagamento_senza_fattura_e_possibili():
+    righe = righe_fattura(fatt(totale="122.00"), D("122.00"), False)
+    righe += [riga_movimento(mov(1, "X", importo="-122.00", giorno=date(2026, 3, 1)), "nome"),
+              riga_movimento(mov(2, "X", importo="-500.00"), "nome"),
+              riga_movimento(mov(3, "X", abi="31//48", importo="-77.00"), "nome"),       # Ri.Ba.: niente nota
+              riga_movimento(mov(4, "X", importo="-9.00"), "nome_debole")]
+    nota_pagamento_senza_fattura(righe)
+    note = {r.movimento_id: r.note for r in righe if r.tipo == "banca"}
+    assert note[1] == [] and len(note[2]) == 1 and note[3] == []
+    assert any("somiglianza" in n for n in note[4])
+    a2a = Fornitore("06", "A2A Energia SpA")
+    gruppi = possibili_pagamenti(a2a, [mov(1, "A2A SPA"), mov(2, "A2A SPA"), mov(3, "Energia Pulita"), mov(4, "A2A SPA")],
+                                 assegnati={4: ("09", "nome")}, ambigui={}, manuali={})
+    assert [(g["nome"], len(g["movimenti"])) for g in gruppi] == [("A2A", 2)]
+
+
+def test_causale_breve():
+    t = ("Bonifico tramite Internet Banking *BAGNI PEPPO SNC DI DELLAsaldo FT 10 ID.BON:0899500025583034486832067750IT "
+         "Info aggiuntive: Codice Riferimento Operazione")
+    assert causale_breve(t) == "BAGNI PEPPO SNC DI DELLAsaldo FT 10"

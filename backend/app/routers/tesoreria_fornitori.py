@@ -1,0 +1,399 @@
+"""Tesoreria — estratti conto dei fornitori (v4.43.0). Regole pure in `services/tesoreria_estratto.py`.
+
+- `dati_fornitori(db)`: fornitori (partita IVA delle fatture), pagamenti in banca assegnati, pagate a mano, carta e
+  note, letti una volta sola; `righe_fornitore(dati, piva)` costruisce le righe dell'estratto di un fornitore.
+- Endpoint: `GET /fornitori` (elenco con saldi), `GET /fornitori/{piva}/estratto?anni=2025,2026`,
+  `GET /fornitori/{piva}/estratto/export?formato=`, `PUT /fornitori/{piva}/codice-conto`, `PUT /fornitori/note`,
+  `PUT|DELETE /fornitori/movimenti/{id}` (fornitore di un pagamento scelto a mano), `GET /fornitori/da-assegnare`.
+"""
+
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal
+from typing import Optional
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models.tesoreria import (
+    TesoreriaAbbinamento, TesoreriaAbbinamentoMovimento, TesoreriaEstrattoNota, TesoreriaFattura,
+    TesoreriaFatturaScadenza, TesoreriaFornitoreBanca, TesoreriaFornitorePiva, TesoreriaMovimento,
+    TesoreriaMovimentoFornitore, TesoreriaPagataManuale,
+)
+from app.routers.corrispettivi_documenti import _risposta_tabella
+from app.routers.tesoreria_abbinamenti import _uscite_pagamento, fornitori_carta
+from app.routers.tesoreria_fatture_stato import stato_fatture
+from app.routers.tesoreria_scadenzario_report import stato_scadenze
+from app.routers.tesoreria_shared import cella_data, cella_importo, euro, puo_modificare, puo_vedere
+from app.services.tesoreria_abbinamento import forza_nome, normalizza_nome
+from app.services.tesoreria_estratto import (
+    REGOLE, Fornitore, Riga, assegna_movimenti, estratto, nota_pagamento_senza_fattura, possibili_pagamenti,
+    riga_movimento, righe_fattura,
+)
+from app.services.tesoreria_fatture import PREFISSO_CHIAVE, impronta_da_chiave, omaggio_senza_rivalsa
+from app.utils.locale_it import formatta_euro_it
+
+router = APIRouter()
+
+ZERO = Decimal("0.00")
+
+
+def _piva(f) -> str:
+    return f.cedente_piva or f.cedente_cf or f"ID{f.id}"
+
+
+def _codice_alias(piva: str) -> str:
+    """Codice con cui si salvano i nomi in banca di un fornitore che non ha un codice Passcom."""
+    return f"PIVA:{piva}"[:20]
+
+
+def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
+    oggi = oggi or date.today()
+    sf = stato_fatture(db, oggi)
+    scad = {r["chiave"]: r for r in stato_scadenze(db, oggi)["scadenze"]}
+
+    codici = {p.piva: p.codice_fornitore for p in db.query(TesoreriaFornitorePiva)}
+    piva_di_codice = defaultdict(set)
+    for piva, codice in codici.items():
+        piva_di_codice[codice].add(piva)
+
+    fornitori, fatture_di = {}, defaultdict(list)
+    for r in sorted(sf["righe"], key=lambda r: r["fattura"].data_documento):
+        f = r["fattura"]
+        piva = _piva(f)
+        fornitori.setdefault(piva, Fornitore(piva=piva, nome=f.cedente_denominazione))
+        fornitori[piva].nome = f.cedente_denominazione            # l'ultima ragione sociale usata
+        fatture_di[piva].append(r)
+    for piva, forn in fornitori.items():
+        if piva in codici:
+            forn.codici.add(codici[piva])
+    for piva, iban in db.query(TesoreriaFattura.cedente_piva, TesoreriaFatturaScadenza.iban) \
+            .join(TesoreriaFattura, TesoreriaFattura.id == TesoreriaFatturaScadenza.fattura_id) \
+            .filter(TesoreriaFatturaScadenza.iban.isnot(None)):
+        if piva in fornitori:
+            fornitori[piva].iban.add(iban.replace(" ", "").upper())
+    for codice, nome in db.query(TesoreriaFornitoreBanca.codice_fornitore, TesoreriaFornitoreBanca.nome_banca):
+        pive = piva_di_codice.get(codice) or ({codice[5:]} if codice.startswith("PIVA:") else set())
+        for piva in pive:
+            if piva in fornitori:
+                fornitori[piva].alias.add(nome)
+
+    def piva_da_codice(codice: Optional[str]) -> Optional[str]:
+        if not codice:
+            return None
+        if codice.startswith("PIVA:"):
+            return codice[5:]
+        pive = piva_di_codice.get(codice, set())
+        return next(iter(pive)) if len(pive) == 1 else None
+
+    da_abbinamenti = {}
+    for mov_id, codice in db.query(TesoreriaAbbinamentoMovimento.movimento_id, TesoreriaAbbinamento.codice_fornitore) \
+            .join(TesoreriaAbbinamento, TesoreriaAbbinamento.id == TesoreriaAbbinamentoMovimento.abbinamento_id) \
+            .filter(TesoreriaAbbinamento.stato.in_(("automatico", "confermato"))):
+        piva = piva_da_codice(codice)
+        if piva:
+            da_abbinamenti[mov_id] = piva
+
+    movimenti = {m.id: m for m in _uscite_pagamento(db, set())}
+    manuali = {m.movimento_id: m.piva for m in db.query(TesoreriaMovimentoFornitore)}
+    assegnati, ambigui = assegna_movimenti(list(fornitori.values()), list(movimenti.values()), manuali, da_abbinamenti)
+
+    piva_di_impronta = {r["fattura"].impronta: _piva(r["fattura"]) for r in sf["righe"]}
+    pagate = defaultdict(list)
+    for p in db.query(TesoreriaPagataManuale):
+        piva = (piva_di_impronta.get(impronta_da_chiave(p.chiave)) if p.chiave.startswith(PREFISSO_CHIAVE)
+                else piva_da_codice(p.codice_fornitore))
+        if piva:
+            pagate[piva].append(p)
+
+    carta = set()
+    for codice, nome in fornitori_carta(db).items():      # fatture estere: senza codice Passcom, si cerca per nome
+        piva = piva_da_codice(codice)
+        if piva is None:
+            simili = [p for p, f in fornitori.items() if forza_nome(f.nome, nome) == 2]
+            piva = simili[0] if len(simili) == 1 else None
+        if piva:
+            carta.add(piva)
+    note = {n.chiave: n.nota for n in db.query(TesoreriaEstrattoNota)}
+    return {"oggi": oggi, "fornitori": fornitori, "fatture_di": fatture_di, "scadenze": scad, "movimenti": movimenti,
+            "assegnati": assegnati, "ambigui": ambigui, "manuali": manuali, "pagate": pagate, "carta": carta,
+            "note": note, "data_fotografia": sf["data_fotografia"]}
+
+
+def _note_fattura(r: dict, dati: dict) -> list:
+    """Cose da rilevare su una fattura: stato rispetto a Passcom e allo Scadenzario."""
+    note = []
+    if r["stato"] == "da_registrare":
+        note.append("Non ancora registrata dallo studio in Passcom")
+    for p in r["passcom"]:
+        s = dati["scadenze"].get(p["chiave"])
+        if not s:
+            continue
+        if s["stato"] == "scaduta" and s["aperto"] > 0:
+            note.append(f"Scaduta il {s['data_scadenza'].strftime('%d/%m/%Y')}: da pagare {formatta_euro_it(s['aperto'])}")
+        elif s["stato"] == "da_confermare":
+            note.append("Pagamento in banca da confermare (Scadenzario → Da confermare)")
+        if s["non_dovuto"] > 0:
+            note.append(f"In Passcom {formatta_euro_it(s['importo_passcom'])}: {formatta_euro_it(s['non_dovuto'])} "
+                        "da far chiudere allo studio")
+    return note
+
+
+GIORNI_CARTA = 40     # Google nel 2025 pagava con addebito SEPA (ADWORDS), poi con carta: niente carta presunta vicino
+
+
+def righe_fornitore(dati: dict, piva: str) -> list:
+    righe = []
+    pagamenti = [riga_movimento(dati["movimenti"][m], regola)
+                 for m, (p, regola) in dati["assegnati"].items() if p == piva]
+    for r in dati["fatture_di"].get(piva, []):
+        f = r["fattura"]
+        nuove = righe_fattura(f, abs(r["da_pagare"]), omaggio_senza_rivalsa(f))
+        if nuove and nuove[0].tipo == "fattura" and not f.autofattura:
+            nuove[0].note.extend(_note_fattura(r, dati))
+        righe.extend(nuove)
+        in_banca = any(abs((m.data - f.data_documento).days) <= GIORNI_CARTA for m in pagamenti)
+        if piva in dati["carta"] and nuove and nuove[0].avere > 0 and not in_banca:
+            dovuto = nuove[0].avere - sum((x.dare for x in nuove if x.tipo == "non_dovuto"), ZERO)
+            righe.append(Riga(f"K:{f.impronta}", f.data_documento, "carta",
+                              "Pagata con carta di credito (fornitore pagato sempre con carta)", dare=dovuto,
+                              fattura_id=f.id))
+    righe.extend(pagamenti)
+    for p in dati["pagate"].get(piva, []):
+        giorno = p.data_pagamento or p.data_scadenza
+        righe.append(Riga(f"P:{p.chiave}", giorno, "manuale",
+                          f"Pagata a mano – {p.numero_documento or ''} {('(' + p.nota + ')') if p.nota else ''}".strip(" –"),
+                          dare=p.importo, note=["Pagamento fuori dal conto corrente (segnato a mano)"]))
+    nota_pagamento_senza_fattura(righe)
+    return righe
+
+
+def _riga_json(r: Riga, saldo: Decimal, note_manuali: dict) -> dict:
+    return {"chiave": r.chiave, "data": r.data, "tipo": r.tipo, "descrizione": r.descrizione, "dare": euro(r.dare),
+            "avere": euro(r.avere), "saldo": euro(saldo), "note": r.note, "nota_manuale": note_manuali.get(r.chiave),
+            "fattura_id": r.fattura_id, "movimento_id": r.movimento_id,
+            "collegato_con": REGOLE.get(r.regola) if r.regola else None}
+
+
+def _fornitore_o_404(dati: dict, piva: str) -> Fornitore:
+    forn = dati["fornitori"].get(piva)
+    if forn is None:
+        raise HTTPException(404, "Fornitore senza fatture elettroniche")
+    return forn
+
+
+def _anni(anni: Optional[str], disponibili: list) -> list:
+    if not anni:
+        return disponibili[-1:] or [date.today().year]
+    try:
+        return sorted({int(a) for a in anni.split(",") if a.strip()})
+    except ValueError:
+        raise HTTPException(400, "Anni non validi (es. 2025,2026)")
+
+
+def _estratto_fornitore(db: Session, piva: str, anni: Optional[str]) -> dict:
+    dati = dati_fornitori(db)
+    forn = _fornitore_o_404(dati, piva)
+    righe = righe_fornitore(dati, piva)
+    tutto = estratto(righe, [])
+    est = estratto(righe, _anni(anni, tutto["anni_disponibili"]))
+    codice = next(iter(forn.codici), None)
+    da_assegnare = [{"movimento_id": m, "data": dati["movimenti"][m].data, "importo": euro(-dati["movimenti"][m].importo),
+                     "controparte": dati["movimenti"][m].controparte,
+                     "descrizione": dati["movimenti"][m].testo.strip()[:160],
+                     "fornitori": [{"piva": p, "nome": dati["fornitori"][p].nome} for p in pive]}
+                    for m, pive in dati["ambigui"].items() if piva in pive]
+    passcom = _passcom(dati, forn)
+    possibili = [{"nome_banca": g["nome"], "controparte": g["controparte"], "n": len(g["movimenti"]),
+                  "importo": euro(-sum((m.importo for m in g["movimenti"]), ZERO)),
+                  "dal": min(m.data for m in g["movimenti"]), "al": max(m.data for m in g["movimenti"])}
+                 for g in possibili_pagamenti(forn, list(dati["movimenti"].values()), dati["assegnati"],
+                                              dati["ambigui"], dati["manuali"])]
+    return {
+        "piva": forn.piva, "nome": forn.nome, "codice_conto": codice, "anni_disponibili": tutto["anni_disponibili"],
+        "saldo": euro(tutto["saldo"]), "passcom": passcom, "data_fotografia": dati["data_fotografia"],
+        "anni": [{"anno": b["anno"], "saldo_iniziale": euro(b["saldo_iniziale"]), "dare": euro(b["dare"]),
+                  "avere": euro(b["avere"]), "saldo_finale": euro(b["saldo_finale"]),
+                  "righe": [_riga_json(r, s, dati["note"]) for r, s in b["righe"]]} for b in est["anni"]],
+        "da_assegnare": sorted(da_assegnare, key=lambda x: x["data"], reverse=True),
+        "possibili": possibili,
+        "note_generali": _note_generali(tutto["saldo"], passcom),
+    }
+
+
+def _passcom(dati: dict, forn: Fornitore) -> Optional[dict]:
+    """Aperto per lo studio (fotografia corrente): fatture aperte − pareggi del codice del fornitore."""
+    if not forn.codici:
+        return None
+    righe = [s for s in dati["scadenze"].values() if s["codice_fornitore"] in forn.codici]
+    if not righe:
+        return {"aperto": 0.0, "n_scadenze": 0}
+    return {"aperto": euro(sum((s["importo_passcom"] for s in righe), ZERO)), "n_scadenze": len(righe)}
+
+
+def _note_generali(saldo: Decimal, passcom: Optional[dict]) -> list:
+    note = []
+    if passcom is not None and abs(Decimal(str(passcom["aperto"])) - saldo) > 1:
+        note.append(f"Saldo ricostruito {formatta_euro_it(saldo)}, aperto in Passcom "
+                    f"{formatta_euro_it(Decimal(str(passcom['aperto'])))}: verificare le differenze con lo studio")
+    return note
+
+
+# ── Endpoint ────────────────────────────────────────────────────────────────────
+
+@router.get("/fornitori")
+def elenco_fornitori(db: Session = Depends(get_db), _=Depends(puo_vedere)):
+    dati = dati_fornitori(db)
+    out = []
+    for piva, forn in dati["fornitori"].items():
+        righe = righe_fornitore(dati, piva)
+        if not righe:
+            continue
+        out.append({
+            "piva": piva, "nome": forn.nome, "codice_conto": next(iter(forn.codici), None),
+            "n_fatture": sum(1 for r in righe if r.tipo == "fattura"),
+            "avere": euro(sum((r.avere for r in righe), ZERO)), "dare": euro(sum((r.dare for r in righe), ZERO)),
+            "saldo": euro(sum((r.avere - r.dare for r in righe), ZERO)),
+            "ultima_data": max(r.data for r in righe), "anni": sorted({r.data.year for r in righe}),
+            "n_note": sum(1 for r in righe if r.note),
+            "n_da_assegnare": sum(1 for pive in dati["ambigui"].values() if piva in pive),
+        })
+    out.sort(key=lambda x: x["nome"].lower())
+    return {"fornitori": out, "n_da_assegnare": len(dati["ambigui"])}
+
+
+@router.get("/fornitori/da-assegnare")
+def pagamenti_da_assegnare(db: Session = Depends(get_db), _=Depends(puo_vedere)):
+    """Pagamenti in banca con un nome simile a più fornitori: si sceglie a mano."""
+    dati = dati_fornitori(db)
+    out = [{"movimento_id": m, "data": dati["movimenti"][m].data, "importo": euro(-dati["movimenti"][m].importo),
+            "controparte": dati["movimenti"][m].controparte, "descrizione": dati["movimenti"][m].testo.strip()[:160],
+            "fornitori": [{"piva": p, "nome": dati["fornitori"][p].nome} for p in pive]}
+           for m, pive in dati["ambigui"].items()]
+    return sorted(out, key=lambda x: x["data"], reverse=True)
+
+
+@router.get("/fornitori/{piva}/estratto")
+def estratto_fornitore(piva: str, anni: Optional[str] = None, db: Session = Depends(get_db), _=Depends(puo_vedere)):
+    return _estratto_fornitore(db, piva, anni)
+
+
+@router.get("/fornitori/{piva}/estratto/export")
+def export_estratto(piva: str, anni: Optional[str] = None, formato: str = Query("xlsx", pattern="^(xlsx|csv|pdf)$"),
+                    db: Session = Depends(get_db), _=Depends(puo_vedere)):
+    e = _estratto_fornitore(db, piva, anni)
+    corpo = []
+    for b in e["anni"]:
+        corpo.append([cella_data(date(b["anno"], 1, 1)), f"Saldo iniziale {b['anno']}", "", "",
+                      cella_importo(b["saldo_iniziale"], formato), ""])
+        for r in b["righe"]:
+            note = r["note"] + ([r["nota_manuale"]] if r["nota_manuale"] else [])
+            corpo.append([cella_data(r["data"]), r["descrizione"],
+                          cella_importo(r["dare"], formato) if r["dare"] else "",
+                          cella_importo(r["avere"], formato) if r["avere"] else "",
+                          cella_importo(r["saldo"], formato), " · ".join(note)])
+        corpo.append(["", f"Totali {b['anno']}", cella_importo(b["dare"], formato), cella_importo(b["avere"], formato),
+                      cella_importo(b["saldo_finale"], formato), ""])
+    anni_testo = ", ".join(str(b["anno"]) for b in e["anni"])
+    conto = f" – conto {e['codice_conto']}" if e["codice_conto"] else ""
+    titolo = f"Estratto conto {e['nome']} – P.IVA {e['piva']}{conto} – {anni_testo}"
+    return _risposta_tabella(formato, f"estratto_conto_{e['piva']}_{anni_testo.replace(', ', '_')}", titolo,
+                             ["Data", "Descrizione", "Dare", "Avere", "Saldo", "Note"], corpo,
+                             larghezze_pdf=[9, 36, 10, 10, 10, 25], numeriche_pdf=(2, 3, 4))
+
+
+@router.put("/fornitori/{piva}/codice-conto")
+def salva_codice_conto(piva: str, body: dict = Body(...), db: Session = Depends(get_db), _=Depends(puo_modificare)):
+    """Codice del conto del fornitore nella contabilità dello studio (es. 601.02125), per chi non è ancora in
+    Passcom. Viene sostituito da quello di Passcom quando la fattura compare nello scadenzario."""
+    codice = (body.get("codice") or "").strip()
+    nome = db.query(TesoreriaFattura.cedente_denominazione).filter(TesoreriaFattura.cedente_piva == piva) \
+        .order_by(TesoreriaFattura.data_documento.desc()).limit(1).scalar()
+    if nome is None:
+        raise HTTPException(404, "Fornitore senza fatture elettroniche")
+    if len(codice) > 20:
+        raise HTTPException(400, "Codice conto troppo lungo (massimo 20 caratteri)")
+    riga = db.query(TesoreriaFornitorePiva).filter(TesoreriaFornitorePiva.piva == piva).first()
+    if not codice:
+        if riga:
+            db.delete(riga)
+    elif riga:
+        riga.codice_fornitore = codice
+    else:
+        db.add(TesoreriaFornitorePiva(piva=piva, codice_fornitore=codice, fornitore=nome))
+    db.commit()
+    return {"piva": piva, "codice_conto": codice or None}
+
+
+@router.put("/fornitori/note")
+def salva_nota(body: dict = Body(...), db: Session = Depends(get_db), utente=Depends(puo_modificare)):
+    """Nota scritta a mano su una riga dell'estratto (`{chiave, piva, nota}`; nota vuota = cancellata)."""
+    chiave, piva, nota = (body.get("chiave") or "").strip(), (body.get("piva") or "").strip(), (body.get("nota") or "").strip()
+    if not chiave or not piva:
+        raise HTTPException(400, "Riga o fornitore mancante")
+    if len(chiave) > 200:
+        raise HTTPException(400, "Chiave della riga non valida")
+    riga = db.query(TesoreriaEstrattoNota).filter(TesoreriaEstrattoNota.chiave == chiave).first()
+    if not nota:
+        if riga:
+            db.delete(riga)
+    elif riga:
+        riga.nota, riga.utente_id = nota, getattr(utente, "id", None)
+    else:
+        db.add(TesoreriaEstrattoNota(chiave=chiave, piva=piva, nota=nota, utente_id=getattr(utente, "id", None)))
+    db.commit()
+    return {"chiave": chiave, "nota": nota or None}
+
+
+@router.put("/fornitori/movimenti/{movimento_id}")
+def assegna_movimento(movimento_id: int, body: dict = Body(...), db: Session = Depends(get_db),
+                      utente=Depends(puo_modificare)):
+    """Fornitore di un pagamento in banca scelto a mano (`{piva}`; null = di nessun fornitore). Il nome in banca viene
+    imparato per i pagamenti successivi."""
+    mov = db.get(TesoreriaMovimento, movimento_id)
+    if mov is None:
+        raise HTTPException(404, "Movimento non trovato")
+    piva = body.get("piva") or None
+    if piva:
+        codice = db.query(TesoreriaFornitorePiva.codice_fornitore).filter(TesoreriaFornitorePiva.piva == piva).scalar()
+        esiste = db.query(TesoreriaFattura.id).filter(TesoreriaFattura.cedente_piva == piva).first()
+        if esiste is None:
+            raise HTTPException(404, "Fornitore senza fatture elettroniche")
+        nome = normalizza_nome(mov.controparte)
+        codice = codice or _codice_alias(piva)
+        if nome and not db.query(TesoreriaFornitoreBanca).filter(
+                TesoreriaFornitoreBanca.codice_fornitore == codice, TesoreriaFornitoreBanca.nome_banca == nome).first():
+            db.add(TesoreriaFornitoreBanca(codice_fornitore=codice, nome_banca=nome, nome_originale=mov.controparte))
+    riga = db.query(TesoreriaMovimentoFornitore).filter(TesoreriaMovimentoFornitore.movimento_id == movimento_id).first()
+    if riga:
+        riga.piva, riga.utente_id = piva, getattr(utente, "id", None)
+    else:
+        db.add(TesoreriaMovimentoFornitore(movimento_id=movimento_id, piva=piva, utente_id=getattr(utente, "id", None)))
+    db.commit()
+    return {"movimento_id": movimento_id, "piva": piva}
+
+
+@router.post("/fornitori/{piva}/nome-banca")
+def impara_nome_banca(piva: str, body: dict = Body(...), db: Session = Depends(get_db), _=Depends(puo_modificare)):
+    """Il nome in banca `{nome_banca}` (normalizzato) è di questo fornitore: tutti i pagamenti con quel nome gli vanno."""
+    nome = normalizza_nome(body.get("nome_banca"))
+    if not nome:
+        raise HTTPException(400, "Nome in banca mancante")
+    if db.query(TesoreriaFattura.id).filter(TesoreriaFattura.cedente_piva == piva).first() is None:
+        raise HTTPException(404, "Fornitore senza fatture elettroniche")
+    codice = db.query(TesoreriaFornitorePiva.codice_fornitore).filter(TesoreriaFornitorePiva.piva == piva).scalar() \
+        or _codice_alias(piva)
+    if not db.query(TesoreriaFornitoreBanca).filter(TesoreriaFornitoreBanca.codice_fornitore == codice,
+                                                    TesoreriaFornitoreBanca.nome_banca == nome).first():
+        db.add(TesoreriaFornitoreBanca(codice_fornitore=codice, nome_banca=nome, nome_originale=body.get("nome_banca")))
+        db.commit()
+    return {"piva": piva, "nome_banca": nome}
+
+
+@router.delete("/fornitori/movimenti/{movimento_id}")
+def togli_assegnazione(movimento_id: int, db: Session = Depends(get_db), _=Depends(puo_modificare)):
+    """Torna all'assegnazione automatica."""
+    db.query(TesoreriaMovimentoFornitore).filter(TesoreriaMovimentoFornitore.movimento_id == movimento_id).delete()
+    db.commit()
+    return {"movimento_id": movimento_id}

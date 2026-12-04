@@ -1394,6 +1394,43 @@ registrata dallo studio come pareggio; Passcom però ha la scadenza al totale de
   nello stato, badge "omaggio, nulla dovuto", motivo apposito nell'export. Sui dati reali solo la 155/OMA. Non dovuto
   totale: 2.154,93 € su 6 scadenze; scaduto 16.093,23 € (14).
 
+### Estratti conto dei fornitori (04/12/2026, v4.43.0 in corso) — passo 1 di 3 fatto
+**Decisioni dell'utente (04/12/2026)**: scheda nuova "Fornitori" in Tesoreria (non dentro lo Scadenzario); formato
+contabile Data · Descrizione · Dare · Avere · Saldo · Note; uno o più anni (anche non consecutivi); intestazione con il
+**codice conto dello studio** (601.xxxxx: da Passcom, altrimenti inserito a mano una volta); note automatiche **e**
+nota manuale per riga; inclusi affitti e fornitori pagati con carta. **Contanti**: il pagamento resta un'uscita della
+Cassa di Corrispettivi (unico dato), la Tesoreria la legge e la crea ("Pagata in contanti"), serve anche il permesso di
+scrittura in Corrispettivi. Passi: 1 backend estratto · 2 collegamento Cassa nei due sensi · 3 frontend.
+
+**Passo 1 (solo backend, nessun cambio di versione; serve il riavvio del backend)**
+- Ricostruito da **fatture SDI + banca** (Passcom ha solo le aperte dell'ultima fotografia: serve da controllo, nota
+  generale se l'aperto in Passcom è diverso dal saldo ricostruito). Fornitore = P.IVA (o CF) delle fatture. Fattura in
+  Avere; pagamenti, note di credito e quota non dovuta in Dare; saldo = debito.
+- Regole pure `services/tesoreria_estratto.py`: `assegna_movimenti()` (scelta a mano → abbinamento con una scadenza →
+  **IBAN** del beneficiario uguale a quello delle fatture, solo bonifici → alias imparato → nome; a parità di forza vince
+  chi ha più parole **identiche**: 'Hotel Du Parc Snc' andava pari con HOTELPERFORMANCE per il troncamento 'HOTEL';
+  altrimenti "da assegnare"), `righe_fattura()` (integrazioni estere TD16–19 all'imponibile, altre autofatture escluse;
+  riga in Dare per ritenuta / omaggio / importo scalato, stesse regole di `importo_dovuto()`), `estratto()` (per anno:
+  saldo iniziale da tutto ciò che precede, righe con saldo progressivo, totali), `nota_pagamento_senza_fattura()`
+  (bonifici/SDD/assegni senza fattura di pari importo entro 180 gg; non le Ri.Ba., che pagano un mese intero: MARR),
+  `possibili_pagamenti()` (pagamenti senza fornitore con la **prima** parola del nome in comune, per nome in banca:
+  'A2A SPA' non basta per `forza_nome` perché 'A2A' ha 3 lettere; con 'ITALIA' Sky prendeva American Express).
+- Carta (`tesoreria_fornitori_carta`, anche per nome se la fattura estera non ha codice Passcom): Dare "pagata con
+  carta" presunto, **solo** se non ci sono pagamenti in banca entro ±40 gg (Google pagava nel 2025 con SDD ADWORDS).
+- Tabelle (`tes023_2026`, applicata al DB reale): `tesoreria_movimenti_fornitore` (fornitore di un pagamento scelto a
+  mano, NULL = nessuno; FK movimento CASCADE), `tesoreria_estratto_note` (nota manuale per chiave di riga 'F:{impronta}',
+  'M:{id movimento}', 'P:{chiave pagata a mano}'). Codice conto manuale = riga in `tesoreria_fornitori_piva`; nome in
+  banca imparato in `tesoreria_fornitori_banca` (codice Passcom o 'PIVA:{piva}').
+- Router `routers/tesoreria_fornitori.py`: `GET /fornitori`, `GET /fornitori/da-assegnare`,
+  `GET /fornitori/{piva}/estratto?anni=2025,2026` (default ultimo anno; `possibili`, `da_assegnare`, `passcom`,
+  `note_generali`), `GET …/estratto/export?formato=xlsx|csv|pdf`, `PUT /fornitori/{piva}/codice-conto`,
+  `PUT /fornitori/note`, `POST /fornitori/{piva}/nome-banca`, `PUT|DELETE /fornitori/movimenti/{id}`.
+- **Dati reali**: 299 fornitori, elenco 0,9 s, estratto 0,7 s. Pagamenti collegati 1.370 (nome 1.163, IBAN 149,
+  abbinamento 47, alias 8, nome simile 3), da assegnare 30. Verifiche: Bagni Peppo saldo 4.270 € (ft 7), CHS 0, Meta 0,
+  Hotel International 61.000 € (ft 1/00 del 2025 senza bonifico nei dati). Da collegare con un clic: A2A (59 SDD,
+  52.743 €), Sky ('SKY', 17 SDD). Hotel Du Parc: bonifici oltre le fatture (riaddebiti) → note.
+- Test: `test_tesoreria_estratto.py` (5, puri) + 1 in `test_tesoreria_fatture_api.py`.
+
 ### Da fare più avanti (idee approvate dall'utente, non ancora pianificate)
 - **Ritmo di incasso da più anni** (03/11/2026): oggi entrate e caparre della previsione usano un solo anno di
   riferimento (`anno_riferimento()`, il più recente). ⚠️ Per l'utente i dati affidabili partono dalla **stagione 2026**
@@ -1436,6 +1473,8 @@ esistenti, mai query duplicate sulle loro tabelle.
   da intestazioni + righe) usata dagli export di Movimenti e Consuntivo.
 
 ### Diario sessioni
+- **04/12/2026** — Estratti conto dei fornitori: strategia approvata (6 decisioni, sezione sopra) e passo 1 (backend)
+  fatto. Prossimo: passo 2 (Cassa ↔ Tesoreria per i contanti), poi passo 3 (frontend, v4.43.0).
 - **03/12/2026** — Scaduti segnalati dall'utente come pagati. Bagni Peppo ft 7 (11/08, 4.270 €): nessun pagamento in
   banca (pagate ft 4 e ft 10, saltata la 7), lasciata com'è. Sky 351697231: importo della fattura elettronica più basso
   di Passcom → regola `importo_dovuto()` (v4.42.1, sezione sopra).

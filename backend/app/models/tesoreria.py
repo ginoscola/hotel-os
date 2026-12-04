@@ -644,3 +644,30 @@ class TesoreriaDocumentoFiscale(Base):
     utente_id          = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at         = Column(DateTime(timezone=True), server_default=func.now())
     archiviato_at      = Column(DateTime(timezone=True), nullable=True)
+
+
+# ── Estratti conto dei fornitori (v4.43.0) ──────────────────────────────────────
+
+class TesoreriaMovimentoFornitore(Base):
+    """Scelta a mano del fornitore di un pagamento in banca per l'estratto conto: `piva` = fornitore (partita IVA o
+    codice fiscale delle sue fatture), NULL = nessun fornitore (es. un pagamento attribuito per nome a torto)."""
+    __tablename__ = "tesoreria_movimenti_fornitore"
+
+    id           = Column(Integer, primary_key=True, autoincrement=True)
+    movimento_id = Column(Integer, ForeignKey("tesoreria_movimenti.id", ondelete="CASCADE"), nullable=False, unique=True)
+    piva         = Column(String(30), nullable=True, index=True)
+    utente_id    = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at   = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class TesoreriaEstrattoNota(Base):
+    """Nota scritta a mano su una riga dell'estratto conto di un fornitore. `chiave` = riga ('F:{impronta fattura}',
+    'M:{id movimento}', 'P:{chiave pagata a mano}')."""
+    __tablename__ = "tesoreria_estratto_note"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    chiave     = Column(String(200), nullable=False, unique=True)
+    piva       = Column(String(30), nullable=False, index=True)
+    nota       = Column(Text, nullable=False)
+    utente_id  = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
