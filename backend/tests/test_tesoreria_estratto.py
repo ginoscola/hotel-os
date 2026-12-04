@@ -8,7 +8,7 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.services.tesoreria_estratto import (  # noqa: E402
-    Fornitore, Riga, aggiungi_chiusure, assegna_movimenti, contanti_presunti, e_rimborso, estratto,
+    Fornitore, Riga, aggiungi_apertura, aggiungi_chiusure, fatture_pagate_dopo, assegna_movimenti, contanti_presunti, e_rimborso, estratto,
     nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, righe_fattura, causale_breve,
 )
 
@@ -147,3 +147,25 @@ def test_chiusura_anno_precedente():
     righe = [Riga("a", date(2026, 3, 1), "fattura", "F1", avere=D("100"))]
     aggiungi_chiusure(righe, {2026})
     assert len(righe) == 1
+
+
+def test_saldo_di_apertura():
+    """Prima dell'apertura solo consultazione: saldo azzerato e riaperto con Passcom + fatture pagate dopo."""
+    ap = date(2026, 1, 1)
+    righe = [Riga("f1", date(2025, 3, 1), "fattura", "Fattura n. 1 del 01/03/2025", avere=D("500"), fattura_id=1),
+             Riga("f2", date(2025, 12, 20), "fattura", "Fattura n. 2 del 20/12/2025", avere=D("80"), fattura_id=2),
+             Riga("m1", date(2026, 1, 15), "banca", "B", dare=D("80")),          # paga la ft 2 dopo l'apertura
+             Riga("f3", date(2026, 2, 1), "fattura", "Fattura n. 3 del 01/02/2026", avere=D("40"), fattura_id=3),
+             Riga("m2", date(2026, 2, 10), "banca", "B", dare=D("40"))]          # di una fattura dopo: non conta
+    righe[0].note.append("da togliere")
+    assert [(f.fattura_id, d) for f, d in fatture_pagate_dopo(righe, ap)] == [(2, D("80"))]
+    aggiungi_apertura(righe, ap, [("7", D("30.00"))])
+    z = next(r for r in righe if r.tipo == "chiusura")
+    a = next(r for r in righe if r.tipo == "apertura")
+    assert (z.data, z.dare, z.prima_apertura) == (date(2025, 12, 31), D("580"), True)
+    assert (a.data, a.avere, a.prima_apertura) == (ap, D("110.00"), False)
+    assert "ft 7 aperta in Passcom" in a.descrizione and "ft n. 2 del 20/12/2025 pagata dopo" in a.descrizione
+    assert righe[0].prima_apertura and righe[0].note == []
+    e = estratto(righe, [2025, 2026])
+    assert e["anni"][0]["saldo_finale"] == 0 and e["anni"][1]["saldo_iniziale"] == 0
+    assert e["anni"][1]["righe"][0][0].tipo == "apertura" and e["saldo"] == D("30.00")

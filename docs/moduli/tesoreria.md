@@ -1487,6 +1487,26 @@ scrittura in Corrispettivi. Passi: 1 backend estratto · 2 collegamento Cassa ne
 - Benelli dopo le correzioni: 2025 a zero; 2026 saldo 42 € (ft 105), che diventa **−21 €** (credito: ft 98 pagata due
   volte, 146 − 125 restituiti) confermando i contanti del 09/07 per la ft 80.
 
+**v4.45.0 — estratti dal 01/01/2026 con saldo di apertura da Passcom (decisione dell'utente, 04/12/2026)**
+- Solo dal 2026 i dati sono completi (banca, Cassa, controlli): gli estratti **partono dall'apertura**
+  (`app_config.tesoreria_estratti_apertura`, ISO, predefinita 2026-01-01, `data_apertura()`). Prima: righe
+  `prima_apertura` (in grigio, senza note automatiche), anni "prima dell'apertura, solo da consultare"; Dare/Avere/note
+  dell'elenco solo dall'apertura.
+- `aggiungi_apertura()`: riga `chiusura` al giorno prima che azzera il saldo ricostruito (`Z:{data}`), poi riga
+  `apertura` al giorno dell'apertura (`A:{data}`, prima riga dell'anno) = scadenze **ancora aperte in Passcom** con
+  documento prima dell'apertura + fatture prima dell'apertura **pagate dopo** (`fatture_pagate_dopo()`: pagamento di
+  pari importo entro 180 gg, non di una fattura successiva; le Ri.Ba. cumulative non si riconoscono). Perché non solo
+  Passcom: una fattura di dicembre pagata a gennaio non è più nella fotografia (chiusa dallo studio) e il pagamento
+  finirebbe in Dare senza fattura. Dati reali: Corif 1.437,16 (residui Passcom 2023), Radio Bakery 1.708, Marche
+  Multiservizi 173,24, Giorgi 213,10, Ascom 109,80. Vanzolini e Civitfun (residui) non hanno fatture elettroniche:
+  nessun estratto.
+- Contanti presunti solo **prima** dell'apertura (dopo, i contanti sono tutti in Cassa: FAM Batterie andava in negativo).
+- Codice Passcom per nome ai fornitori che non l'hanno (fatture non nell'ultima fotografia): solo se il nome è unico da
+  entrambe le parti (11 collegati: Corif, Meta, Google, Canva, GLAM…; esclusi BOGHI/Marconi, Du Parc, Metro/Giulianelli).
+- Il flag "Considera chiuso l'anno precedente" vale solo per gli anni dopo quello dell'apertura (`chiusura_possibile`).
+- Restano da guardare saldi 2026 molto negativi (MARE.A −830.890, Hotel Du Parc −181.904, Comune di Gabicce −39.943):
+  pagamenti senza fattura elettronica collegata (affitti, riaddebiti, tributi), non dovuti all'apertura.
+
 ### Da fare più avanti (idee approvate dall'utente, non ancora pianificate)
 - **Ritmo di incasso da più anni** (03/11/2026): oggi entrate e caparre della previsione usano un solo anno di
   riferimento (`anno_riferimento()`, il più recente). ⚠️ Per l'utente i dati affidabili partono dalla **stagione 2026**
@@ -1538,7 +1558,8 @@ esistenti, mai query duplicate sulle loro tabelle.
   scheda Fornitori, "Pagata in contanti" in estratto e Scadenzario, uscite collegabili in Corrispettivi → Cassa.
   Serve il riavvio del backend (`hotelos-restart`). Prossimo: uso reale, conferma delle proposte (A2A, Sky, contanti).
   Poi Benelli (saldo iniziale 279,30 € falso) → **v4.44.0**: contanti presunti, rimborsi del fornitore in Avere, nomi in
-  banca nelle proposte dei contanti, flag "Considera chiuso l'anno precedente" (sezione sopra).
+  banca nelle proposte dei contanti, flag "Considera chiuso l'anno precedente" (sezione sopra). Poi **v4.45.0**:
+  estratti dal 01/01/2026 con saldo di apertura da Passcom + fatture 2025 pagate dopo, 2025 solo da consultare.
 - **03/12/2026** — Scaduti segnalati dall'utente come pagati. Bagni Peppo ft 7 (11/08, 4.270 €): nessun pagamento in
   banca (pagate ft 4 e ft 10, saltata la 7), lasciata com'è. Sky 351697231: importo della fattura elettronica più basso
   di Passcom → regola `importo_dovuto()` (v4.42.1, sezione sopra).

@@ -14,7 +14,7 @@ beneficiario uguale a quello scritto nelle sue fatture (solo bonifici) → nome 
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -52,7 +52,7 @@ class Riga:
     chiave: str                 # chiave della nota manuale
     data: date
     tipo: str                   # fattura | nota_credito | non_dovuto | banca | entrata | manuale | carta | contanti
-                                # | chiusura
+                                # | chiusura | apertura
     descrizione: str
     dare: Decimal = ZERO
     avere: Decimal = ZERO
@@ -60,6 +60,7 @@ class Riga:
     fattura_id: Optional[int] = None
     movimento_id: Optional[int] = None
     regola: Optional[str] = None
+    prima_apertura: bool = False    # prima della data di apertura degli estratti: solo da consultare
 
 
 def iban_nel_testo(testo: Optional[str]) -> list:
@@ -230,6 +231,61 @@ def aggiungi_chiusure(righe: list, anni_chiusi: set) -> None:
                           dare=saldo if saldo > 0 else ZERO, avere=-saldo if saldo < 0 else ZERO))
 
 
+TIPI_PAGAMENTO = ("banca", "manuale", "contanti", "carta")
+
+
+def fatture_pagate_dopo(righe: list, apertura: date) -> list:
+    """Fatture prima dell'apertura pagate dopo (es. dicembre 2025 pagata a gennaio 2026): un pagamento dopo l'apertura
+    di pari importo, entro 180 gg dalla fattura, che non è di una fattura di pari importo dopo l'apertura. Ogni
+    pagamento conta una volta sola. Le Ri.Ba. che pagano più fatture insieme non si riconoscono (MARR)."""
+    dovuti = {}
+    for r in righe:
+        if r.tipo == "fattura":
+            dovuti[r.fattura_id] = r.avere - sum((x.dare for x in righe if x.tipo == "non_dovuto"
+                                                  and x.fattura_id == r.fattura_id), ZERO)
+    prima = [r for r in righe if r.tipo == "fattura" and r.data < apertura]
+    dopo = [r for r in righe if r.tipo == "fattura" and r.data >= apertura]
+    usate, out = set(), []
+    for pag in sorted((r for r in righe if r.tipo in TIPI_PAGAMENTO and r.data >= apertura), key=lambda r: r.data):
+        if any(abs(dovuti[f.fattura_id] - pag.dare) <= TOLLERANZA and abs((pag.data - f.data).days)
+               <= GIORNI_FATTURA_PAGAMENTO for f in dopo):
+            continue
+        for f in sorted(prima, key=lambda f: f.data):
+            if f.fattura_id not in usate and abs(dovuti[f.fattura_id] - pag.dare) <= TOLLERANZA \
+                    and 0 <= (pag.data - f.data).days <= GIORNI_FATTURA_PAGAMENTO:
+                usate.add(f.fattura_id)
+                out.append((f, dovuti[f.fattura_id]))
+                break
+    return out
+
+
+def aggiungi_apertura(righe: list, apertura: date, aperte_passcom: list) -> None:
+    """Gli estratti partono dalla data di apertura: quel che viene prima resta da consultare (`prima_apertura`, senza
+    note automatiche) ma non conta. Riga al giorno prima che azzera il saldo ricostruito, poi il **saldo di apertura**:
+    scadenze ancora aperte in Passcom con documento prima dell'apertura (`aperte_passcom`: [(numero, importo)]) + fatture
+    prima dell'apertura pagate dopo (`fatture_pagate_dopo`)."""
+    pagate = fatture_pagate_dopo(righe, apertura)
+    saldo_prima = ZERO
+    for r in righe:
+        if r.data < apertura:
+            r.prima_apertura = True
+            r.note = []
+            saldo_prima += r.avere - r.dare
+    vigilia = apertura - timedelta(days=1)
+    if abs(saldo_prima) > TOLLERANZA:
+        righe.append(Riga(f"Z:{apertura.isoformat()}", vigilia, "chiusura",
+                          f"Saldo ricostruito non considerato: gli estratti partono dal {apertura.strftime('%d/%m/%Y')}",
+                          dare=saldo_prima if saldo_prima > 0 else ZERO, avere=-saldo_prima if saldo_prima < 0 else ZERO,
+                          prima_apertura=True))
+    voci = [f"ft {n or '—'} aperta in Passcom ({formatta_euro_it(i)})" for n, i in aperte_passcom] + \
+           [f"{f.descrizione.replace('Fattura ', 'ft ')} pagata dopo ({formatta_euro_it(d)})" for f, d in pagate]
+    importo = sum((i for _, i in aperte_passcom), ZERO) + sum((d for _, d in pagate), ZERO)
+    if abs(importo) > TOLLERANZA:
+        righe.append(Riga(f"A:{apertura.isoformat()}", apertura, "apertura",
+                          f"Saldo di apertura al {apertura.strftime('%d/%m/%Y')}: " + "; ".join(voci),
+                          dare=-importo if importo < 0 else ZERO, avere=importo if importo > 0 else ZERO))
+
+
 def nota_pagamento_senza_fattura(righe: list) -> None:
     """Pagamenti in banca senza una fattura di pari importo (totale o da pagare) nei 180 giorni prima né dopo: acconti,
     proforma o più fatture pagate insieme. Esclusi quelli già abbinati a una scadenza e le Ri.Ba. (pagano di regola
@@ -245,7 +301,7 @@ def nota_pagamento_senza_fattura(righe: list) -> None:
             r.note.append("Nessuna fattura di pari importo: acconto, proforma o più fatture pagate insieme?")
 
 
-ORDINE_TIPO = {"fattura": 0, "nota_credito": 1, "non_dovuto": 2, "carta": 3, "manuale": 4, "contanti": 5, "banca": 6,
+ORDINE_TIPO = {"apertura": -1, "fattura": 0, "nota_credito": 1, "non_dovuto": 2, "carta": 3, "manuale": 4, "contanti": 5, "banca": 6,
                "entrata": 7, "chiusura": 8}
 
 

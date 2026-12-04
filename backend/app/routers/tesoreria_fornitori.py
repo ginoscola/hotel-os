@@ -17,6 +17,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.models.revenue import AppConfig
 from app.models.tesoreria import (
     TesoreriaAbbinamento, TesoreriaAbbinamentoMovimento, TesoreriaConto, TesoreriaEstrattoChiusura,
     TesoreriaEstrattoNota, TesoreriaFattura,
@@ -31,7 +32,7 @@ from app.routers.tesoreria_scadenzario_report import stato_scadenze
 from app.routers.tesoreria_shared import cella_data, cella_importo, euro, puo_modificare, puo_vedere
 from app.services.tesoreria_abbinamento import forza_nome, normalizza_nome
 from app.services.tesoreria_estratto import (
-    GIORNI_SENZA_BANCA, NOMI_ABI, REGOLE, Fornitore, Riga, aggiungi_chiusure, assegna_movimenti, contanti_presunti, e_rimborso,
+    GIORNI_SENZA_BANCA, NOMI_ABI, REGOLE, Fornitore, Riga, aggiungi_apertura, aggiungi_chiusure, assegna_movimenti, contanti_presunti, e_rimborso,
     estratto, nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, righe_fattura,
 )
 from app.services.tesoreria_fatture import PREFISSO_CHIAVE, impronta_da_chiave, omaggio_senza_rivalsa
@@ -40,6 +41,19 @@ from app.utils.locale_it import formatta_euro_it
 router = APIRouter()
 
 ZERO = Decimal("0.00")
+CHIAVE_APERTURA = "tesoreria_estratti_apertura"     # app_config: data da cui partono gli estratti (gg/mm/aaaa o ISO)
+APERTURA_PREDEFINITA = date(2026, 1, 1)             # dati completi solo dal 2026 (decisione dell'utente, 04/12/2026)
+
+
+def data_apertura(db: Session) -> date:
+    """Data da cui partono gli estratti conto: prima, solo consultazione. Modificabile in app_config."""
+    riga = db.query(AppConfig).filter(AppConfig.key == CHIAVE_APERTURA).first()
+    if riga and riga.value:
+        try:
+            return date.fromisoformat(riga.value.strip())
+        except ValueError:
+            pass
+    return APERTURA_PREDEFINITA
 
 
 def _piva(f) -> str:
@@ -71,6 +85,19 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
     for piva, forn in fornitori.items():
         if piva in codici:
             forn.codici.add(codici[piva])
+    # fornitori senza codice Passcom (fatture non nell'ultimo scadenzario: Corif, Meta, Canva…): codice per nome, solo
+    # se il nome è uno solo da entrambe le parti (BOGHI MARCO prendeva anche Hotel Marconi)
+    usati = set(codici.values())
+    liberi = {s["codice_fornitore"]: s["fornitore"] for s in scad.values() if s["codice_fornitore"] not in usati}
+    per_codice = defaultdict(list)
+    for piva, forn in fornitori.items():
+        if not forn.codici:
+            simili = [c for c, n in liberi.items() if forza_nome(forn.nome, n) == 2]
+            if len(simili) == 1:
+                per_codice[simili[0]].append(piva)
+    for codice, pive in per_codice.items():
+        if len(pive) == 1:
+            fornitori[pive[0]].codici.add(codice)
     for piva, iban in db.query(TesoreriaFattura.cedente_piva, TesoreriaFatturaScadenza.iban) \
             .join(TesoreriaFattura, TesoreriaFattura.id == TesoreriaFatturaScadenza.fattura_id) \
             .filter(TesoreriaFatturaScadenza.iban.isnot(None)):
@@ -114,6 +141,7 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
     for mov_id, (piva, regola) in ass_entrate.items():
         if regola != "nome_debole":
             entrate_di[piva].append((per_id[mov_id], regola))
+    apertura = data_apertura(db)
     chiusure = defaultdict(set)
     for piva, anno in db.query(TesoreriaEstrattoChiusura.piva, TesoreriaEstrattoChiusura.anno):
         chiusure[piva].add(anno)
@@ -139,7 +167,7 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
     return {"oggi": oggi, "fornitori": fornitori, "fatture_di": fatture_di, "scadenze": scad, "movimenti": movimenti,
             "assegnati": assegnati, "ambigui": ambigui, "manuali": manuali, "pagate": pagate, "carta": carta,
             "note": note, "data_fotografia": sf["data_fotografia"], "contanti": contanti, "entrate": entrate_di,
-            "chiusure": chiusure,
+            "chiusure": chiusure, "apertura": apertura,
             # assegni senza beneficiario e senza fornitore: possibili pagamenti delle fatture "presunte in contanti"
             "assegni_liberi": [m for m in movimenti.values() if NOMI_ABI.get(m.causale_abi) == "Assegno"
                                and m.id not in assegnati and m.id not in ambigui]}
@@ -187,7 +215,8 @@ def righe_fornitore(dati: dict, piva: str) -> list:
             righe.append(Riga(f"K:{f.impronta}", f.data_documento, "carta",
                               "Pagata con carta di credito (fornitore pagato sempre con carta)", dare=dovuto,
                               fattura_id=f.id))
-        elif nuove and not f.autofattura:
+        elif nuove and not f.autofattura and f.data_documento < dati["apertura"]:
+            # dall'apertura i contanti sono tutti registrati in Cassa: niente presunti
             chiavi = {x.chiave for x in r["rate"]} | {p["chiave"] for p in r["passcom"]}
             presunta = contanti_presunti(f, dovuto, r["rate"], r["stato"] == "chiusa", bool(chiavi & pagate_chiavi),
                                          in_banca)
@@ -219,14 +248,22 @@ def righe_fornitore(dati: dict, piva: str) -> list:
                           f"Pagata a mano – {p.numero_documento or ''} {('(' + p.nota + ')') if p.nota else ''}".strip(" –"),
                           dare=p.importo, note=["Pagamento fuori dal conto corrente (segnato a mano)"]))
     nota_pagamento_senza_fattura(righe)
-    aggiungi_chiusure(righe, dati["chiusure"].get(piva, set()))
+    apertura = dati["apertura"]
+    forn = dati["fornitori"].get(piva)
+    codici = forn.codici if forn else set()
+    aperte = [(s["numero_documento"], s["aperto"]) for s in dati["scadenze"].values()
+              if s["codice_fornitore"] in codici and s["data_documento"] and s["data_documento"] < apertura
+              and not s["pareggio"] and s["aperto"]]
+    aggiungi_apertura(righe, apertura, aperte)
+    # il flag per anno vale solo dopo l'anno dell'apertura (prima c'è già la riga di apertura)
+    aggiungi_chiusure(righe, {a for a in dati["chiusure"].get(piva, set()) if a > apertura.year})
     return righe
 
 
 def _riga_json(r: Riga, saldo: Decimal, note_manuali: dict) -> dict:
     return {"chiave": r.chiave, "data": r.data, "tipo": r.tipo, "descrizione": r.descrizione, "dare": euro(r.dare),
             "avere": euro(r.avere), "saldo": euro(saldo), "note": r.note, "nota_manuale": note_manuali.get(r.chiave),
-            "fattura_id": r.fattura_id, "movimento_id": r.movimento_id,
+            "fattura_id": r.fattura_id, "movimento_id": r.movimento_id, "prima_apertura": r.prima_apertura,
             "collegato_con": REGOLE.get(r.regola) if r.regola else None}
 
 
@@ -267,8 +304,9 @@ def _estratto_fornitore(db: Session, piva: str, anni: Optional[str]) -> dict:
     return {
         "piva": forn.piva, "nome": forn.nome, "codice_conto": codice, "anni_disponibili": tutto["anni_disponibili"],
         "saldo": euro(tutto["saldo"]), "passcom": passcom, "data_fotografia": dati["data_fotografia"],
-        "anni_chiusi": sorted(dati["chiusure"].get(piva, set())),
-        "anni": [{"anno": b["anno"], "chiusura_precedente": b["anno"] in dati["chiusure"].get(piva, set()),
+        "anni_chiusi": sorted(dati["chiusure"].get(piva, set())), "apertura": dati["apertura"],
+        "anni": [{"anno": b["anno"], "prima_apertura": b["anno"] < dati["apertura"].year,
+                  "chiusura_possibile": b["anno"] > dati["apertura"].year, "chiusura_precedente": b["anno"] in dati["chiusure"].get(piva, set()),
                   "saldo_iniziale": euro(b["saldo_iniziale"]), "dare": euro(b["dare"]),
                   "avere": euro(b["avere"]), "saldo_finale": euro(b["saldo_finale"]),
                   "righe": [_riga_json(r, s, dati["note"]) for r, s in b["righe"]]} for b in est["anni"]],
@@ -303,15 +341,18 @@ def elenco_fornitori(db: Session = Depends(get_db), _=Depends(puo_vedere)):
     dati = dati_fornitori(db)
     out = []
     for piva, forn in dati["fornitori"].items():
-        righe = righe_fornitore(dati, piva)
-        if not righe:
+        tutte = righe_fornitore(dati, piva)
+        if not tutte:
             continue
+        righe = [r for r in tutte if not r.prima_apertura]       # Dare/Avere/note dall'apertura (il saldo è lo stesso)
+        if not righe:
+            righe = tutte
         out.append({
             "piva": piva, "nome": forn.nome, "codice_conto": next(iter(forn.codici), None),
             "n_fatture": sum(1 for r in righe if r.tipo == "fattura"),
             "avere": euro(sum((r.avere for r in righe), ZERO)), "dare": euro(sum((r.dare for r in righe), ZERO)),
             "saldo": euro(sum((r.avere - r.dare for r in righe), ZERO)),
-            "ultima_data": max(r.data for r in righe), "anni": sorted({r.data.year for r in righe}),
+            "ultima_data": max(r.data for r in tutte), "anni": sorted({r.data.year for r in tutte}),
             "n_note": sum(1 for r in righe if r.note),
             "n_da_assegnare": sum(1 for pive in dati["ambigui"].values() if piva in pive),
         })

@@ -217,7 +217,9 @@ function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContan
           <Td num tot>{formatEuro(b.saldo_iniziale)}</Td><Td></Td>{puoModificare && <Td></Td>}
         </tr>
         {b.righe.map(r => (
-          <tr key={r.chiave} className={['non_dovuto', 'chiusura'].includes(r.tipo) ? 'ui-riga-attenuata' : r.note.length ? 'ui-riga-avviso' : undefined}>
+          <tr key={r.chiave} className={r.tipo === 'apertura' ? 'ui-riga-subtotale'
+            : r.prima_apertura || ['non_dovuto', 'chiusura'].includes(r.tipo) ? 'ui-riga-attenuata'
+              : r.note.length ? 'ui-riga-avviso' : undefined}>
             <Td style={{ whiteSpace: 'nowrap' }}>{formatData(r.data)}</Td>
             <Td>
               {r.descrizione}
@@ -355,7 +357,9 @@ function Estratto({ piva, permessi, onIndietro }) {
 
       {e.anni.map(b => (
         <Fragment key={b.anno}>
-          <Card title={`${b.anno} — saldo finale ${formatEuro(b.saldo_finale)}`} actions={(puoModificare || b.chiusura_precedente) && (
+          <Card title={b.prima_apertura ? `${b.anno} — prima dell'apertura, solo da consultare`
+            : `${b.anno} — saldo finale ${formatEuro(b.saldo_finale)}`}
+          actions={b.chiusura_possibile && (puoModificare || b.chiusura_precedente) && (
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}
               title="L'anno riparte da zero: il saldo al 31/12 dell'anno prima è chiuso con una riga apposta (es. vecchie fatture pagate senza traccia nei dati)">
               <input type="checkbox" checked={b.chiusura_precedente} disabled={!puoModificare}
@@ -370,6 +374,8 @@ function Estratto({ piva, permessi, onIndietro }) {
         </Fragment>
       ))}
       <p className="ui-text-muted">
+        Gli estratti partono dal {formatData(e.apertura)}: il saldo di apertura è quanto ancora aperto in Passcom più le
+        fatture precedenti pagate dopo; gli anni prima restano da consultare (in grigio) ma non contano.
         Ricostruito da fatture elettroniche e pagamenti (banca, contanti in Cassa, pagate a mano, carta), più i rimborsi
         ricevuti dal fornitore. Le fatture da pagare in contanti già chiuse in Passcom, senza uscita in Cassa, risultano
         pagate in contanti (presunto). In giallo le righe con cose da verificare. «Non è suo» toglie un pagamento attribuito

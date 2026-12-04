@@ -129,6 +129,7 @@ def pulisci(test_engine):
             "tesoreria_pagate_manuali, tesoreria_fornitori_banca, tesoreria_movimenti, tesoreria_conti, "
             "tesoreria_scadenze, tesoreria_scad_import, tesoreria_estratto_note, tesoreria_estratto_chiusure, cassa_movimenti, user_module_permissions, module_permissions, modules, users "
             "RESTART IDENTITY CASCADE"))
+        conn.execute(text("DELETE FROM app_config WHERE key = 'tesoreria_estratti_apertura'"))
         conn.execute(text("INSERT INTO modules (code, name, ordine, attivo) VALUES ('tesoreria', 'TESORERIA', 30, true)"))
         conn.execute(text("""
             INSERT INTO module_permissions (module_code, ruolo, puo_vedere, puo_modificare, puo_importare)
@@ -611,7 +612,8 @@ def test_estratto_conto_fornitore(client, Sessione):
     _uscita(Sessione, date(2026, 2, 20), "-80.00", "A2A SPA", abi="31//22")
     el = client.get("/tesoreria/fornitori").json()
     pesce = next(f for f in el["fornitori"] if f["piva"] == "01111111111")
-    assert (pesce["codice_conto"], pesce["avere"], pesce["dare"], pesce["saldo"]) == ("601.00001", 322.0, 142.0, 180.0)
+    # Dare/Avere dall'apertura (01/01/2026): la fattura 2025 pagata nel 2025 resta da consultare
+    assert (pesce["codice_conto"], pesce["avere"], pesce["dare"], pesce["saldo"]) == ("601.00001", 200.0, 20.0, 180.0)
 
     e = client.get("/tesoreria/fornitori/01111111111/estratto", params={"anni": "2025,2026"}).json()
     a25, a26 = e["anni"]
@@ -642,9 +644,19 @@ def test_estratto_conto_fornitore(client, Sessione):
     assert client.delete(f"/tesoreria/fornitori/movimenti/{mov_id}").status_code == 200
     assert client.get("/tesoreria/fornitori/02222222222/estratto").json()["saldo"] == 0
 
-    # "considera chiuso l'anno precedente": il bonifico del 2025 tolto lascia 122 € di saldo, il 2026 riparte da zero
+    # apertura 01/01/2026: tolto il bonifico del 2025, i 122 € non pagati restano prima dell'apertura e non contano
+    assert all(r["prima_apertura"] for r in a25["righe"]) and not a26["righe"][0]["prima_apertura"]
     pag25 = next(r["movimento_id"] for r in a25["righe"] if r["tipo"] == "banca")
     assert client.put(f"/tesoreria/fornitori/movimenti/{pag25}", json={"piva": None}).status_code == 200
+    e = client.get("/tesoreria/fornitori/01111111111/estratto", params={"anni": "2025,2026"}).json()
+    assert (e["saldo"], e["anni"][1]["saldo_iniziale"], e["anni"][0]["prima_apertura"]) == (180, 0, True)
+    assert e["anni"][0]["righe"][-1]["tipo"] == "chiusura" and not e["anni"][1]["chiusura_possibile"]
+
+    # "considera chiuso l'anno precedente" con l'apertura spostata al 2025: il 2026 riparte da zero
+    from app.models.revenue import AppConfig
+    with Sessione() as db:
+        db.add(AppConfig(key="tesoreria_estratti_apertura", value="2025-01-01"))
+        db.commit()
     e = client.get("/tesoreria/fornitori/01111111111/estratto", params={"anni": "2026"}).json()
     assert (e["anni"][0]["saldo_iniziale"], e["saldo"], e["anni"][0]["chiusura_precedente"]) == (122, 302, False)
     assert client.put("/tesoreria/fornitori/01111111111/chiusura/2026", json={"chiusa": True}).status_code == 200
@@ -656,6 +668,9 @@ def test_estratto_conto_fornitore(client, Sessione):
     assert client.get("/tesoreria/fornitori/01111111111/estratto").json()["saldo"] == 302
     assert client.put("/tesoreria/fornitori/99999999999/chiusura/2026", json={"chiusa": True}).status_code == 404
     assert client.delete(f"/tesoreria/fornitori/movimenti/{pag25}").status_code == 200
+    with Sessione() as db:
+        db.query(AppConfig).filter(AppConfig.key == "tesoreria_estratti_apertura").delete()
+        db.commit()
 
     x = client.get("/tesoreria/fornitori/01111111111/estratto/export", params={"anni": "2025,2026", "formato": "csv"})
     testo = x.content.decode("utf-8-sig")
