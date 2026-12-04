@@ -30,6 +30,8 @@ from app.models.tesoreria import (
 from app.routers.corrispettivi_documenti import _risposta_tabella
 from app.routers.tesoreria_abbinamenti import _abbinamenti_json, _alias, _uscite_pagamento, fornitori_carta, fotografia_corrente
 from app.routers.tesoreria_fatture_stato import importi_da_fatture
+from app.routers.tesoreria_contanti import COME as CONTANTI_COME
+from app.routers.tesoreria_contanti import pagate_contanti
 from app.routers.tesoreria_shared import cella_data, cella_importo, euro, puo_vedere
 from app.services.tesoreria_abbinamento import forza_nome
 from app.services.tesoreria_scadenzario import compensa_pareggi, e_residuo, per_fornitore, riepilogo
@@ -71,18 +73,19 @@ def stato_scadenze(db: Session, oggi: Optional[date] = None) -> dict:
         return {"data_fotografia": None, "oggi": oggi.isoformat(), "totali": None, "fornitori": [], "scadenze": []}
     pagamenti = _pagamenti_per_chiave(db)
     manuali = {p.chiave: p for p in db.query(TesoreriaPagataManuale)}
+    contanti = pagate_contanti(db)        # uscite della Cassa collegate: come pagate a mano, modalità "contanti"
     carta = fornitori_carta(db)
     da_fattura = importi_da_fatture(db)
     fornitori = {f["codice_fornitore"]: f for f in per_fornitore(scadenze, data_foto)}
 
     righe = []
     for s in scadenze:
-        p, m = pagamenti.get(s.chiave), manuali.get(s.chiave)
+        p, m, c = pagamenti.get(s.chiave), manuali.get(s.chiave), contanti.get(s.chiave)
         if s.pareggio:
             stato = "pareggio"
         elif p and p["stato"] in ("automatico", "confermato"):
             stato = "pagata_banca"
-        elif m:
+        elif m or c:
             stato = "pagata_manuale"
         elif s.codice_fornitore in carta:
             stato = "pagata_carta"
@@ -97,7 +100,7 @@ def stato_scadenze(db: Session, oggi: Optional[date] = None) -> dict:
         x = da_fattura.get(s.chiave)
         importo = x["dovuto"] if x else s.importo
         data_pag = (p["data_pagamento"] if p and stato == "pagata_banca"
-                    else m.data_pagamento if stato == "pagata_manuale" else None)
+                    else (c["data"] if c else m.data_pagamento) if stato == "pagata_manuale" else None)
         righe.append({
             "chiave": s.chiave, "stato": stato, "data_scadenza": s.data_scadenza, "tipo_pagamento": s.tipo_pagamento,
             "tipo_documento": s.tipo_documento, "numero_documento": s.numero_documento,
@@ -108,9 +111,11 @@ def stato_scadenze(db: Session, oggi: Optional[date] = None) -> dict:
             "abbinamento_id": p["abbinamento_id"] if p else None,
             "abbinamento_stato": p["stato"] if p else None,
             "pagata_come": (ETICHETTE_REGOLA.get(p["regola"], p["regola"]) if stato == "pagata_banca"
+                            else CONTANTI_COME if stato == "pagata_manuale" and c
                             else "Segnata a mano" if stato == "pagata_manuale"
                             else "Carta di credito" if stato == "pagata_carta" else None),
-            "data_pagamento": data_pag, "nota_manuale": m.nota if m else None, "pareggio": s.pareggio,
+            "data_pagamento": data_pag, "nota_manuale": c["nota"] if c else m.nota if m else None,
+            "pareggio": s.pareggio,
         })
     compensa_pareggi(righe)
     for r in righe:            # dovuto zero secondo la fattura (tutto scalato dal fornitore): niente da pagare

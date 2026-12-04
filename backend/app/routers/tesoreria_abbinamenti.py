@@ -159,7 +159,9 @@ def ricalcola_abbinamenti(db: Session) -> dict:
 
     from app.routers.tesoreria_fatture_stato import _contesto, aggiorna_fornitori_piva, rate_xml_da_abbinare
     data_foto, scadenze = fotografia_corrente(db)
-    escluse = _chiavi_in(db, ("confermato",)) | {k for (k,) in db.query(TesoreriaPagataManuale.chiave)}
+    from app.routers.tesoreria_contanti import pagate_contanti
+    escluse = _chiavi_in(db, ("confermato",)) | {k for (k,) in db.query(TesoreriaPagataManuale.chiave)} \
+        | set(pagate_contanti(db))
     carta = fornitori_carta(db)
     da = _da_abbinare([s for s in scadenze if s.codice_fornitore not in carta], data_foto, escluse) if scadenze else []
     # Fase 5: rate delle fatture ricevute non presenti in Passcom, cercate in banca con lo stesso motore

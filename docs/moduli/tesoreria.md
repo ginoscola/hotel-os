@@ -1394,7 +1394,7 @@ registrata dallo studio come pareggio; Passcom però ha la scadenza al totale de
   nello stato, badge "omaggio, nulla dovuto", motivo apposito nell'export. Sui dati reali solo la 155/OMA. Non dovuto
   totale: 2.154,93 € su 6 scadenze; scaduto 16.093,23 € (14).
 
-### Estratti conto dei fornitori (04/12/2026, v4.43.0 in corso) — passo 1 di 3 fatto
+### Estratti conto dei fornitori (04/12/2026, v4.43.0 in corso) — passi 1 e 2 di 3 fatti
 **Decisioni dell'utente (04/12/2026)**: scheda nuova "Fornitori" in Tesoreria (non dentro lo Scadenzario); formato
 contabile Data · Descrizione · Dare · Avere · Saldo · Note; uno o più anni (anche non consecutivi); intestazione con il
 **codice conto dello studio** (601.xxxxx: da Passcom, altrimenti inserito a mano una volta); note automatiche **e**
@@ -1431,6 +1431,26 @@ scrittura in Corrispettivi. Passi: 1 backend estratto · 2 collegamento Cassa ne
   52.743 €), Sky ('SKY', 17 SDD). Hotel Du Parc: bonifici oltre le fatture (riaddebiti) → note.
 - Test: `test_tesoreria_estratto.py` (5, puri) + 1 in `test_tesoreria_fatture_api.py`.
 
+**Passo 2 — contanti ↔ Cassa (solo backend; serve il riavvio del backend)**
+- Il pagamento in contanti è **un'uscita della Cassa** di Corrispettivi (`cassa_movimenti`, `rettifica` negativa, non di
+  prova): unico dato, chiude la fattura e riduce il contante. Tabelle (`tes024_2026`, applicata al DB reale):
+  `tesoreria_contanti` (uscita di Cassa → fornitore, FK CASCADE: cancellata l'uscita cade il collegamento) e
+  `tesoreria_contanti_scadenze` (chiave Passcom o rata `XML:` pagata, UNIQUE: una scadenza con una sola uscita).
+- `routers/tesoreria_contanti.py`: `GET /contanti` (uscite con collegamento o **proposta**: fornitore dal nome nella nota,
+  `forza_nome` con spareggio sulle parole identiche; documenti di pari importo, uno o la sola combinazione di 2–3, non
+  oltre 25 documenti per le combinazioni), `GET /contanti/documenti?piva=&data=` (scadenze Passcom aperte del fornitore +
+  rate delle fatture non in Passcom ricevute 180 gg prima / 30 dopo), `PUT /contanti/{id}` (collega un'uscita già in
+  Cassa), `DELETE /contanti/{id}` (scollega), `POST /contanti` ("Pagata in contanti": crea l'uscita in Cassa con nota
+  "Contanti – {fornitore} ft …" e la collega; servono il permesso Tesoreria "modificare" **e** `richiedi_admin` come la
+  scrittura della Cassa). Collegando si tolgono pagate a mano e abbinamenti automatici delle stesse scadenze.
+- Effetti: Scadenzario → stato **`pagata_manuale`** con `pagata_come` "In contanti (Cassa)", data e nota dell'uscita (così
+  "da segnalare", Previsione e filtri non cambiano); esclusa dal ricalcolo degli abbinamenti; fatture XML → pagata a
+  mano; estratto conto → riga "contanti" in Dare, note "Non collegato a fatture" / differenza con le fatture collegate.
+- **Dati reali** (8 uscite in Cassa): proposte pronte Tecnobar → ft 2/129 (73,20 €) ed Eurofrutta → ft 09 (416,00 €);
+  Vesti il lavoro (3 uscite) e Simoncelli: fornitore trovato, nessuna fattura di pari importo (scelta a mano);
+  "caparra restituita" e "marta gluten free": nessun fornitore. Elenco 1,0 s.
+- Test: 1 in `test_tesoreria_fatture_api.py` (proposta, collegamento, creazione in Cassa, 409, cancellazione, permessi).
+
 ### Da fare più avanti (idee approvate dall'utente, non ancora pianificate)
 - **Ritmo di incasso da più anni** (03/11/2026): oggi entrate e caparre della previsione usano un solo anno di
   riferimento (`anno_riferimento()`, il più recente). ⚠️ Per l'utente i dati affidabili partono dalla **stagione 2026**
@@ -1450,6 +1470,10 @@ esistenti, mai query duplicate sulle loro tabelle.
 - **Corrispettivi → Cassa**: `riepilogo_cassa()` (`routers/corrispettivi_cassa.py`) chiamata da
   `_contanti()` in `routers/tesoreria_report.py` (posizione attuale). Usa `saldo_corrente`,
   `mesi[-1].mese`, `saldo_iniziale.data`: se cambiano nome o significato, aggiornare `_contanti()`.
+- **Corrispettivi → Cassa, uscite di contante** (v4.43.0): `routers/tesoreria_contanti.py` legge e **crea**
+  `cassa_movimenti` di tipo `rettifica` negativi non di prova (non c'è una funzione di Corrispettivi che le elenchi) e
+  ci collega `tesoreria_contanti` con FK CASCADE. Se cambiano tipi o segni della Cassa (`_parse_body()`), aggiornare
+  `_uscite()` e `pagate_contanti()`.
 - **Moduli/permessi**: `app/permessi.py` (condiviso con `lista_moduli()`).
 - **Corrispettivi → tassa di soggiorno incassata**: `report_fatturati()` di `routers/corrispettivi_report.py`
   (`mesi[].per_struttura[].tassa_soggiorno`, annullati esclusi) in `_tassa_incassata_per_mese()` di
@@ -1474,7 +1498,7 @@ esistenti, mai query duplicate sulle loro tabelle.
 
 ### Diario sessioni
 - **04/12/2026** — Estratti conto dei fornitori: strategia approvata (6 decisioni, sezione sopra) e passo 1 (backend)
-  fatto. Prossimo: passo 2 (Cassa ↔ Tesoreria per i contanti), poi passo 3 (frontend, v4.43.0).
+  fatto; poi passo 2 (contanti = uscite della Cassa collegate, sezione sopra). Prossimo: passo 3 (frontend, v4.43.0).
 - **03/12/2026** — Scaduti segnalati dall'utente come pagati. Bagni Peppo ft 7 (11/08, 4.270 €): nessun pagamento in
   banca (pagate ft 4 e ft 10, saltata la 7), lasciata com'è. Sky 351697231: importo della fattura elettronica più basso
   di Passcom → regola `importo_dovuto()` (v4.42.1, sezione sopra).

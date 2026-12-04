@@ -287,7 +287,9 @@ nessuno scorporo per struttura — scelta esplicita dell'utente).
   admin) form aggiungi/modifica movimento con elenco. Tab `id='cassa'`, dopo "Tipo Incasso".
   ⚠️ Solo `rettifica` accetta importo con segno; `versamento`/`saldo_iniziale` negativi → 400
   (`_parse_body()`). Un'uscita di contante (es. pagamento fornitore dalla cassa) è una **rettifica
-  negativa**, non un versamento (il versamento è il contante portato fisicamente in banca). Il form
+  negativa**, non un versamento (il versamento è il contante portato fisicamente in banca). Dalla v4.43.0 un'uscita
+  così può essere **collegata a un fornitore e alle sue fatture** (Tesoreria, `tesoreria_contanti`, FK CASCADE: se
+  la si cancella qui, le fatture tornano aperte in Tesoreria) e "Pagata in contanti" in Tesoreria la crea qui. Il form
   (`TabCassa.jsx`) normalizza con `Math.abs()` l'importo rimasto in campo quando si cambia Tipo da
   `rettifica` a un tipo che non ammette il segno, e blocca il salvataggio lato client con messaggio
   esplicito — bug UX reale (settembre 2026: `-73,20` digitato come bozza di rettifica, poi Tipo

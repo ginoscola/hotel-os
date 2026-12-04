@@ -127,7 +127,7 @@ def pulisci(test_engine):
         conn.execute(text(
             "TRUNCATE tesoreria_fatture_import, tesoreria_fornitori_piva, tesoreria_abbinamenti, "
             "tesoreria_pagate_manuali, tesoreria_fornitori_banca, tesoreria_movimenti, tesoreria_conti, "
-            "tesoreria_scadenze, tesoreria_scad_import, tesoreria_estratto_note, user_module_permissions, module_permissions, modules, users "
+            "tesoreria_scadenze, tesoreria_scad_import, tesoreria_estratto_note, cassa_movimenti, user_module_permissions, module_permissions, modules, users "
             "RESTART IDENTITY CASCADE"))
         conn.execute(text("INSERT INTO modules (code, name, ordine, attivo) VALUES ('tesoreria', 'TESORERIA', 30, true)"))
         conn.execute(text("""
@@ -648,3 +648,61 @@ def test_estratto_conto_fornitore(client, Sessione):
     assert client.get("/tesoreria/fornitori/99999999999/estratto").status_code == 404
     utente_corrente["u"] = VIEWER
     assert client.put("/tesoreria/fornitori/note", json={"chiave": chiave, "piva": "x", "nota": "y"}).status_code == 403
+
+
+def test_pagamenti_in_contanti_collegati_alla_cassa(client, Sessione):
+    """Uscita di contante già in Cassa proposta per nome e importo, poi collegata; "Pagata in contanti" da Tesoreria
+    crea l'uscita in Cassa; la scadenza Passcom risulta pagata a mano, l'estratto ha la riga in Dare; cancellata
+    l'uscita in Cassa la scadenza torna aperta. Dati sintetici."""
+    from app.models.corrispettivi import CassaMovimento
+    reg = OGGI - timedelta(days=1)
+    _passcom(Sessione, reg, [("601.00001", "PESCE FRESCO S.R.L.", "7", date(2026, 7, 1), "300.00", date(2026, 7, 31))])
+    _importa(client, zip_fatture([
+        ("1", date(2026, 7, 1), fattura_xml("01111111111", "Pesce Fresco Srl", "7", "2026-07-01", "300.00")),
+        ("2", date(2026, 8, 2), fattura_xml("03333333333", "Frutta Bella Snc", "09", "2026-08-02", "416.00",
+                                            modalita="MP01", scadenza="2026-08-02")),
+    ]))
+    with Sessione() as db:
+        db.add(CassaMovimento(tipo="rettifica", data=date(2026, 8, 1), importo=Decimal("-416.00"), note="frutta bella"))
+        db.add(CassaMovimento(tipo="rettifica", data=date(2026, 8, 3), importo=Decimal("-50.00"), note="caparra restituita"))
+        db.add(CassaMovimento(tipo="versamento", data=date(2026, 8, 4), importo=Decimal("1000.00")))
+        db.commit()
+    uscite = client.get("/tesoreria/contanti").json()
+    assert [(u["importo"], u["proposta"] and u["proposta"]["fornitore"]) for u in uscite] == \
+        [(50.0, None), (416.0, "Frutta Bella Snc")]
+    frutta = uscite[1]
+    assert [d["numero"] for d in frutta["proposta"]["documenti"]] == ["09"]
+    r = client.put(f"/tesoreria/contanti/{frutta['cassa_id']}",
+                   json={"piva": "03333333333", "chiavi": frutta["proposta"]["chiavi"]})
+    assert r.status_code == 200, r.text
+    assert client.get("/tesoreria/contanti").json()[1]["collegamento"]["differenza"] == 0
+    assert _stati(client)["09"] == "pagata_manuale"
+    e = client.get("/tesoreria/fornitori/03333333333/estratto", params={"anni": "2026"}).json()
+    assert e["saldo"] == 0 and any(x["tipo"] == "contanti" and x["dare"] == 416 for x in e["anni"][0]["righe"])
+
+    # da Tesoreria: pagata in contanti la scadenza Passcom → uscita creata in Cassa
+    doc = client.get("/tesoreria/contanti/documenti", params={"piva": "01111111111", "data": "2026-08-10"}).json()
+    assert [(d["origine"], d["numero"], d["importo"]) for d in doc] == [("passcom", "7", 300.0)]
+    r = client.post("/tesoreria/contanti", json={"data": "2026-08-10", "importo": "300", "piva": "01111111111",
+                                                 "chiavi": [doc[0]["chiave"]]})
+    assert r.status_code == 200, r.text
+    cassa_id = r.json()["cassa_id"]
+    with Sessione() as db:
+        mov = db.get(CassaMovimento, cassa_id)
+        assert (mov.tipo, mov.importo, mov.note) == ("rettifica", Decimal("-300.00"), "Contanti – Pesce Fresco Srl ft 7")
+    riga = next(s for s in client.get("/tesoreria/scadenzario/stato").json()["scadenze"] if s["numero_documento"] == "7")
+    assert (riga["stato"], riga["pagata_come"], riga["data_pagamento"]) == ("pagata_manuale", "In contanti (Cassa)", "2026-08-10")
+    # la stessa scadenza non si collega a una seconda uscita
+    r = client.post("/tesoreria/contanti", json={"data": "2026-08-11", "importo": "300", "piva": "01111111111",
+                                                 "chiavi": [doc[0]["chiave"]]})
+    assert r.status_code == 409
+    # cancellata l'uscita in Cassa, la scadenza torna aperta
+    with Sessione() as db:
+        db.delete(db.get(CassaMovimento, cassa_id))
+        db.commit()
+    riga = next(s for s in client.get("/tesoreria/scadenzario/stato").json()["scadenze"] if s["numero_documento"] == "7")
+    assert riga["stato"] in ("aperta", "scaduta")
+    assert client.post("/tesoreria/contanti", json={"data": "2026-08-10", "importo": "0", "piva": "01111111111"}) \
+        .status_code == 400
+    utente_corrente["u"] = VIEWER
+    assert client.put(f"/tesoreria/contanti/{frutta['cassa_id']}", json={"piva": "x"}).status_code == 403

@@ -671,3 +671,31 @@ class TesoreriaEstrattoNota(Base):
     nota       = Column(Text, nullable=False)
     utente_id  = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class TesoreriaContanti(Base):
+    """Uscita di contante della Cassa di Corrispettivi (`cassa_movimenti`, rettifica negativa) che paga un fornitore.
+    Il dato del pagamento resta in Cassa (data, importo): qui solo il collegamento. Cancellata l'uscita, cade anche il
+    collegamento (CASCADE) e le fatture tornano aperte."""
+    __tablename__ = "tesoreria_contanti"
+
+    id                 = Column(Integer, primary_key=True, autoincrement=True)
+    cassa_movimento_id = Column(Integer, ForeignKey("cassa_movimenti.id", ondelete="CASCADE"), nullable=False, unique=True)
+    piva               = Column(String(30), nullable=False, index=True)
+    fornitore          = Column(String(200), nullable=False)
+    utente_id          = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at         = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class TesoreriaContantiScadenza(Base):
+    """Scadenza (Passcom) o rata di una fattura elettronica ('XML:…') pagata con un'uscita di contante (dati copiati)."""
+    __tablename__ = "tesoreria_contanti_scadenze"
+
+    id               = Column(Integer, primary_key=True, autoincrement=True)
+    contanti_id      = Column(Integer, ForeignKey("tesoreria_contanti.id", ondelete="CASCADE"), nullable=False, index=True)
+    chiave           = Column(String(160), nullable=False, unique=True)
+    codice_fornitore = Column(String(20), nullable=True)
+    numero_documento = Column(String(40), nullable=True)
+    data_documento   = Column(Date, nullable=True)
+    data_scadenza    = Column(Date, nullable=True)
+    importo          = Column(Numeric(14, 2), nullable=False)

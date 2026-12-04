@@ -200,7 +200,7 @@ def nota_pagamento_senza_fattura(righe: list) -> None:
             r.note.append("Nessuna fattura di pari importo: acconto, proforma o più fatture pagate insieme?")
 
 
-ORDINE_TIPO = {"fattura": 0, "nota_credito": 1, "non_dovuto": 2, "carta": 3, "manuale": 4, "banca": 5}
+ORDINE_TIPO = {"fattura": 0, "nota_credito": 1, "non_dovuto": 2, "carta": 3, "manuale": 4, "contanti": 5, "banca": 6}
 
 
 def estratto(righe: list, anni: list) -> dict:

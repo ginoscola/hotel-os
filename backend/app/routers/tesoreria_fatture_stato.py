@@ -154,8 +154,10 @@ def stato_fatture(db: Session, oggi: Optional[date] = None) -> dict:
     oggi = oggi or date.today()
     ctx = _contesto(db)
     pagamenti = _pagamenti_xml(db)
+    from app.routers.tesoreria_contanti import pagate_contanti
     manuali = {impronta_da_chiave(k) for (k,) in db.query(TesoreriaPagataManuale.chiave)
-               .filter(TesoreriaPagataManuale.chiave.like(f"{PREFISSO_CHIAVE}%"))}
+               .filter(TesoreriaPagataManuale.chiave.like(f"{PREFISSO_CHIAVE}%"))} \
+        | {impronta_da_chiave(k) for k in pagate_contanti(db) if k.startswith(PREFISSO_CHIAVE)}
     giorni = _giorni(ctx["fatture"])
     righe, rate_debito = [], []
     for f in ctx["fatture"]:

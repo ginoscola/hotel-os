@@ -23,6 +23,7 @@ from app.models.tesoreria import (
 )
 from app.routers.corrispettivi_documenti import _risposta_tabella
 from app.routers.tesoreria_abbinamenti import _uscite_pagamento, fornitori_carta
+from app.routers.tesoreria_contanti import contanti_per_fornitore
 from app.routers.tesoreria_fatture_stato import stato_fatture
 from app.routers.tesoreria_scadenzario_report import stato_scadenze
 from app.routers.tesoreria_shared import cella_data, cella_importo, euro, puo_modificare, puo_vedere
@@ -116,9 +117,10 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
         if piva:
             carta.add(piva)
     note = {n.chiave: n.nota for n in db.query(TesoreriaEstrattoNota)}
+    contanti = contanti_per_fornitore(db)
     return {"oggi": oggi, "fornitori": fornitori, "fatture_di": fatture_di, "scadenze": scad, "movimenti": movimenti,
             "assegnati": assegnati, "ambigui": ambigui, "manuali": manuali, "pagate": pagate, "carta": carta,
-            "note": note, "data_fotografia": sf["data_fotografia"]}
+            "note": note, "data_fotografia": sf["data_fotografia"], "contanti": contanti}
 
 
 def _note_fattura(r: dict, dati: dict) -> list:
@@ -160,6 +162,19 @@ def righe_fornitore(dati: dict, piva: str) -> list:
                               "Pagata con carta di credito (fornitore pagato sempre con carta)", dare=dovuto,
                               fattura_id=f.id))
     righe.extend(pagamenti)
+    for c in dati["contanti"].get(piva, []):
+        numeri = ", ".join(s.numero_documento or "" for s in c["scadenze"])
+        riga = Riga(f"C:{c['cassa_id']}", c["data"], "contanti",
+                    f"Pagamento in contanti del {c['data'].strftime('%d/%m/%Y')} (Cassa)"
+                    + (f" – ft {numeri}" if numeri else "") + (f" – {c['nota']}" if c["nota"] else ""),
+                    dare=c["importo"])
+        totale = sum((s.importo for s in c["scadenze"]), ZERO)
+        if not c["scadenze"]:
+            riga.note.append("Non collegato a fatture")
+        elif abs(totale - c["importo"]) > Decimal("0.01"):
+            riga.note.append(f"Fatture collegate per {formatta_euro_it(totale)}: differenza "
+                             f"{formatta_euro_it(c['importo'] - totale)}")
+        righe.append(riga)
     for p in dati["pagate"].get(piva, []):
         giorno = p.data_pagamento or p.data_scadenza
         righe.append(Riga(f"P:{p.chiave}", giorno, "manuale",
