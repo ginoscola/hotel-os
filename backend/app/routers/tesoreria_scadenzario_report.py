@@ -65,8 +65,9 @@ def _pagamenti_per_chiave(db: Session) -> dict:
     return out
 
 
-def stato_scadenze(db: Session, oggi: Optional[date] = None) -> dict:
-    """Fotografia corrente con lo stato di ogni scadenza, totali e riepilogo per fornitore."""
+def stato_scadenze(db: Session, oggi: Optional[date] = None, ctx: Optional[dict] = None) -> dict:
+    """Fotografia corrente con lo stato di ogni scadenza, totali e riepilogo per fornitore. `ctx`: contesto delle
+    fatture elettroniche già caricato (`tesoreria_fatture_stato._contesto`), per non rileggerle."""
     oggi = oggi or date.today()
     data_foto, scadenze = fotografia_corrente(db)
     if not scadenze:
@@ -75,7 +76,7 @@ def stato_scadenze(db: Session, oggi: Optional[date] = None) -> dict:
     manuali = {p.chiave: p for p in db.query(TesoreriaPagataManuale)}
     contanti = pagate_contanti(db)        # uscite della Cassa collegate: come pagate a mano, modalità "contanti"
     carta = fornitori_carta(db)
-    da_fattura = importi_da_fatture(db)
+    da_fattura = importi_da_fatture(db, ctx)
     fornitori = {f["codice_fornitore"]: f for f in per_fornitore(scadenze, data_foto)}
 
     righe = []

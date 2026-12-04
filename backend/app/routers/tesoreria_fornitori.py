@@ -27,6 +27,7 @@ from app.models.tesoreria import (
 from app.routers.corrispettivi_documenti import _risposta_tabella
 from app.routers.tesoreria_abbinamenti import MovimentoUscita, _uscite_pagamento, fornitori_carta
 from app.routers.tesoreria_contanti import contanti_per_fornitore
+from app.routers.tesoreria_fatture_stato import _contesto as contesto_fatture
 from app.routers.tesoreria_fatture_stato import stato_fatture
 from app.routers.tesoreria_scadenzario_report import stato_scadenze
 from app.routers.tesoreria_shared import cella_data, cella_importo, euro, puo_modificare, puo_vedere
@@ -69,8 +70,9 @@ def _codice_alias(piva: str) -> str:
 
 def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
     oggi = oggi or date.today()
-    sf = stato_fatture(db, oggi)
-    scad = {r["chiave"]: r for r in stato_scadenze(db, oggi)["scadenze"]}
+    ctx = contesto_fatture(db)                       # fatture caricate una volta sola per i due stati
+    sf = stato_fatture(db, oggi, ctx)
+    scad = {r["chiave"]: r for r in stato_scadenze(db, oggi, ctx)["scadenze"]}
 
     codici = {p.piva: p.codice_fornitore for p in db.query(TesoreriaFornitorePiva)}
     piva_di_codice = defaultdict(set)

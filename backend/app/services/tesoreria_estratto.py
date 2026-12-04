@@ -15,6 +15,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from functools import lru_cache
 from decimal import Decimal
 from typing import Optional
 
@@ -234,38 +235,50 @@ def aggiungi_chiusure(righe: list, anni_chiusi: set) -> None:
 TIPI_PAGAMENTO = ("banca", "manuale", "contanti", "carta")
 
 
+RE_CITA_FATTURA = re.compile(r"\b(?:FT|FATT)")       # causale che cita una fattura: solo lì si cerca il numero
+
+
 def _re_numero(descrizione: str):
     """Regex che riconosce il numero della fattura citato in una causale ('FT 4/1', 'fattura n. 4-1'), o None se il
     numero è troppo corto per non confondersi (almeno 3 caratteri, separatori compresi)."""
     m = re.search(r"n\. (.+?) del \d", descrizione)
-    if not m:
-        return None
-    numero = m.group(1).strip().upper()
+    return _regex_numero(m.group(1).strip().upper()) if m else None
+
+
+@lru_cache(maxsize=10_000)
+def _regex_numero(numero: str):
     if len(numero) < 3:
         return None
     parti = [re.escape(p) for p in re.split(r"[/\-\s]+", numero) if p]
     return re.compile(r"\b(?:FT|FATT\w*)\.?\s*(?:N\.?\s*)?" + r"\s*[/\-]\s*".join(parti) + r"(?![\w/])")
 
 
+def _dovuti(righe: list) -> dict:
+    """{fattura_id: da pagare} = Avere della fattura − righe "non dovuto" della stessa fattura (una passata sola)."""
+    non_dovuto = defaultdict(lambda: ZERO)
+    for r in righe:
+        if r.tipo == "non_dovuto":
+            non_dovuto[r.fattura_id] += r.dare
+    return {r.fattura_id: r.avere - non_dovuto[r.fattura_id] for r in righe if r.tipo == "fattura"}
+
+
 def fatture_pagate_dopo(righe: list, apertura: date) -> list:
     """Fatture prima dell'apertura pagate dopo (es. dicembre 2025 pagata a gennaio 2026): un pagamento dopo l'apertura
     di pari importo, entro 180 gg dalla fattura, che non è di una fattura di pari importo dopo l'apertura. Ogni
     pagamento conta una volta sola. Le Ri.Ba. che pagano più fatture insieme non si riconoscono (MARR)."""
-    dovuti = {}
-    for r in righe:
-        if r.tipo == "fattura":
-            dovuti[r.fattura_id] = r.avere - sum((x.dare for x in righe if x.tipo == "non_dovuto"
-                                                  and x.fattura_id == r.fattura_id), ZERO)
+    dovuti = _dovuti(righe)
     prima = [r for r in righe if r.tipo == "fattura" and r.data < apertura]
     dopo = [r for r in righe if r.tipo == "fattura" and r.data >= apertura]
     usate, out, pagamenti_usati = set(), [], set()
     pagamenti = sorted((r for r in righe if r.tipo in TIPI_PAGAMENTO and r.data >= apertura), key=lambda r: r.data)
-    # rate che citano il numero della fattura ('saldo ft 4/1', 'FT 4-1'): affitto Du Parc 2025 pagato in 5 bonifici
-    for f in sorted(prima, key=lambda f: f.data):
+    # rate che citano il numero della fattura ('saldo ft 4/1', 'FT 4-1'): affitto Du Parc 2025 pagato in 5 bonifici.
+    # Si cerca solo nei pagamenti che citano una fattura: di regola nessuno, e la ricerca non si prepara nemmeno
+    citanti = [(p, p.descrizione.upper()) for p in pagamenti if RE_CITA_FATTURA.search(p.descrizione.upper())]
+    for f in sorted(prima, key=lambda f: f.data) if citanti else []:
         cita = _re_numero(f.descrizione)
         if cita is None:
             continue
-        mie = [p for p in pagamenti if p.chiave not in pagamenti_usati and cita.search(p.descrizione.upper())]
+        mie = [p for p, testo in citanti if p.chiave not in pagamenti_usati and cita.search(testo)]
         if mie:
             pagato = min(sum((p.dare for p in mie), ZERO), dovuti[f.fattura_id])
             pagamenti_usati.update(p.chiave for p in mie)
@@ -317,9 +330,8 @@ def nota_pagamento_senza_fattura(righe: list) -> None:
     """Pagamenti in banca senza una fattura di pari importo (totale o da pagare) nei 180 giorni prima né dopo: acconti,
     proforma o più fatture pagate insieme. Esclusi quelli già abbinati a una scadenza e le Ri.Ba. (pagano di regola
     tutte le fatture di un mese insieme: MARR)."""
-    importi = [(r.data, r.avere - sum((x.dare for x in righe if x.tipo == "non_dovuto" and x.fattura_id == r.fattura_id),
-                                      ZERO), r.avere)
-               for r in righe if r.tipo == "fattura"]
+    dovuti = _dovuti(righe)
+    importi = [(r.data, dovuti[r.fattura_id], r.avere) for r in righe if r.tipo == "fattura"]
     for r in righe:
         if r.tipo != "banca" or r.regola in ("abbinamento", "manuale") or r.descrizione.startswith("Ri.Ba."):
             continue

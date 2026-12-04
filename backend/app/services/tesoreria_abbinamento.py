@@ -21,6 +21,7 @@ scadenze segnate pagate a mano non si toccano: arrivano qui come esclusioni.
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from functools import lru_cache
 from datetime import date, timedelta
 from decimal import Decimal
 from itertools import combinations
@@ -106,6 +107,13 @@ def parole(nome: Optional[str]) -> list:
     ('C.I.L' → 'CIL', 'S.P.A.' → 'SPA'), senza forme societarie e articoli."""
     if not nome:
         return []
+    return list(_parole(nome))
+
+
+@lru_cache(maxsize=50_000)
+def _parole(nome: str) -> tuple:
+    """`parole()` memorizzata: gli stessi nomi (fornitori, controparti) si confrontano decine di migliaia di volte a
+    richiesta negli estratti conto e negli abbinamenti. Tupla: il risultato in cache non si può modificare."""
     grezze = re.findall(r"[A-Z0-9]+", _senza_accenti(nome).upper())
     unite, sigla = [], ""
     for p in grezze:
@@ -118,7 +126,7 @@ def parole(nome: Optional[str]) -> list:
         unite.append(p)
     if sigla:
         unite.append(_chiudi_sigla(sigla))
-    return [p for p in unite if p not in PAROLE_VUOTE and len(p) >= 2]
+    return tuple(p for p in unite if p not in PAROLE_VUOTE and len(p) >= 2)
 
 
 FORME_IN_SIGLA = ("SRLS", "SRL", "SPA", "SAS", "SNC")
@@ -134,6 +142,7 @@ def _chiudi_sigla(sigla: str) -> str:
     return "" if sigla in ("EC", "C") else sigla
 
 
+@lru_cache(maxsize=50_000)
 def normalizza_nome(nome: Optional[str]) -> str:
     return " ".join(parole(nome))
 

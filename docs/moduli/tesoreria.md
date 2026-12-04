@@ -1516,6 +1516,14 @@ scrittura in Corrispettivi. Passi: 1 backend estratto · 2 collegamento Cassa ne
   Hotel 2025 pagato per errore dal conto Du Parc invece che da KM DI MARE → tolto dall'estratto (movimento 5252,
   `tesoreria_movimenti_fornitore` con piva NULL, motivo nella nota del movimento). Du Parc a saldo zero.
 
+**v4.45.3 — velocità della scheda Fornitori** (risultati identici, confrontati su tutti i 299 estratti)
+- Elenco 1,7 → 0,8 s; estratto, contanti, da assegnare 0,9–1,0 → 0,5–0,6 s. Ogni richiesta rifà `dati_fornitori()`
+  (niente cache tra richieste: ogni scrittura dovrebbe svuotarla).
+- `parole()`/`normalizza_nome()` memorizzate (`lru_cache`, `_parole` restituisce una tupla: il risultato non si
+  modifica); la regex del numero di fattura si prepara solo se un pagamento dopo l'apertura cita una fattura
+  (`RE_CITA_FATTURA`) ed è memorizzata (`_regex_numero`): erano 2.560 compilazioni, 1,1 s; `_dovuti()` in una passata;
+  `stato_fatture()` e `stato_scadenze()` accettano `ctx` (fatture caricate una volta in `dati_fornitori`).
+
 ### Da fare più avanti (idee approvate dall'utente, non ancora pianificate)
 - **Ritmo di incasso da più anni** (03/11/2026): oggi entrate e caparre della previsione usano un solo anno di
   riferimento (`anno_riferimento()`, il più recente). ⚠️ Per l'utente i dati affidabili partono dalla **stagione 2026**

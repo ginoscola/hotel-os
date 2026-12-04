@@ -149,10 +149,11 @@ def _pagamenti_xml(db: Session) -> dict:
     return out
 
 
-def stato_fatture(db: Session, oggi: Optional[date] = None) -> dict:
-    """Stato di ogni fattura, conteggi per stato e debiti da registrare (rate al netto delle note di credito)."""
+def stato_fatture(db: Session, oggi: Optional[date] = None, ctx: Optional[dict] = None) -> dict:
+    """Stato di ogni fattura, conteggi per stato e debiti da registrare (rate al netto delle note di credito).
+    `ctx` (da `_contesto`) si passa per non ricaricare le fatture quando serve anche lo Scadenzario (estratti conto)."""
     oggi = oggi or date.today()
-    ctx = _contesto(db)
+    ctx = ctx or _contesto(db)
     pagamenti = _pagamenti_xml(db)
     from app.routers.tesoreria_contanti import pagate_contanti
     manuali = {impronta_da_chiave(k) for (k,) in db.query(TesoreriaPagataManuale.chiave)
