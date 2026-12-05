@@ -31,6 +31,8 @@ CAMPI_REGOLA = ("descrizione", "controparte")
 OPERATORI_REGOLA = ("inizia", "contiene")
 SEGNI_REGOLA = ("entrata", "uscita", "entrambi")
 ORIGINI_SALDO = ("import", "manuale")
+FORMATI_CARTA = ("amex", "bcc", "tasca")              # PDF degli estratti conto delle carte (tesoreria_carte_parser)
+TIPI_RIGA_CARTA = ("spesa", "costo", "ricarica")     # costo = bollo, quote, commissioni della carta
 
 
 class TesoreriaConto(Base):
@@ -48,6 +50,8 @@ class TesoreriaConto(Base):
     # Carte di credito: testo dell'addebito nell'estratto conto bancario (riconosce il pagamento)
     testo_addebito = Column(String(100), nullable=True)
     giorno_addebito = Column(Integer, nullable=True)                    # carte: giorno del mese dell'addebito in banca
+    # carte: formato dei PDF degli estratti conto da importare ('amex' | 'bcc' | 'tasca', FORMATI_CARTA)
+    formato_estratto = Column(String(10), nullable=True, unique=True)
     colore        = Column(String(7), nullable=True)
     ordine        = Column(Integer, nullable=False, default=0, server_default="0")
     attivo        = Column(Boolean, nullable=False, default=True, server_default="true")
@@ -85,6 +89,8 @@ class TesoreriaSaldo(Base):
     saldo      = Column(Numeric(14, 2), nullable=False)
     origine    = Column(String(10), nullable=False)                     # ORIGINI_SALDO
     import_id  = Column(Integer, ForeignKey("tesoreria_import.id", ondelete="SET NULL"), nullable=True)
+    # saldo di una carta scritto dall'import del suo estratto conto PDF (importo dovuto alla chiusura)
+    carte_import_id = Column(Integer, ForeignKey("tesoreria_carte_import.id", ondelete="SET NULL"), nullable=True)
     note       = Column(Text, nullable=True)
     utente_id  = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
@@ -712,3 +718,54 @@ class TesoreriaEstrattoChiusura(Base):
     anno       = Column(Integer, nullable=False)
     utente_id  = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+
+# ── Estratti conto delle carte (PDF Amex, BCC, prepagata TASCA) ─────────────────
+
+class TesoreriaCartaImport(Base):
+    """Import di un estratto conto PDF di una carta, con il file originale su disco. Le singole spese servono agli
+    estratti conto dei fornitori: in banca resta l'addebito mensile (unico movimento, contato nel consuntivo)."""
+    __tablename__ = "tesoreria_carte_import"
+
+    id             = Column(Integer, primary_key=True, autoincrement=True)
+    conto_id       = Column(Integer, ForeignKey("tesoreria_conti.id"), nullable=False)
+    formato        = Column(String(10), nullable=False)                 # amex | bcc | tasca
+    nome_file      = Column(String(255), nullable=False)
+    sha256         = Column(String(64), nullable=False, index=True)
+    percorso       = Column(String(500), nullable=True)
+    data_chiusura  = Column(Date, nullable=True)                        # NULL per la lista movimenti della prepagata
+    periodo_da     = Column(Date, nullable=True)
+    periodo_a      = Column(Date, nullable=True)
+    importo_dovuto = Column(Numeric(14, 2), nullable=True)              # addebitato in banca (carte di credito)
+    data_addebito  = Column(Date, nullable=True)
+    n_righe        = Column(Integer, nullable=False, default=0, server_default="0")
+    n_nuove        = Column(Integer, nullable=False, default=0, server_default="0")
+    n_gia_presenti = Column(Integer, nullable=False, default=0, server_default="0")
+    totale_spese   = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")
+    avvisi         = Column(JSON, nullable=True)
+    note           = Column(Text, nullable=True)
+    utente_id      = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at     = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class TesoreriaCartaSpesa(Base):
+    """Riga di un estratto conto di carta. `importo` > 0 = uscita (spesa, costo della carta), < 0 = entrata
+    (accredito, storno, ricarica della prepagata). `impronta` unica per conto: lo stesso movimento in due file (liste
+    della prepagata che si sovrappongono, stesso PDF caricato due volte) entra una volta sola."""
+    __tablename__ = "tesoreria_carte_spese"
+    __table_args__ = (UniqueConstraint("conto_id", "impronta", name="uq_tesoreria_carte_spese_impronta"),)
+
+    id                 = Column(Integer, primary_key=True, autoincrement=True)
+    conto_id           = Column(Integer, ForeignKey("tesoreria_conti.id"), nullable=False, index=True)
+    import_id          = Column(Integer, ForeignKey("tesoreria_carte_import.id", ondelete="CASCADE"), nullable=False,
+                                index=True)
+    data_operazione    = Column(Date, nullable=False)
+    data_registrazione = Column(Date, nullable=True)
+    descrizione        = Column(String(300), nullable=False)
+    importo            = Column(Numeric(14, 2), nullable=False)
+    importo_valuta     = Column(Numeric(14, 2), nullable=True)          # spese in valuta estera (es. 20,00 USD)
+    valuta             = Column(String(3), nullable=True)
+    tipo               = Column(String(10), nullable=False)             # TIPI_RIGA_CARTA: spesa | costo | ricarica
+    carta              = Column(String(60), nullable=True)              # es. '3840 SCOLA ELISA' (BCC ha più carte)
+    impronta           = Column(String(64), nullable=False)

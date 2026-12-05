@@ -38,7 +38,7 @@ from app.models.corrispettivi import CassaMovimento, CorrispettiviDocumento, Cor
 from app.models.prenotazioni import PrenotazioneCancellataImport
 from app.models.produzione import ProdImport, ProdOccupazioneConsumo
 from app.models.revenue import AppConfig, BudgetEntry, Hotel, HotelSeason, ImportSession, PayrollImport
-from app.models.tesoreria import (TesoreriaConto, TesoreriaFattureImport, TesoreriaImpegno, TesoreriaImport, TesoreriaPrevisioneSalvata,
+from app.models.tesoreria import (TesoreriaCartaImport, TesoreriaConto, TesoreriaFattureImport, TesoreriaImpegno, TesoreriaImport, TesoreriaPrevisioneSalvata,
                                   TesoreriaSaldo, TesoreriaScadImport)
 from app.models.usali import UsaliFnbCoperti
 from app.models.usali_contabile import UsaliImport
@@ -154,8 +154,11 @@ def _evidenze(db: Session, da: date, a: date) -> dict:
     ev["utenze"] = {"": _mese_dopo(db.query(ProdOccupazioneConsumo.anno, ProdOccupazioneConsumo.mese).filter(
         ProdOccupazioneConsumo.voce_code.like("utenze_%")).distinct())}
     for codice, conto in (("amex", "AMEX"), ("bcc", "CARTA_BCC"), ("tasca", "TASCA")):
-        ev[codice] = {"": _date(db.query(TesoreriaSaldo.data).join(TesoreriaConto).filter(
-            TesoreriaConto.codice == conto, TesoreriaSaldo.origine == "manuale", tra(TesoreriaSaldo.data)))}
+        # saldo inserito a mano o letto dall'estratto conto importato (la prepagata non ha saldo: fine lista)
+        ev[codice] = {"": sorted(set(_date(db.query(TesoreriaSaldo.data).join(TesoreriaConto).filter(
+            TesoreriaConto.codice == conto, tra(TesoreriaSaldo.data)))) | set(_date(
+            db.query(TesoreriaCartaImport.periodo_a).join(TesoreriaConto).filter(
+                TesoreriaConto.codice == conto, tra(TesoreriaCartaImport.periodo_a)))))}
     # annuali: il budget e le stagioni dell'anno dopo si preparano nell'anno prima
     ev["budget"] = {"": sorted({date(y - 1, 12, 1) for (y,) in db.query(BudgetEntry.season_year).filter(
         BudgetEntry.version == "v1").distinct()})}

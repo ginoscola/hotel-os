@@ -24,6 +24,13 @@ questo file, da consultare solo per requisiti non ancora sviluppati.
 | 4 | A caparre ✅ v4.20–4.21 · B stipendi netti ✅ v4.22 · **C tempi di pagamento, D verifica previsioni: in attesa di dati** | ⏳ |
 | 5 | Fatture XML passive (ZIP AdE), debiti da registrare, stima IVA | ✅ v4.24 |
 | — | Documenti fiscali PDF (v4.41–4.42), estratti conto fornitori + contanti (v4.43–4.45) | ✅ |
+| — | Estratti conto carte (Amex, BCC, TASCA): **passo 1 lettura+import ✅ v4.46.0 (solo backend)** · passo 2 attribuzione ai fornitori · passo 3 schermate | ⏳ |
+
+**Carte — dove siamo (05/12/2026)**: fatto il passo 1 (vedi sezione "Estratti conto delle carte"). **Prossimo: passo 2,
+solo con ok esplicito dell'utente.** Nessun file reale ancora importato (solo anteprime di prova, tutte quadrate): i 24
+PDF 2026 sono in `uploads/tesoreria_campioni/carte_2026/{amex,bcc,tasca}` (Amex del 06/01/2026 mancante; BCC di
+dicembre non ancora uscito; Amex 11-06 in due copie identiche). Import dei file reali = passo 3 (dalla schermata) o
+a mano via API dopo il riavvio del backend.
 
 **Fase 4 — quando riprendere** (al 05/12/2026: C 39 abbinamenti su 21 fornitori, D 2 previsioni salvate 05/11 e 02/12):
 - C quando ≥ ~60 abbinamenti automatici/confermati su ≥ 10 fornitori:
@@ -33,16 +40,16 @@ questo file, da consultare solo per requisiti non ancora sviluppati.
 - D quando ≥ 3 previsioni salvate distanti ≥ 1 mese con mesi già chiusi (`tesoreria_previsioni_salvate`).
 
 ## Mappa del codice
-- Modelli `app/models/tesoreria.py`; migrazioni `tes001_2026` … `tes025_2026`.
+- Modelli `app/models/tesoreria.py`; migrazioni `tes001_2026` … `tes026_2026`.
 - Router aggregatore `routers/tesoreria.py` (prefix `/tesoreria`) + `tesoreria_shared.py` (permessi `puo_vedere`/
   `puo_modificare`/`puo_importare` = `richiedi_permesso('tesoreria', …)`, `storage_dir()` da env `TESORERIA_DIR`,
   `regole_attive()`, `categoria_automatica()`, `ricalcola_categorie()`, `aggiorna_caparre()`, `indice_welcome()`,
   `cella_importo()`/`cella_data()` per gli export). Sotto-router: `_import`, `_movimenti`, `_config`, `_report`, `_kpi`,
   `_scadenzario`, `_scadenzario_report`, `_abbinamenti`, `_impegni`, `_impegni_abbina`, `_piani`, `_previsione`,
-  `_caparre`, `_fatture`, `_fatture_stato`, `_iva`, `_documenti`, `_fornitori`, `_contanti`.
+  `_caparre`, `_fatture`, `_fatture_stato`, `_iva`, `_documenti`, `_fornitori`, `_contanti`, `_carte`.
 - Servizi puri `services/tesoreria_*.py`: `parser` (CBI), `classificatore`, `saldi`, `report`, `passcom_parser`,
   `scadenzario`, `abbinamento`, `calendario`, `tari_parser`, `piani`, `previsione`, `caparre`, `fatture_parser`,
-  `fatture`, `fatture_vista`, `iva`, `spese_straordinarie`, `documenti_parser`, `estratto`.
+  `fatture`, `fatture_vista`, `iva`, `spese_straordinarie`, `documenti_parser`, `estratto`, `carte_parser`.
 - Frontend `pages/Tesoreria.jsx` (tab in `localStorage('tesoreria_tab')`, `?tab=`), `pages/tesoreria/Tab*.jsx`
   (Posizione, Consuntivo, Movimenti, Scadenzario, Fornitori, Fatture, Previsione, Impegni, Caparre, KPI, Import,
   DocumentiFiscali), `helpers.jsx` (`permessiTesoreria()`, `Importo`, `BadgeCategoria`, `SelectCategoria`,
@@ -51,7 +58,7 @@ questo file, da consultare solo per requisiti non ancora sviluppati.
   Admin `pages/admin/AdminTesoreria.jsx` (conti, categorie, regole, soglie, affitti, mutuo, ricorrenti, spese
   straordinarie, compensi, advertising, previsione, fiscale; `InputDataSalvata`).
 - File su disco in `uploads/tesoreria/` (ACL per l'utente `hotelos`, senza → PermissionError): `banca/{anno}/`,
-  `scadenzario/{anno}/`, `fatture/{anno}/` (ZIP originali), `documenti_fiscali/`, `_anteprima/{token}/` (24 h).
+  `scadenzario/{anno}/`, `fatture/{anno}/` (ZIP originali), `carte/{anno}/` (PDF carte), `documenti_fiscali/`, `_anteprima/{token}/` (24 h).
 - Permessi: default solo admin, configurabile per ruolo/utente (`app/permessi.py`, condiviso con `lista_moduli()`).
   La sessione dell'app ha `autoflush=False` (i test no): `db.flush()` prima di funzioni che rileggono ciò che si è
   appena aggiunto (es. `sincronizza_piani()`).
@@ -236,6 +243,35 @@ questo file, da consultare solo per requisiti non ancora sviluppati.
   `pagata_manuale` "In contanti (Cassa)".
 - Prestazioni: `dati_fornitori()` rifatto a ogni richiesta (nessuna cache), `parole()` e regex memorizzate.
 
+## Estratti conto delle carte (v4.46.0, passo 1 di 3)
+- Scopo: le singole spese con carta negli estratti fornitori ("strada B": file reali, niente "carta presunta").
+  Tabelle `tesoreria_carte_import` + `tesoreria_carte_spese` (**non** tra i movimenti bancari: l'addebito mensile in
+  banca resta l'unico movimento del consuntivo). `importo` > 0 uscita, < 0 accredito/storno/ricarica; `tipo` spesa |
+  costo (bollo, quote, commissioni) | ricarica. Impronta unica per conto (liste sovrapposte entrano una volta).
+- Conto riconosciuto dal **contenuto** del PDF (`riconosci()`) → `tesoreria_conti.formato_estratto` (amex → AMEX,
+  bcc → CARTA_BCC, tasca → TASCA). API `/tesoreria/carte/import/anteprima|conferma` (409 se stesso file), storico
+  `GET /carte/import`, `GET /carte/import/{id}/file`, `DELETE /carte/import/{id}?conferma=true`, `GET /carte/spese`.
+- **Quadratura obbligatoria** (se non torna: 400, niente import). Amex: righe = addebiti − (accrediti − pagamento
+  estratto precedente). BCC: ogni carta = "TOTALE OPERAZIONI" e saldo attuale = precedente − addebito + righe.
+  TASCA: lista senza totali → solo avviso.
+- Lettura (`services/tesoreria_carte_parser.py`): pdfplumber `extract_text(layout=True)` **senza** `dedupe_chars`
+  (toglierebbe la data BCC, stampata con caratteri doppi "2 288//0055//22002266" → 28/05/2026). Amex: "CR" sulla riga
+  o sotto = accredito; riga "ADDEBITO IN C/C SALVO BUON FINE" saltata. BCC: spesa in valuta = descrizione sopra,
+  "20,00 USD" sotto; bollo e quote in testa senza carta; carte 3840 Elisa, 7293 Gino, 4958 aggiuntiva. TASCA: punto
+  decimale, spese negative nel file (invertite), commissione della ricarica = riga di costo.
+- Saldo carte di credito: l'import scrive il saldo alla **data di chiusura = importo dovuto** (origine `import`,
+  `carte_import_id`) e cancella i saldi **manuali** dalla chiusura a +27 giorni (mostrati in anteprima; eliminando
+  l'import non tornano). La prepagata non scrive saldi. Attività "saldo carta" = saldi di ogni origine + fine periodo
+  degli import.
+- **Passo 2 (da fare, ok esplicito)**: attribuzione delle spese ai fornitori ed estratti conto (righe `carta` precise
+  al posto della "carta presunta"). Prova sui dati 2026: 363 spese / 80.550 €, 225 abbinabili a una sola fattura di
+  pari importo tra −3 e +20 giorni (46.560 €). Nomi in carta ≠ fornitore: RIMINI HFB ECO = Ikea, BRICO CENTER =
+  Sogefer, TIGOTA' = Gottardo, C C MISANO = Sogeal (probabile), MAILUP = TeamSystem, 3CPAYMENT*ZANHOTEL = Hotel
+  Gross, metro.it = Metro (a volte venditore Onorato). Importi tondi ingannano (500 Google Ads ↔ fatture Meta da 500).
+  Scelta dell'utente per le spese senza fattura: **"lista da smaltire"** "Spese con carta da assegnare": per spesa o
+  per nome in carta → fornitore oppure "Nessun fornitore (scontrino)". TASCA = solo spese dei dipendenti (giugno–agosto).
+- **Passo 3 (da fare)**: schermate (import in scheda Import, lista da smaltire, righe carta nell'estratto fornitore).
+
 ## Trappole note
 - Mai `toISOString()` per le date; campi data che salvano subito → `InputDataSalvata` (all'uscita), il backend rifiuta
   anni < 2000.
@@ -249,7 +285,7 @@ questo file, da consultare solo per requisiti non ancora sviluppati.
 - Ritmo di incasso da più stagioni (dalla previsione della stagione 2028: stagioni 2026 e 2027, media pesata 2:1). La
   stagione 2025 non va usata come riferimento.
 - Aperto: usare il Forecast per gli incassi futuri? (verificare IVA inclusa/esclusa e confronto con la banca).
-- Fase 4 C e D (criteri sopra). Import PDF carte: possibile in futuro solo con lettori deterministici, mai AI.
+- Fase 4 C e D (criteri sopra). Carte: passi 2 e 3 (sezione "Estratti conto delle carte").
 - Da fare dall'utente: caricare i PDF fiscali storici dalla scheda, poi svuotare `uploads/tesoreria_campioni/fisco`;
   a gennaio aggiornare il credito IVA dal bilancio di verifica (conti 415.00011 + 212.00001); alla dichiarazione
   azzerare la riga del residuo.
