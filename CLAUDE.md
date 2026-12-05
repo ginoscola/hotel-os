@@ -137,6 +137,8 @@ Aggiornare il catalogo quando si aggiunge un componente. Prima di costruire un e
 ---
 
 ## Indice dei moduli (`docs/moduli/`)
+Tesoreria, Corrispettivi, Forecast, USALI e Produzione hanno anche `<modulo>-diario.md` (storia integrale: bug, prove,
+scelte scartate): aprirlo solo se serve il perché di una regola.
 | File | Contenuto | Da sapere subito |
 |---|---|---|
 | `revenue.md` | Revenue CSV, Dashboard Hotel e Gruppo, Export | ADR PMS ≠ prezzo camera; Mr Preno mette spiaggia/parcheggio sulla prima notte; riga TOTALE sui totali |
