@@ -4,7 +4,8 @@
   note, letti una volta sola; `righe_fornitore(dati, piva)` costruisce le righe dell'estratto di un fornitore.
 - Endpoint: `GET /fornitori` (elenco con saldi), `GET /fornitori/{piva}/estratto?anni=2025,2026`,
   `GET /fornitori/{piva}/estratto/export?formato=`, `PUT /fornitori/{piva}/codice-conto`, `PUT /fornitori/note`,
-  `PUT|DELETE /fornitori/movimenti/{id}` (fornitore di un pagamento scelto a mano), `GET /fornitori/da-assegnare`.
+  `GET|PUT|DELETE /fornitori/movimenti/{id}` (fornitore di un movimento: attuale e proposte per importo, scelta a mano),
+  `GET /fornitori/da-assegnare` (pagamenti con nome simile a più fornitori e assegni emessi senza fornitore).
 """
 
 from collections import defaultdict
@@ -137,6 +138,14 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
                .filter(TesoreriaCategoria.nome.in_(CATEGORIE_NON_FORNITORI))}
     movimenti = {m.id: m for m in _uscite_pagamento(db, escluse)}
     manuali = {m.movimento_id: m.piva for m in db.query(TesoreriaMovimentoFornitore)}
+    # uscite assegnate a mano a un fornitore anche se non sono bonifici, Ri.Ba., SDD o assegni (scelta dai Movimenti)
+    extra = [i for i, piva in manuali.items() if piva and i not in movimenti]
+    if extra:
+        for m in db.query(TesoreriaMovimento).join(TesoreriaConto, TesoreriaConto.id == TesoreriaMovimento.conto_id) \
+                .filter(TesoreriaMovimento.id.in_(extra), TesoreriaMovimento.importo < 0, TesoreriaConto.tipo == "conto"):
+            movimenti[m.id] = MovimentoUscita(id=m.id, data=m.data_contabile, importo=m.importo,
+                                              causale_abi=m.causale_abi, controparte=m.controparte,
+                                              testo=f"{m.causale or ''} {m.descrizione}")
     assegnati, ambigui = assegna_movimenti(list(fornitori.values()), list(movimenti.values()), manuali, da_abbinamenti)
 
     # soldi che tornano dal fornitore: solo rimborsi riconosciuti dalla causale (o scelti a mano), mai per nome debole
@@ -375,19 +384,90 @@ def elenco_fornitori(db: Session = Depends(get_db), _=Depends(puo_vedere)):
             "n_da_assegnare": sum(1 for pive in dati["ambigui"].values() if piva in pive),
         })
     out.sort(key=lambda x: x["nome"].lower())
-    return {"fornitori": out, "n_da_assegnare": len(dati["ambigui"]),
+    return {"fornitori": out, "n_da_assegnare": len(dati["ambigui"]) + len(assegni_da_assegnare(dati)),
             "n_carte_da_assegnare": sum(1 for _s, a, _c, _n in dati["carte"]["spese"] if a.regola is None)}
+
+
+GIORNI_PROPOSTA = 120     # fattura (o nota di credito) di pari importo così vicina: fornitore proposto per un movimento
+
+
+def proposte_per_importo(dati: dict, importo: Decimal, giorno: date) -> list:
+    """Fornitori con una fattura (uscita) o una nota di credito (entrata) di pari importo entro GIORNI_PROPOSTA giorni:
+    [{piva, nome, motivo}], dalla più vicina. Solo una proposta: la banca non dice a chi va un assegno."""
+    entrata, valore = importo > 0, abs(importo)
+    trovate = []
+    for piva, righe in dati["fatture_di"].items():
+        if piva not in dati["fornitori"]:
+            continue
+        for r in righe:
+            f = r["fattura"]
+            if f.autofattura or bool(f.nota_credito) != entrata:
+                continue
+            distanza = abs((f.data_documento - giorno).days)
+            importi = {f.totale, abs(r["da_pagare"])} | ({f.totale - f.ritenuta} if f.ritenuta else set())
+            if distanza <= GIORNI_PROPOSTA and valore in importi:
+                trovate.append((distanza, piva, f"{'Nota di credito' if entrata else 'Fattura'} {f.numero} del "
+                                                f"{f.data_documento.strftime('%d/%m/%Y')}"))
+    out, visti = [], set()
+    for _d, piva, motivo in sorted(trovate, key=lambda t: t[0]):
+        if piva not in visti:
+            visti.add(piva)
+            out.append({"piva": piva, "nome": dati["fornitori"][piva].nome, "motivo": motivo})
+    return out
+
+
+def elenco_per_scelta(dati: dict) -> list:
+    return [{"piva": p, "nome": f.nome} for p, f in sorted(dati["fornitori"].items(), key=lambda x: x[1].nome.lower())]
+
+
+def assegni_da_assegnare(dati: dict) -> list:
+    """Assegni emessi dall'apertura degli estratti senza fornitore (la banca non riporta il beneficiario) e non
+    segnati "di nessun fornitore"."""
+    return [m for m in dati["assegni_liberi"] if m.data >= dati["apertura"] and m.id not in dati["manuali"]]
 
 
 @router.get("/fornitori/da-assegnare")
 def pagamenti_da_assegnare(db: Session = Depends(get_db), _=Depends(puo_vedere)):
-    """Pagamenti in banca con un nome simile a più fornitori: si sceglie a mano."""
+    """Da scegliere a mano: pagamenti in banca con un nome simile a più fornitori (`tipo` ambiguo) e assegni emessi
+    senza fornitore (`tipo` assegno, con i fornitori proposti per importo). `fornitori`: tutti, per la tendina."""
     dati = dati_fornitori(db)
-    out = [{"movimento_id": m, "data": dati["movimenti"][m].data, "importo": euro(-dati["movimenti"][m].importo),
-            "controparte": dati["movimenti"][m].controparte, "descrizione": dati["movimenti"][m].testo.strip()[:160],
-            "fornitori": [{"piva": p, "nome": dati["fornitori"][p].nome} for p in pive]}
+
+    def riga(m, tipo, candidati):
+        return {"movimento_id": m.id, "tipo": tipo, "data": m.data, "importo": euro(-m.importo),
+                "controparte": m.controparte, "descrizione": m.testo.strip()[:160], "fornitori": candidati}
+    out = [riga(dati["movimenti"][m], "ambiguo", [{"piva": p, "nome": dati["fornitori"][p].nome, "motivo": None}
+                                                  for p in pive])
            for m, pive in dati["ambigui"].items()]
-    return sorted(out, key=lambda x: x["data"], reverse=True)
+    out += [riga(m, "assegno", proposte_per_importo(dati, m.importo, m.data)) for m in assegni_da_assegnare(dati)]
+    return {"righe": sorted(out, key=lambda x: x["data"], reverse=True), "fornitori": elenco_per_scelta(dati)}
+
+
+@router.get("/fornitori/movimenti/{movimento_id}")
+def fornitore_del_movimento(movimento_id: int, db: Session = Depends(get_db), _=Depends(puo_vedere)):
+    """Fornitore di un movimento in banca nell'estratto conto (attuale e come è stato scelto), fornitori proposti per
+    importo e l'elenco completo, per la scheda Movimenti."""
+    mov = db.get(TesoreriaMovimento, movimento_id)
+    if mov is None:
+        raise HTTPException(404, "Movimento non trovato")
+    dati = dati_fornitori(db)
+    piva = regola = None
+    if movimento_id in dati["assegnati"]:
+        piva, regola = dati["assegnati"][movimento_id]
+    else:
+        for p, lista in dati["entrate"].items():
+            for m, reg in lista:
+                if m.id == movimento_id:
+                    piva, regola = p, reg
+    manuale = movimento_id in dati["manuali"]
+    return {
+        "movimento_id": movimento_id, "entrata": mov.importo > 0,
+        "attuale": ({"piva": piva, "nome": dati["fornitori"][piva].nome, "come": REGOLE.get(regola, regola)}
+                    if piva and piva in dati["fornitori"] else None),
+        "manuale": manuale, "nessuno": manuale and dati["manuali"][movimento_id] is None,
+        "ambiguo_tra": [{"piva": p, "nome": dati["fornitori"][p].nome} for p in dati["ambigui"].get(movimento_id, [])],
+        "proposte": proposte_per_importo(dati, mov.importo, mov.data_contabile),
+        "fornitori": elenco_per_scelta(dati),
+    }
 
 
 @router.get("/fornitori/{piva}/estratto")
@@ -495,7 +575,8 @@ def assegna_movimento(movimento_id: int, body: dict = Body(...), db: Session = D
         esiste = db.query(TesoreriaFattura.id).filter(TesoreriaFattura.cedente_piva == piva).first()
         if esiste is None:
             raise HTTPException(404, "Fornitore senza fatture elettroniche")
-        nome = normalizza_nome(mov.controparte)
+        # nome in banca imparato solo dai pagamenti: un'entrata (giroconto, versamento) ha spesso il nome di chi versa
+        nome = normalizza_nome(mov.controparte) if mov.importo < 0 else ""
         codice = codice or _codice_alias(piva)
         if nome and not db.query(TesoreriaFornitoreBanca).filter(
                 TesoreriaFornitoreBanca.codice_fornitore == codice, TesoreriaFornitoreBanca.nome_banca == nome).first():

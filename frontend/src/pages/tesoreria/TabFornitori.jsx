@@ -26,12 +26,12 @@ const FILTRI = [
 // ── Elenco ─────────────────────────────────────────────────────────────────────
 
 function PagamentiDaAssegnare({ puoModificare, onCambio }) {
-  const [righe, setRighe] = useState(null)
+  const [dati, setDati] = useState(null)
   const [scelte, setScelte] = useState({})
   const avvisi = useAvvisi()
   const carica = useCallback(() => {
-    api.get('/tesoreria/fornitori/da-assegnare').then(r => setRighe(r.data))
-      .catch(e => { setRighe([]); avvisi.errore(mostraErrore(e)) })
+    api.get('/tesoreria/fornitori/da-assegnare').then(r => setDati(r.data))
+      .catch(e => { setDati({ righe: [], fornitori: [] }); avvisi.errore(mostraErrore(e)) })
   }, [avvisi])
   useEffect(() => { carica() }, [carica])
 
@@ -45,28 +45,48 @@ function PagamentiDaAssegnare({ puoModificare, onCambio }) {
     } catch (e) { avvisi.errore(mostraErrore(e)) }
   }
 
-  if (righe === null) return <Loading />
-  if (!righe.length) return <StatoVuoto>Nessun pagamento da assegnare.</StatoVuoto>
+  if (dati === null) return <Loading />
+  if (!dati.righe.length) return <StatoVuoto>Nessun pagamento da assegnare.</StatoVuoto>
   return (
     <Table compact maxHeight="45vh">
       <thead><tr><Th>Data</Th><Th num>Importo</Th><Th>In banca</Th><Th>Di quale fornitore?</Th><Th></Th></tr></thead>
       <tbody>
-        {righe.map(r => (
+        {dati.righe.map(r => {
+          const assegno = r.tipo === 'assegno'
+          const proposti = new Set(r.fornitori.map(f => f.piva))
+          return (
           <tr key={r.movimento_id}>
             <Td style={{ whiteSpace: 'nowrap' }}>{formatData(r.data)}</Td>
             <Td num>{formatEuro(r.importo)}</Td>
-            <Td title={r.descrizione}>{r.controparte}</Td>
+            <Td title={r.descrizione}>
+              {assegno ? <>Assegno <span className="ui-text-muted">· la banca non riporta il beneficiario</span></> : r.controparte}
+              {assegno && r.fornitori.length > 0 && (
+                <div className="ui-text-muted" style={{ fontSize: 12 }}>
+                  Stesso importo: {r.fornitori.map(f => `${f.nome} (${f.motivo})`).join(' · ')}
+                </div>
+              )}
+            </Td>
             <Td>
-              <Select value={scelte[r.movimento_id] || ''} disabled={!puoModificare}
+              <Select value={scelte[r.movimento_id] || ''} disabled={!puoModificare} style={{ maxWidth: 340 }}
                 onChange={e => setScelte(s => ({ ...s, [r.movimento_id]: e.target.value }))}>
                 <option value="">— scegli —</option>
-                {r.fornitori.map(f => <option key={f.piva} value={f.piva}>{f.nome}</option>)}
-                <option value="nessuno">Nessuno di questi</option>
+                {r.fornitori.length > 0 && (
+                  <optgroup label={assegno ? 'Fattura di pari importo' : 'Nome simile'}>
+                    {r.fornitori.map(f => <option key={f.piva} value={f.piva}>{f.nome}</option>)}
+                  </optgroup>
+                )}
+                {assegno && (
+                  <optgroup label="Tutti i fornitori">
+                    {dati.fornitori.filter(f => !proposti.has(f.piva)).map(f => <option key={f.piva} value={f.piva}>{f.nome}</option>)}
+                  </optgroup>
+                )}
+                <option value="nessuno">{assegno ? 'Nessun fornitore' : 'Nessuno di questi'}</option>
               </Select>
             </Td>
             <Td>{puoModificare && <Button size="sm" disabled={!scelte[r.movimento_id]} onClick={() => assegna(r)}>Assegna</Button>}</Td>
           </tr>
-        ))}
+          )
+        })}
       </tbody>
     </Table>
   )
@@ -96,7 +116,7 @@ function Elenco({ dati, onApri, permessi, onCambio }) {
   return (
     <>
       <SezioneApribile titolo={`Pagamenti da assegnare (${formatN(dati.n_da_assegnare)})`}
-        nota="pagamenti in banca con un nome simile a più fornitori"
+        nota="pagamenti in banca con un nome simile a più fornitori e assegni emessi senza fornitore"
         aperta={aperte.assegnare} onToggle={() => setAperte(a => ({ ...a, assegnare: !a.assegnare }))}>
         <PagamentiDaAssegnare puoModificare={permessi.puo_modificare} onCambio={onCambio} />
       </SezioneApribile>

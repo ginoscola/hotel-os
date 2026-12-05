@@ -29,7 +29,7 @@ GIORNI_FATTURA_PAGAMENTO = 180                         # fatture di pari importo
 RE_IBAN = re.compile(r"IT\d{2}[A-Z]\d{10}[0-9A-Z]{12}")
 # soldi che tornano dal fornitore: solo con una di queste parole nella causale. Per nome soltanto le entrate prendevano
 # le caparre dei clienti ('MARCO …' → Hotel Marconi), gli accrediti POS (NEXI → NEXIS) e i riaddebiti tra società
-RE_RIMBORSO = re.compile(r"\b(RESO|RESA|RIMBORS\w*|STORN\w*|RESTITU\w*|NOTA\s+(?:DI\s+)?CREDITO|"
+RE_RIMBORSO = re.compile(r"\b(RESO|RESA|RIMBORS\w*|STORN\w*|RESTITU\w*|NOT[AE]\s+(?:DI\s+)?CREDITO|"
                          r"(?:ACCREDITO|BONIFICO|PAGAMENTO|ADDEBITO)\s+ERRAT\w*|DOPPI\w*\s+PAGAMENT\w*)\b")
 GIORNI_SENZA_BANCA = 40     # fattura "presunta pagata" (carta, contanti) se il fornitore non ha pagamenti così vicini
 

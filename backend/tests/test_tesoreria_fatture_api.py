@@ -805,3 +805,49 @@ def test_spese_con_carta_pagano_fatture_e_scadenze(client, Sessione):
     righe = client.get("/tesoreria/fornitori/08888888888/estratto", params={"anni": "2026"}).json()["anni"][0]["righe"]
     carta = [r["spesa_id"] for r in righe if r["tipo"] == "carta"]
     assert len(carta) == 2 and negozio["id"] in carta          # SUPERMERCATO (per importo) e NEGOZIO (a mano)
+
+
+def test_assegni_emessi_e_versati_assegnati_al_fornitore(client, Sessione):
+    """Assegno emesso senza beneficiario e assegno del fornitore versato (rimborso di una nota di credito): proposti per
+    importo, assegnati a mano dai Movimenti o dalla lista da assegnare, entrano nell'estratto. Dati sintetici."""
+    from app.services.tesoreria_estratto import e_rimborso
+    assert e_rimborso("Vers. ass. banc. fuori piazza note di credito gelati")
+    _importa(client, zip_fatture([
+        ("1", date(2026, 3, 2), fattura_xml("09999999999", "Gelati Srl", "G1", "2026-03-01", "300.00")),
+        ("2", date(2026, 3, 6), fattura_xml("09999999999", "Gelati Srl", "NC1", "2026-03-05", "50.00", tipo="TD04")),
+    ]))
+    with Sessione() as db:
+        conto = TesoreriaConto(codice="CC", nome="Conto", tipo="conto", iban="IT00X0000000000000000000001")
+        db.add(conto)
+        db.flush()
+        assegno = TesoreriaMovimento(conto_id=conto.id, data_contabile=date(2026, 3, 10), importo=Decimal("-300.00"),
+                                     descrizione="Vs assegno n.", causale_abi="13//00", impronta="H:A1")
+        versato = TesoreriaMovimento(conto_id=conto.id, data_contabile=date(2026, 3, 20), importo=Decimal("50.00"),
+                                     descrizione="Vers. ass. banc. note di credito gelati", controparte="HOTEL DU PARC SNC",
+                                     causale_abi="02//20", impronta="H:V1")
+        db.add_all([assegno, versato])
+        db.commit()
+        id_assegno, id_versato = assegno.id, versato.id
+
+    d = client.get("/tesoreria/fornitori/da-assegnare").json()
+    riga = next(r for r in d["righe"] if r["movimento_id"] == id_assegno)
+    assert riga["tipo"] == "assegno" and riga["fornitori"][0]["piva"] == "09999999999"
+    assert riga["fornitori"][0]["motivo"] == "Fattura G1 del 01/03/2026"
+    assert {"piva": "09999999999", "nome": "Gelati Srl"} in d["fornitori"]
+    assert client.get("/tesoreria/fornitori").json()["n_da_assegnare"] == 1
+
+    m = client.get(f"/tesoreria/fornitori/movimenti/{id_versato}").json()
+    assert (m["entrata"], m["attuale"], m["manuale"]) == (True, None, False)
+    assert m["proposte"] == [{"piva": "09999999999", "nome": "Gelati Srl", "motivo": "Nota di credito NC1 del 05/03/2026"}]
+
+    for mov_id in (id_assegno, id_versato):
+        assert client.put(f"/tesoreria/fornitori/movimenti/{mov_id}", json={"piva": "09999999999"}).status_code == 200
+    m = client.get(f"/tesoreria/fornitori/movimenti/{id_versato}").json()
+    assert m["attuale"]["nome"] == "Gelati Srl" and m["manuale"]
+    e = client.get("/tesoreria/fornitori/09999999999/estratto", params={"anni": "2026"}).json()
+    assert e["saldo"] == 0          # 300 fattura − 50 nota − 300 assegno + 50 rimborso versato
+    assert [r["tipo"] for r in e["anni"][0]["righe"]].count("entrata") == 1
+    assert client.get("/tesoreria/fornitori").json()["n_da_assegnare"] == 0
+    with Sessione() as db:          # il nome di chi versa (entrata) non diventa un nome in banca del fornitore
+        from app.models.tesoreria import TesoreriaFornitoreBanca
+        assert db.query(TesoreriaFornitoreBanca).count() == 0

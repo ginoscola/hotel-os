@@ -23,7 +23,7 @@ questo file, da consultare solo per requisiti non ancora sviluppati.
 | 3 | Previsione: fiscale, affitti, mutuo, ricorrenti, spese straordinarie, scenari | ✅ v4.11–4.14 |
 | 4 | A caparre ✅ v4.20–4.21 · B stipendi netti ✅ v4.22 · **C tempi di pagamento, D verifica previsioni: in attesa di dati** | ⏳ |
 | 5 | Fatture XML passive (ZIP AdE), debiti da registrare, stima IVA | ✅ v4.24 |
-| — | Documenti fiscali PDF (v4.41–4.42), estratti conto fornitori + contanti (v4.43–4.45) | ✅ |
+| — | Documenti fiscali PDF (v4.41–4.42), estratti conto fornitori + contanti (v4.43–4.45), assegni (v4.49) | ✅ |
 | — | Estratti conto carte (Amex, BCC, TASCA): passo 1 lettura+import ✅ v4.46.0 · passo 2 attribuzione ai fornitori ✅ v4.47.0 · passo 3 schermate ✅ v4.48.0 | ✅ |
 
 **Carte — stato (05/12/2026)**: completato (v4.46–4.48). I 24 PDF 2026 sono importati (manca l'Amex del 06/01/2026;
@@ -242,6 +242,13 @@ Sklum, Metro.de…).
 - **Contanti = uscita della Cassa di Corrispettivi** (`cassa_movimenti` rettifica negativa, unico dato) collegata con
   `tesoreria_contanti`; "Pagata in contanti" la crea (serve permesso Tesoreria modificare **e** admin). Effetto: stato
   `pagata_manuale` "In contanti (Cassa)".
+- **Assegni (v4.49.0)**: la banca non riporta il beneficiario (`13//00`, "Vs assegno n."). Assegni emessi dall'apertura
+  senza fornitore → Fornitori → «Pagamenti da assegnare» (`tipo` assegno) con i fornitori proposti per importo
+  (`proposte_per_importo()`: fattura, o nota di credito per le entrate, di pari importo entro 120 giorni; solo proposta,
+  mai automatico). Qualsiasi movimento si assegna anche da Movimenti → Dettagli → «Fornitore nell'estratto conto»
+  (`GET|PUT|DELETE /fornitori/movimenti/{id}`): es. assegno versato di Adriagelo (nota di credito 341/Z, movimento del
+  05/05/2026). Uscite scelte a mano entrano anche se non sono bonifici/Ri.Ba./SDD/assegni; dalle entrate non si impara
+  il nome in banca (chi versa non è il fornitore). Rimborsi riconosciuti anche da "note di credito" (plurale).
 - Prestazioni: `dati_fornitori()` rifatto a ogni richiesta (nessuna cache), `parole()` e regex memorizzate.
 
 ## Estratti conto delle carte (v4.46.0, passo 1 di 3)

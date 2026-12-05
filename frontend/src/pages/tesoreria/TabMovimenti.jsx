@@ -1,5 +1,6 @@
 // Movimenti bancari: filtri, ricerca, ordinamento, paginazione; correzione della categoria (manuale,
-// vince sulle regole), dettaglio con note/straordinario e "crea regola da questo movimento".
+// vince sulle regole), dettaglio con note/straordinario, fornitore nell'estratto conto (assegni) e "crea regola da questo
+// movimento".
 import { useCallback, useEffect, useRef, useState } from 'react'
 import api from '../../api/client.js'
 import { ExportMenu } from '../../components/ExportMenu.jsx'
@@ -8,6 +9,7 @@ import {
   Button, Checkbox, Field, Input, Loading, Messaggio, Modal, Paginazione, Select, StatoVuoto, Table, Td, Textarea, Th,
   ThOrdinabile, useAvvisi, useConferma,
 } from '../../components/ui'
+import FornitoreMovimento from './FornitoreMovimento.jsx'
 import { BadgeCategoria, Importo, ModaleRegola, SelectCategoria, causaleDi, periodoAnno, queryString } from './helpers.jsx'
 
 const PER_PAGINA = 50
@@ -65,6 +67,7 @@ function ModaleMovimento({ movimento, conti, puoModificare, onChiudi, onSalvato,
           </div>
         </>
       )}
+      {conto?.tipo === 'conto' && <FornitoreMovimento movimentoId={movimento.id} puoModificare={puoModificare} />}
       <Messaggio>{errore}</Messaggio>
     </Modal>
   )
