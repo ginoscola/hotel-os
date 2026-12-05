@@ -16,6 +16,10 @@ import { queryString } from './helpers.jsx'
 import ModaleContanti from './ModaleContanti.jsx'
 import SpeseCartaDaAssegnare from './SpeseCartaDaAssegnare.jsx'
 import UsciteContanti from './UsciteContanti.jsx'
+import VistaFattura from './VistaFattura.jsx'
+
+const TIPI_DOCUMENTO = ['fattura', 'nota_credito', 'non_dovuto']   // righe con il documento SDI da aprire
+const LINK = { background: 'none', border: 0, padding: 0, font: 'inherit', color: colors.primary, cursor: 'pointer', textAlign: 'left' }
 
 const FILTRI = [
   { value: 'tutti', label: 'Tutti' },
@@ -231,7 +235,7 @@ function NoteRiga({ r }) {
   )
 }
 
-function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContanti }) {
+function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContanti, onVedi }) {
   return (
     <Table compact>
       <thead>
@@ -248,7 +252,10 @@ function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContan
               : r.note.length ? 'ui-riga-avviso' : undefined}>
             <Td style={{ whiteSpace: 'nowrap' }}>{formatData(r.data)}</Td>
             <Td>
-              {r.descrizione}
+              {r.fattura_id && TIPI_DOCUMENTO.includes(r.tipo) ? (
+                <button type="button" style={LINK} onClick={() => onVedi(r.fattura_id)}
+                  title="Apri la fattura (PDF allegato o XML)">📄 {r.descrizione}</button>
+              ) : r.descrizione}
               {r.collegato_con && <span className="ui-text-muted"> · collegato per {r.collegato_con}</span>}
             </Td>
             <Td num>{r.dare ? formatEuro(r.dare) : ''}</Td>
@@ -292,6 +299,7 @@ function Estratto({ piva, permessi, onIndietro }) {
   const [errore, setErrore] = useState(null)
   const [nota, setNota] = useState(null)
   const [contanti, setContanti] = useState(null)
+  const [vedi, setVedi] = useState(null)       // id della fattura aperta
   const avvisi = useAvvisi()
   const conferma = useConferma()
   const puoModificare = permessi.puo_modificare
@@ -422,7 +430,7 @@ function Estratto({ piva, permessi, onIndietro }) {
             </label>
           )}>
             {b.righe.length === 0 && <p className="ui-text-muted" style={{ marginTop: 0 }}>Nessun movimento nell'anno.</p>}
-            <TabellaAnno b={b} puoModificare={puoModificare} onNota={setNota} onTogli={togli} onAutomatico={automatico}
+            <TabellaAnno b={b} puoModificare={puoModificare} onNota={setNota} onTogli={togli} onAutomatico={automatico} onVedi={setVedi}
               onContanti={r => setContanti({ cassaId: Number(r.chiave.slice(2)), data: r.data, importo: r.dare })} />
           </Card>
         </Fragment>
@@ -436,6 +444,7 @@ function Estratto({ piva, permessi, onIndietro }) {
         a torto; «Nota» aggiunge un appunto alla riga.
       </p>
 
+      {vedi && <VistaFattura id={vedi} onChiudi={() => setVedi(null)} />}
       {nota && <ModaleNota riga={nota} piva={piva} onChiudi={() => setNota(null)} onFatto={() => { setNota(null); carica() }} />}
       {contanti && (
         <ModaleContanti cassaId={contanti.cassaId} data={contanti.data} importo={contanti.importo} collegata={!!contanti.cassaId}

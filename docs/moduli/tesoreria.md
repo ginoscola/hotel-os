@@ -249,6 +249,9 @@ Sklum, Metro.de…).
   (`GET|PUT|DELETE /fornitori/movimenti/{id}`): es. assegno versato di Adriagelo (nota di credito 341/Z, movimento del
   05/05/2026). Uscite scelte a mano entrano anche se non sono bonifici/Ri.Ba./SDD/assegni; dalle entrate non si impara
   il nome in banca (chi versa non è il fornitore). Rimborsi riconosciuti anche da "note di credito" (plurale).
+- **Aprire le fatture dall'estratto (v4.49.1)**: le righe fattura, nota di credito e quota non dovuta con `fattura_id`
+  hanno la descrizione cliccabile (📄) che apre `VistaFattura` come in Fatture (anche in sola lettura). Le fatture solo
+  Passcom non hanno documento; le righe dei pagamenti non aprono la fattura (scelta dell'utente: quasi mai si sa quale).
 - Prestazioni: `dati_fornitori()` rifatto a ogni richiesta (nessuna cache), `parole()` e regex memorizzate.
 
 ## Estratti conto delle carte (v4.46.0, passo 1 di 3)
