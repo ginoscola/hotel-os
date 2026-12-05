@@ -99,3 +99,12 @@ dati via API invece di usare l'interfaccia da un "PC virtuale" (lento e costoso 
 - Fase B: `GET /agenti/revenue/settimanale` (v4.39.0, dettagli in `revenue.md`); altri agenti da fare. Fase C: server
   MCP per Grok/Claude sugli stessi strumenti.
 - Test: `tests/test_chiavi_api.py`.
+
+## Camere e tabelle condivise (spostato da CLAUDE.md il 05/12/2026)
+- Tabella `rooms`: code PK, hotel_id FK, struttura_code, tipo_risorsa, nome_tipo, posti_letto, piano, attiva, note.
+  Endpoint `GET|POST /rooms/`, `GET|PUT|DELETE /rooms/{code}`. UI Admin → Comune → Hotel e camere (`?s=hotel-camere`):
+  niente Elimina, una camera dismessa/virtuale si **disattiva** (continua a risolvere la struttura degli addebiti,
+  esclusa dalle camere a zero di Ricavi camere). Codice e struttura non modificabili.
+  DPH ha 45 righe = 43 camere + 2 virtuali OVER (`SOL`, `LUNA`).
+- `tipi_pagamento` in `models/shared.py` (codice unique, descrizione, categoria, attivo, ordine), router
+  `GET|POST|PUT /lookup/tipi-pagamento`.
