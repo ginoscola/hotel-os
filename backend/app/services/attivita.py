@@ -128,9 +128,10 @@ CATALOGO = [
     Attivita("tasca", "Lista movimenti prepagata TASCA (PDF)", "Tesoreria", "mensile", giorno=28,
              link="/tesoreria?tab=import",
              nota="Se nel mese la prepagata è stata usata: «Tesoreria → Import e saldi → Estratti conto delle carte "
-                  "(PDF)», trascinare il PDF della lista movimenti (dall'ultimo caricato a oggi) e confermare; poi "
-                  "«Fornitori → Spese con carta da assegnare». Sempre: nella stessa pagina inserire il saldo a mano "
-                  "della prepagata (la lista movimenti non lo riporta). Fatta con il PDF o con il saldo del mese."),
+                  "(PDF)», trascinare il PDF della lista movimenti (dall'ultimo caricato a oggi) e confermare: il saldo "
+                  "si scrive da solo (la «Disponibilità» del giorno in cui è stata scaricata). Poi «Fornitori → Spese "
+                  "con carta da assegnare». Nei mesi senza spese basta il saldo a mano nella stessa pagina. Fatta con "
+                  "il PDF o con il saldo del mese."),
     Attivita("bcc", "Estratto carta BCC (PDF, chiusura il 28)", "Tesoreria", "mensile", giorno=31,
              link="/tesoreria?tab=import", nota=_NOTA_CARTA.format(cosa="dell'estratto conto della Carta BCC del mese")),
     # ── Ogni anno ──

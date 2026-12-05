@@ -64,13 +64,15 @@ def _presenti(db: Session, conto_id: int, impronte: list) -> set:
 
 
 def _saldi_sostituiti(db: Session, conto: TesoreriaConto, est: EstrattoCarta) -> list:
-    """Saldi manuali che l'estratto sostituisce: quello alla chiusura e quelli dei giorni dopo (fino all'addebito)."""
-    if est.data_chiusura is None or est.importo_dovuto is None:
+    """Saldi manuali che l'estratto sostituisce: carte di credito quello alla chiusura e quelli dei giorni dopo (fino
+    all'addebito); prepagata solo quello del giorno in cui la lista è stata scaricata."""
+    if est.data_saldo is None:
         return []
+    giorni = 0 if est.formato == "tasca" else GIORNI_SALDI_SOSTITUITI
     return db.query(TesoreriaSaldo).filter(
         TesoreriaSaldo.conto_id == conto.id, TesoreriaSaldo.origine == "manuale",
-        TesoreriaSaldo.data >= est.data_chiusura,
-        TesoreriaSaldo.data <= est.data_chiusura + timedelta(days=GIORNI_SALDI_SOSTITUITI),
+        TesoreriaSaldo.data >= est.data_saldo,
+        TesoreriaSaldo.data <= est.data_saldo + timedelta(days=giorni),
     ).order_by(TesoreriaSaldo.data).all()
 
 
@@ -95,6 +97,7 @@ def _riepilogo(db: Session, conto: TesoreriaConto, est: EstrattoCarta) -> dict:
         "periodo_da": est.periodo_da.isoformat() if est.periodo_da else None,
         "periodo_a": est.periodo_a.isoformat() if est.periodo_a else None,
         "importo_dovuto": euro(est.importo_dovuto),
+        "saldo": euro(est.saldo), "data_saldo": est.data_saldo.isoformat() if est.data_saldo else None,
         "data_addebito": est.data_addebito.isoformat() if est.data_addebito else None,
         "controllo": ({"ok": est.controllo["ok"], "letto": euro(est.controllo["letto"]),
                        "atteso": euro(est.controllo["atteso"]), "dettaglio": est.controllo["dettaglio"]}
@@ -177,16 +180,16 @@ def conferma_carta(body: dict = Body(...), db: Session = Depends(get_db), utente
             for r in nuove
         ])
         n_sostituiti = 0
-        if est.data_chiusura and est.importo_dovuto is not None:
+        if est.data_saldo:
             for s in _saldi_sostituiti(db, conto, est):
                 db.delete(s)
                 n_sostituiti += 1
             db.flush()
-            s = db.query(TesoreriaSaldo).filter_by(conto_id=conto.id, data=est.data_chiusura).first()
+            s = db.query(TesoreriaSaldo).filter_by(conto_id=conto.id, data=est.data_saldo).first()
             if s is None:
-                s = TesoreriaSaldo(conto_id=conto.id, data=est.data_chiusura)
+                s = TesoreriaSaldo(conto_id=conto.id, data=est.data_saldo)
                 db.add(s)
-            s.saldo, s.origine, s.import_id, s.carte_import_id = est.importo_dovuto, "import", None, imp.id
+            s.saldo, s.origine, s.import_id, s.carte_import_id = est.saldo, "import", None, imp.id
             s.note, s.utente_id = f"Estratto conto {meta['nome_file']}"[:500], utente_id
         anno = (est.data_chiusura or est.periodo_a or est.periodo_da).year
         dest = storage_dir() / "carte" / str(anno)
@@ -203,7 +206,8 @@ def conferma_carta(body: dict = Body(...), db: Session = Depends(get_db), utente
     shutil.rmtree(d, ignore_errors=True)
     return {"import_id": imp.id, "conto_id": conto.id, "n_nuove": len(nuove),
             "n_gia_presenti": len(est.righe) - len(nuove), "saldi_sostituiti": n_sostituiti,
-            "saldo_scritto": euro(est.importo_dovuto) if est.data_chiusura else None}
+            "saldo_scritto": euro(est.saldo) if est.data_saldo else None,
+            "data_saldo": est.data_saldo.isoformat() if est.data_saldo else None}
 
 
 @router.get("/carte/import")

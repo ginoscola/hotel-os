@@ -8,7 +8,10 @@ ricarica della prepagata). Il pagamento dell'estratto precedente ("ADDEBITO IN C
 Controllo di quadratura (blocca l'import se non torna):
 - Amex: somma delle righe = addebiti registrati − (accrediti − pagamenti dell'estratto precedente);
 - BCC: per ogni carta somma delle righe = "TOTALE OPERAZIONI"; saldo attuale = precedente − addebito + carte + costi;
-- TASCA (lista movimenti): nessun totale stampato, nessun controllo (avviso).
+- TASCA (lista movimenti): somma delle righe = −"Totale Movimenti" (se stampato).
+
+Saldo da scrivere in Tesoreria (`saldo`, `data_saldo`): carte di credito = importo dovuto alla chiusura; prepagata =
+"Disponibilità" al momento in cui la lista è stata scaricata (data di creazione del PDF, v4.50.0).
 """
 
 import hashlib
@@ -58,6 +61,19 @@ class EstrattoCarta:
     righe: list = field(default_factory=list)
     controllo: Optional[dict] = None        # {atteso, letto, ok, dettaglio}
     avvisi: list = field(default_factory=list)
+    disponibilita: Optional[Decimal] = None  # prepagata: saldo della carta quando la lista è stata scaricata
+    data_creazione: Optional[date] = None    # prepagata: data di creazione del PDF (metadati)
+
+    @property
+    def data_saldo(self) -> Optional[date]:
+        """Giorno del saldo da scrivere in Tesoreria (None = nessun saldo)."""
+        if self.formato == "tasca":
+            return self.data_creazione if self.disponibilita is not None else None
+        return self.data_chiusura if self.importo_dovuto is not None else None
+
+    @property
+    def saldo(self) -> Optional[Decimal]:
+        return self.disponibilita if self.formato == "tasca" else self.importo_dovuto
 
 
 # ── Utilità ─────────────────────────────────────────────────────────────────────
@@ -82,6 +98,17 @@ def _righe(testo: str) -> list:
 
 def _tipo(descrizione: str, importo: Decimal) -> str:
     return "costo" if RE_COSTO.search(descrizione) else "spesa"
+
+
+def data_creazione_pdf(contenuto: bytes) -> Optional[date]:
+    """Data di creazione dai metadati del PDF ('D:20260802162801+02'00'' → 02/08/2026); None se assente."""
+    import pdfplumber
+    try:
+        with pdfplumber.open(io.BytesIO(contenuto)) as pdf:
+            m = re.match(r"D:(\d{8})", str(pdf.metadata.get("CreationDate") or ""))
+        return datetime.strptime(m.group(1), "%Y%m%d").date() if m else None
+    except Exception:                       # metadati illeggibili: il saldo va inserito a mano (avviso)
+        return None
 
 
 def testo_pdf(contenuto: bytes) -> str:
@@ -269,7 +296,12 @@ def leggi_tasca(testo: str) -> EstrattoCarta:
     tutto = " ".join(righe_testo)
     n = re.search(r"Numero Carta (\d{6}\*+\d{4})", tutto)
     est = EstrattoCarta("tasca", n.group(1)[-4:] if n else None, None, None, None, None, None)
-    inizi = [i for i, r in enumerate(righe_testo) if RE_TASCA_INIZIO.match(r)]
+    disp = re.search(r"Disponibilit\S* (-?[\d,]*\d\.\d\d) EUR", tutto)
+    est.disponibilita = euro_punto(disp.group(1)) if disp else None
+    totale = re.search(r"Totale Movimenti (-?[\d,]*\d\.\d\d) EUR", tutto)
+    # solo i movimenti: dopo "Totale Movimenti" c'è la lista delle autorizzazioni (spese non ancora contabilizzate)
+    fine_lista = next((i for i, r in enumerate(righe_testo) if "Totale Movimenti" in r), len(righe_testo))
+    inizi = [i for i, r in enumerate(righe_testo[:fine_lista + 1]) if RE_TASCA_INIZIO.match(r)]
     for k, i in enumerate(inizi):
         fine = inizi[k + 1] if k + 1 < len(inizi) else len(righe_testo)
         blocco = [r for r in righe_testo[i:fine] if r and not r.startswith("Pag.") and "Data acquisto" not in r
@@ -299,7 +331,17 @@ def leggi_tasca(testo: str) -> EstrattoCarta:
         raise ErroreCarta("Lista movimenti della prepagata: nessun movimento letto")
     est.periodo_da = min(r.data_operazione for r in est.righe)
     est.periodo_a = max(r.data_operazione for r in est.righe)
-    est.avvisi.append("La lista movimenti della prepagata non ha totali stampati: nessun controllo di quadratura")
+    if totale:
+        atteso, letto = -euro_punto(totale.group(1)), sum((r.importo for r in est.righe), ZERO)
+        est.controllo = {"atteso": atteso, "letto": letto, "ok": letto == atteso, "dettaglio": "Totale Movimenti"}
+    else:
+        est.avvisi.append("Lista movimenti senza «Totale Movimenti»: nessun controllo di quadratura")
+    autorizzazioni = re.search(r"Totale Autorizzazioni (-?[\d,]*\d\.\d\d) EUR", tutto)
+    if autorizzazioni and euro_punto(autorizzazioni.group(1)) != ZERO:
+        est.avvisi.append(f"Spese in attesa di contabilizzazione ({autorizzazioni.group(1)} €): non sono nella lista, "
+                          "arriveranno con la prossima (la disponibilità le comprende già)")
+    if est.disponibilita is None:
+        est.avvisi.append("Disponibilità della carta non trovata: saldo da inserire a mano")
     return est
 
 
@@ -313,4 +355,9 @@ def leggi_estratto(testo: str) -> EstrattoCarta:
 
 
 def leggi_pdf(contenuto: bytes) -> EstrattoCarta:
-    return leggi_estratto(testo_pdf(contenuto))
+    est = leggi_estratto(testo_pdf(contenuto))
+    if est.formato == "tasca":
+        est.data_creazione = data_creazione_pdf(contenuto)
+        if est.disponibilita is not None and est.data_creazione is None:
+            est.avvisi.append("Data in cui è stata scaricata la lista non leggibile: saldo da inserire a mano")
+    return est

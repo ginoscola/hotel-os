@@ -339,5 +339,49 @@ def test_una_fattura_pagata_da_una_spesa_sola():
 
 
 def test_tasca_piede_pagina_tagliato():
-    e = leggi_estratto(TASCA.rstrip("\n") + " Totale Movimenti -90.40 EUR Lista Autorizzazioni NOTA: testo lungo\n")
+    e = leggi_estratto(TASCA.rstrip("\n") + " Totale Movimenti 408.60 EUR Lista Autorizzazioni NOTA: testo lungo\n")
     assert e.righe[-1].descrizione == "SUPERMERCATO"
+
+
+# prepagata con intestazione e piè di pagina completi (v4.50.0): disponibilità, quadratura, autorizzazioni ignorate
+TASCA_COMPLETA = ("Numero Carta 522675******9999\nDisponibilità 1,234.56 EUR\nLista Movimenti\n" + TASCA.split("\n", 2)[2]
+                  + "Totale Movimenti 408.60 EUR\nLista Autorizzazioni\n"
+                  + "06/06/2026 06/06/2026 BAR IN ATTESA 08:00:00 -3.00 -3.00 0.00 EUR\n"
+                  + "Totale Autorizzazioni -3.00 EUR\n")
+
+
+def test_tasca_disponibilita_e_quadratura():
+    e = leggi_estratto(TASCA_COMPLETA)
+    assert e.disponibilita == D("1234.56") and e.saldo == D("1234.56")
+    assert e.data_saldo is None                         # senza la data di creazione del PDF niente saldo
+    assert e.controllo["ok"] and e.controllo["letto"] == D("-408.60")
+    assert len(e.righe) == 4                            # la spesa in attesa non è un movimento
+    assert any("in attesa" in a for a in e.avvisi)
+    sbagliata = leggi_estratto(TASCA_COMPLETA.replace("Totale Movimenti 408.60", "Totale Movimenti 400.00"))
+    assert not sbagliata.controllo["ok"]
+
+
+def test_tasca_data_creazione_del_pdf():
+    e = leggi_pdf(_pdf(TASCA_COMPLETA.replace("Disponibilità", "Disponibilita")))
+    assert e.data_creazione == date.today() and e.data_saldo == date.today()   # reportlab: creato adesso
+
+
+def test_api_prepagata_scrive_la_disponibilita(client, test_engine, monkeypatch):
+    def leggi(contenuto):
+        e = leggi_estratto(contenuto.decode())
+        e.data_creazione = date(2026, 7, 7)
+        return e
+    monkeypatch.setattr(tesoreria_carte, "leggi_pdf", leggi)
+    with test_engine.begin() as conn:      # saldo a mano dello stesso giorno (sostituito) e del giorno dopo (resta)
+        conn.execute(text("INSERT INTO tesoreria_saldi (conto_id, data, saldo, origine) SELECT id, d, 1, 'manuale' "
+                          "FROM tesoreria_conti, (VALUES (DATE '2026-07-07'), (DATE '2026-07-08')) v(d) "
+                          "WHERE codice = 'TASCA'"))
+    a = _anteprima(client, TASCA_COMPLETA).json()
+    assert (a["saldo"], a["data_saldo"]) == (1234.56, "2026-07-07")
+    assert [x["data"] for x in a["saldi_sostituiti"]] == ["2026-07-07"]
+    c = _importa(client, TASCA_COMPLETA).json()
+    assert (c["saldo_scritto"], c["data_saldo"], c["saldi_sostituiti"]) == (1234.56, "2026-07-07", 1)
+    with test_engine.begin() as conn:
+        saldi = conn.execute(text("SELECT data, saldo, origine FROM tesoreria_saldi ORDER BY data")).all()
+    assert [(d.isoformat(), float(v), o) for d, v, o in saldi] == [
+        ("2026-07-07", 1234.56, "import"), ("2026-07-08", 1.0, "manuale")]

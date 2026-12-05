@@ -99,7 +99,8 @@ Sklum, Metro.de…).
   import (il conto POS fuori stagione non ha movimenti), discrepanze saldi, carte, cedolini mancanti, da classificare.
 - **Carte di credito**: si inserisce solo il totale di ogni estratto (AMEX chiusura il 6, BCC il 28) come saldo manuale;
   vale finché in banca non compare un'uscita di pari importo dopo la chiusura entro 45 gg con `testo_addebito` nella
-  descrizione, poi zero (`stato_carta()`). **TASCA**: saldo manuale, le ricariche non si sommano.
+  descrizione, poi zero (`stato_carta()`). **TASCA**: saldo dalla «Disponibilità» del PDF importato (v4.50.0), a mano
+  solo nei mesi senza lista; le ricariche non si sommano.
 - `GET /consuntivo`: entrate/uscite/netto **operativo** (escluse le categorie `escludi_da_operativo`: giroconti,
   erogazione mutuo; le rate del mutuo sono operative), con tutti i conti giroconti esclusi, quadratura, confronto anno
   prima (`anno_prima()`, 29/02→28/02; `ap_completo`). Export xlsx/csv/pdf (pdf A4 orizzontale con `larghezze_pdf`).
@@ -267,7 +268,8 @@ Sklum, Metro.de…).
   `GET /carte/import`, `GET /carte/import/{id}/file`, `DELETE /carte/import/{id}?conferma=true`, `GET /carte/spese`.
 - **Quadratura obbligatoria** (se non torna: 400, niente import). Amex: righe = addebiti − (accrediti − pagamento
   estratto precedente). BCC: ogni carta = "TOTALE OPERAZIONI" e saldo attuale = precedente − addebito + righe.
-  TASCA: lista senza totali → solo avviso.
+  TASCA (v4.50.0): righe = −"Totale Movimenti"; solo le righe prima di quel totale (dopo c'è la lista delle
+  autorizzazioni, spese non ancora contabilizzate: avviso se «Totale Autorizzazioni» ≠ 0); senza totale → avviso.
 - Lettura (`services/tesoreria_carte_parser.py`): pdfplumber `extract_text(layout=True)` **senza** `dedupe_chars`
   (toglierebbe la data BCC, stampata con caratteri doppi "2 288//0055//22002266" → 28/05/2026). Amex: "CR" sulla riga
   o sotto = accredito; riga "ADDEBITO IN C/C SALVO BUON FINE" saltata. BCC: spesa in valuta = descrizione sopra,
@@ -276,8 +278,11 @@ Sklum, Metro.de…).
   "Totale Movimenti" (il piè di pagina finiva nell'ultimo movimento).
 - Saldo carte di credito: l'import scrive il saldo alla **data di chiusura = importo dovuto** (origine `import`,
   `carte_import_id`) e cancella i saldi **manuali** dalla chiusura a +27 giorni (mostrati in anteprima; eliminando
-  l'import non tornano). La prepagata non scrive saldi. Attività "saldo carta" = saldi di ogni origine + fine periodo
-  degli import.
+  l'import non tornano). **Prepagata (v4.50.0)**: saldo = «Disponibilità» stampata in testa alla lista, alla **data di
+  creazione del PDF** (metadati `CreationDate` = quando è stata scaricata, non la fine del periodo: la lista può
+  arrivare a un giorno prima); sostituisce solo il saldo manuale di quel giorno; senza data o disponibilità → avviso,
+  saldo a mano. Il saldo non si ricostruisce sommando i movimenti (liste con buchi tra fine periodo e download,
+  nessun saldo iniziale). Attività: Amex/BCC fatte solo con il PDF (`periodo_a`), TASCA con PDF o saldo a mano.
 - **Attribuzione ai fornitori (v4.47.0)**: `carte_attribuite(db, fatture)` (`routers/tesoreria_carte_fornitori.py`) è
   l'unico punto, nel contesto delle fatture (`ctx["carte"]`). Regole (`services/tesoreria_carte_attribuzione.py`), la
   prima che trova vince: scelta a mano sulla spesa (`tesoreria_carte_spese_fornitore`, piva NULL = scontrino) > nome in

@@ -1,5 +1,6 @@
 // Import degli estratti conto PDF delle carte (American Express, Carta BCC, prepagata TASCA), v4.48.0: anteprima con
 // controllo di quadratura e saldi inseriti a mano che l'estratto sostituisce, conferma, storico con PDF ed eliminazione.
+// Prepagata: il saldo è la «Disponibilità» del PDF al giorno in cui è stato scaricato (v4.50.0).
 // Le spese vanno ai fornitori (Fornitori → «Spese con carta da assegnare»); in banca resta l'addebito mensile.
 import { useCallback, useEffect, useState } from 'react'
 import api from '../../api/client.js'
@@ -36,7 +37,7 @@ function ModaleAnteprimaCarta({ file, onChiudi, onImportato }) {
       const r = (await api.post('/tesoreria/carte/import/conferma', { token: a.token, note: note || null },
         { timeout: TIMEOUT_IMPORT })).data
       avvisi.successo(`Import completato: ${r.n_nuove} righe nuove`
-        + (r.saldo_scritto != null ? `, saldo della carta ${formatEuro(r.saldo_scritto)}` : '')
+        + (r.saldo_scritto != null ? `, saldo della carta ${formatEuro(r.saldo_scritto)} al ${formatData(r.data_saldo)}` : '')
         + (r.saldi_sostituiti ? `, ${r.saldi_sostituiti} saldi a mano sostituiti` : ''))
       onImportato()
     } catch (e) {
@@ -70,7 +71,7 @@ function ModaleAnteprimaCarta({ file, onChiudi, onImportato }) {
           {a.avvisi.map((t, i) => <Messaggio key={i} tipo="warn">{t}</Messaggio>)}
           {a.saldi_sostituiti.length > 0 && (
             <Messaggio tipo="info">
-              Il saldo della carta al {formatData(a.data_chiusura)} sarà quello dell'estratto ({formatEuro(a.importo_dovuto)}):
+              Il saldo della carta al {formatData(a.data_saldo)} sarà quello dell'estratto ({formatEuro(a.saldo)}):
               {' '}sostituisce i saldi inseriti a mano del {a.saldi_sostituiti.map(s => `${formatData(s.data)} (${formatEuro(s.saldo)})`).join(', ')}.
             </Messaggio>
           )}
@@ -85,6 +86,10 @@ function ModaleAnteprimaCarta({ file, onChiudi, onImportato }) {
                 sub={a.data_addebito ? `in banca il ${formatData(a.data_addebito)}` : null} />
             )}
             {a.totale_ricariche > 0 && <KpiTile label="Ricariche" value={formatEuro(a.totale_ricariche)} />}
+            {a.formato === 'tasca' && a.saldo != null && (
+              <KpiTile label="Disponibilità" value={formatEuro(a.saldo)}
+                sub={a.data_saldo ? `saldo al ${formatData(a.data_saldo)}, quando è stata scaricata` : null} />
+            )}
           </div>
 
           <Table compact maxHeight="40vh">
