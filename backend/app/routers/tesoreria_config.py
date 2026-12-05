@@ -159,13 +159,16 @@ def aggiorna_conto(conto_id: int, body: dict = Body(...), db: Session = Depends(
 
 def _saldo_json(s: TesoreriaSaldo) -> dict:
     return {"id": s.id, "conto_id": s.conto_id, "data": s.data.isoformat(), "saldo": euro(s.saldo),
-            "origine": s.origine, "import_id": s.import_id, "note": s.note}
+            "origine": s.origine, "import_id": s.import_id, "carte_import_id": s.carte_import_id, "note": s.note}
 
 
 @router.get("/saldi")
 def lista_saldi(conto_id: Optional[int] = None, origine: Optional[str] = None, limite: int = 200,
-                db: Session = Depends(get_db), _=Depends(puo_vedere)):
+                solo_carte: bool = False, db: Session = Depends(get_db), _=Depends(puo_vedere)):
+    """`solo_carte`: saldi dei conti senza import della banca (carte e prepagate), a mano o dagli estratti PDF."""
     q = db.query(TesoreriaSaldo)
+    if solo_carte:
+        q = q.join(TesoreriaConto, TesoreriaConto.id == TesoreriaSaldo.conto_id).filter(TesoreriaConto.ha_import.is_(False))
     if conto_id:
         q = q.filter(TesoreriaSaldo.conto_id == conto_id)
     if origine:

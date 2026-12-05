@@ -773,7 +773,8 @@ class TesoreriaCartaSpesa(Base):
 
 class TesoreriaCartaSpesaFornitore(Base):
     """Fornitore di una spesa con carta scelto a mano: `piva` = fornitore (partita IVA o codice fiscale delle sue
-    fatture), NULL = "Nessun fornitore (scontrino)": la spesa esce dalla lista da assegnare."""
+    fatture), NULL = "Nessun fornitore (scontrino)": la spesa esce dalla lista da assegnare; '' = "Non è suo"
+    dall'estratto del fornitore: la spesa torna da assegnare e l'attribuzione automatica non la riprende."""
     __tablename__ = "tesoreria_carte_spese_fornitore"
 
     id         = Column(Integer, primary_key=True, autoincrement=True)

@@ -13,7 +13,7 @@ import AdminAttivita from './admin/AdminAttivita.jsx'
 import AdminHotelCamere from './admin/AdminHotelCamere.jsx'
 import AdminChiaviApi from './admin/AdminChiaviApi.jsx'
 import {
-  AdminTesoreriaAdvertising, AdminTesoreriaAffitti, AdminTesoreriaCategorie, AdminTesoreriaCompensi, AdminTesoreriaConti, AdminTesoreriaFiscale, AdminTesoreriaInterventi, AdminTesoreriaMutuo,
+  AdminTesoreriaAdvertising, AdminTesoreriaAffitti, AdminTesoreriaCategorie, AdminTesoreriaCompensi, AdminTesoreriaConti, AdminTesoreriaFiscale, AdminTesoreriaInterventi, AdminTesoreriaMutuo, AdminTesoreriaNomiCarta,
   AdminTesoreriaPrevisione, AdminTesoreriaRegole, AdminTesoreriaRicorrenti, AdminTesoreriaSoglie,
 } from './admin/AdminTesoreria.jsx'
 import api from '../api/client.js'
@@ -102,6 +102,7 @@ const SEZIONI = [
       { id: 'tes-interventi', label: 'Spese straordinarie' },
       { id: 'tes-compensi',  label: 'Compensi soci' },
       { id: 'tes-advertising', label: 'Advertising e carte' },
+      { id: 'tes-carte-nomi', label: 'Nomi in carta' },
       { id: 'tes-ricorrenti', label: 'Ricorrenti' },
       { id: 'tes-mutuo',     label: 'Mutuo' },
       { id: 'tes-fiscale',   label: 'Dati fiscali' },
@@ -246,6 +247,7 @@ function Contenuto({ sezione }) {
   if (sezione === 'tes-interventi')       return <AdminTesoreriaInterventi />
   if (sezione === 'tes-compensi')         return <AdminTesoreriaCompensi />
   if (sezione === 'tes-advertising')      return <AdminTesoreriaAdvertising />
+  if (sezione === 'tes-carte-nomi')       return <AdminTesoreriaNomiCarta />
   if (sezione === 'tes-previsione')       return <AdminTesoreriaPrevisione />
   if (sezione === 'tes-ricorrenti')       return <AdminTesoreriaRicorrenti />
   if (sezione === 'tes-mutuo')            return <AdminTesoreriaMutuo />

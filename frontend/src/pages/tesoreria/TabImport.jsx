@@ -10,6 +10,7 @@ import {
 } from '../../components/ui'
 import { scarica } from '../usaliContabile/helpers.jsx'
 import { BadgeCategoria, ETICHETTE_TIPO_CONTO, Importo, oggiISO } from './helpers.jsx'
+import ImportCarte from './ImportCarte.jsx'
 import ImportFatture from './ImportFatture.jsx'
 
 const TIMEOUT_IMPORT = 120000
@@ -283,7 +284,7 @@ function SaldiManuali({ conti, puoModificare, onCambio }) {
 
   const carica = useCallback(async () => {
     try {
-      setSaldi((await api.get('/tesoreria/saldi', { params: { origine: 'manuale', limite: 100 } })).data)
+      setSaldi((await api.get('/tesoreria/saldi', { params: { solo_carte: true, limite: 100 } })).data)
     } catch (e) { avvisi.errore(mostraErrore(e)) }
   }, [avvisi])
   useEffect(() => { carica() }, [carica])
@@ -308,11 +309,11 @@ function SaldiManuali({ conti, puoModificare, onCambio }) {
   }
 
   return (
-    <Card title="Saldi inseriti a mano (carte e prepagate)">
+    <Card title="Saldi delle carte e prepagate">
       <p className="ui-text-muted" style={{ marginBottom: 8 }}>
-        Carte di credito: ogni mese il totale dell'estratto (AMEX «Importo dovuto», BCC «Saldo attuale»)
-        con la data di chiusura. Quando la banca lo addebita la carta torna a zero da sola: non serve
-        inserire zeri. Prepagate: la disponibilità, quando si vuole.
+        Carte di credito: il saldo arriva dall'estratto conto PDF importato qui sopra (totale dovuto alla data di
+        chiusura; non si modifica a mano). Inserirlo a mano solo se il PDF non c'è. Quando la banca lo addebita la carta
+        torna a zero da sola: non serve inserire zeri. Prepagate: la disponibilità, quando si vuole.
       </p>
       {puoModificare && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', marginBottom: 12, flexWrap: 'wrap' }}>
@@ -333,9 +334,9 @@ function SaldiManuali({ conti, puoModificare, onCambio }) {
           <Button onClick={salva} disabled={!nuovo.conto_id || !nuovo.data || nuovo.saldo === ''}>Salva saldo</Button>
         </div>
       )}
-      {!saldi ? <Loading /> : saldi.length === 0 ? <StatoVuoto>Nessun saldo inserito.</StatoVuoto> : (
+      {!saldi ? <Loading /> : saldi.length === 0 ? <StatoVuoto>Nessun saldo.</StatoVuoto> : (
         <Table compact maxHeight="40vh">
-          <thead><tr><Th>Conto</Th><Th>Tipo</Th><Th>Data</Th><Th num>Saldo</Th><Th>Note</Th><Th></Th></tr></thead>
+          <thead><tr><Th>Conto</Th><Th>Tipo</Th><Th>Data</Th><Th num>Saldo</Th><Th>Origine</Th><Th>Note</Th><Th></Th></tr></thead>
           <tbody>
             {saldi.map(s => {
               const c = conti.find(x => x.id === s.conto_id)
@@ -345,8 +346,9 @@ function SaldiManuali({ conti, puoModificare, onCambio }) {
                   <Td muted>{ETICHETTE_TIPO_CONTO[c?.tipo] || '—'}</Td>
                   <Td>{formatData(s.data)}</Td>
                   <Td num>{formatEuro(s.saldo)}</Td>
+                  <Td>{s.origine === 'manuale' ? <Badge>a mano</Badge> : <Badge tono="info">estratto conto</Badge>}</Td>
                   <Td muted>{s.note || ''}</Td>
-                  <Td>{puoModificare && <Button size="sm" variant="danger-soft" onClick={() => elimina(s)}>Elimina</Button>}</Td>
+                  <Td>{puoModificare && s.origine === 'manuale' && <Button size="sm" variant="danger-soft" onClick={() => elimina(s)}>Elimina</Button>}</Td>
                 </tr>
               )
             })}
@@ -445,6 +447,8 @@ export default function TabImport({ conti, permessi, onCambio }) {
           </Table>
         )}
       </Card>
+
+      <ImportCarte permessi={permessi} onCambio={onCambio} />
 
       <ImportScadenzario permessi={permessi} onCambio={onCambio} />
 

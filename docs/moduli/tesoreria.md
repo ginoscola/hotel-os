@@ -24,15 +24,14 @@ questo file, da consultare solo per requisiti non ancora sviluppati.
 | 4 | A caparre ✅ v4.20–4.21 · B stipendi netti ✅ v4.22 · **C tempi di pagamento, D verifica previsioni: in attesa di dati** | ⏳ |
 | 5 | Fatture XML passive (ZIP AdE), debiti da registrare, stima IVA | ✅ v4.24 |
 | — | Documenti fiscali PDF (v4.41–4.42), estratti conto fornitori + contanti (v4.43–4.45) | ✅ |
-| — | Estratti conto carte (Amex, BCC, TASCA): passo 1 lettura+import ✅ v4.46.0 · passo 2 attribuzione ai fornitori ✅ v4.47.0 (solo backend) · **passo 3 schermate** | ⏳ |
+| — | Estratti conto carte (Amex, BCC, TASCA): passo 1 lettura+import ✅ v4.46.0 · passo 2 attribuzione ai fornitori ✅ v4.47.0 · passo 3 schermate ✅ v4.48.0 | ✅ |
 
-**Carte — dove siamo (05/12/2026)**: passi 1 e 2 fatti, backend soltanto. I 24 PDF 2026 sono **importati** nel DB reale
-(23 import: Amex 11-06 in due copie identiche; manca l'Amex del 06/01/2026, BCC di dicembre non ancora uscito); saldi
-manuali Amex 06/10 e 06/11, BCC 28/09 e 31/10 sostituiti da quelli degli estratti. Nomi in carta impostati: Google Ads,
-Facebook (2 nomi) → Meta, Brico Center → Sogefer, Rimini HFB Eco → Ikea, Tigotà → Gottardo, MailUp → TeamSystem,
-ZanHotel → Hotel Gross. Esito: 190 fatture `pagata_carta`, estratti Google 0,00 e Meta 0,08; **24 spese (4.050 €) da
-assegnare** (Amazon 2×1.000, Deghi, CC Misano TASCA 392 €, Sklum, GGM Gastro, Metro.de…). **Prossimo: passo 3,
-schermate (ok dell'utente già dato per il piano dei 3 passi; chiedere conferma sul disegno).**
+**Carte — stato (05/12/2026)**: completato (v4.46–4.48). I 24 PDF 2026 sono importati (manca l'Amex del 06/01/2026;
+BCC di dicembre e Amex del 06/12 da caricare quando arrivano, da "Import e saldi"). Nomi in carta impostati: Google
+Ads, Facebook (2 nomi) → Meta, Brico Center → Sogefer, Rimini HFB Eco → Ikea, Tigotà → Gottardo, MailUp → TeamSystem,
+ZanHotel → Hotel Gross. Esito: 190 fatture `pagata_carta`, estratti Google 0,00 e Meta 0,08. **Da fare dall'utente**:
+smaltire le ~21 spese in Fornitori → «Spese con carta da assegnare» (Amazon 2×1.000, Deghi, CC Misano TASCA 392 €,
+Sklum, Metro.de…).
 
 **Fase 4 — quando riprendere** (al 05/12/2026: C 39 abbinamenti su 21 fornitori, D 2 previsioni salvate 05/11 e 02/12):
 - C quando ≥ ~60 abbinamenti automatici/confermati su ≥ 10 fornitori:
@@ -282,9 +281,14 @@ schermate (ok dell'utente già dato per il piano dei 3 passi; chiedere conferma 
   /carte/spese-fornitori`, `PUT|DELETE /carte/spese/{id}/fornitore`, `GET|PUT|DELETE /carte/nomi`.
 - Dati: TASCA = solo spese dei dipendenti (giugno–agosto), Lidl fa una fattura per scontrino; "C C MISANO" = Arca
   Commerciale; Metro DUESSELDORF = METRO Markets (venditore a volte Onorato).
-- **Passo 3 (da fare)**: schermate — import dei PDF in scheda Import (anteprima con quadratura e saldi sostituiti),
-  lista "Spese con carta da assegnare" (per gruppo: fornitore proposto / scelto, "Nessun fornitore (scontrino)", per
-  singola spesa), nomi imparati in Admin, riga carta nell'estratto con "Non è suo" → spesa di nuovo da assegnare.
+- **Schermate (v4.48.0)**: "Import e saldi" → «Estratti conto delle carte (PDF)» (`ImportCarte.jsx`: anteprima con
+  quadratura, righe, saldi a mano sostituiti; storico con PDF ed elimina); «Saldi delle carte e prepagate» mostra anche
+  i saldi degli estratti (badge, non eliminabili; `GET /saldi?solo_carte=true`). Fornitori → «Spese con carta da
+  assegnare» (`SpeseCartaDaAssegnare.jsx`): per gruppo «Assegna e ricorda il nome» (`PUT /carte/nomi`) o «Solo queste
+  spese» (`PUT /carte/spese/fornitore {ids, piva}`), per spesa «Assegna questa»; scelta "Nessun fornitore (scontrino)".
+  Estratto: riga carta con «Non è suo» (`{da_assegnare: true}`, salvato come piva `''`: torna in lista e l'automatico
+  non la riprende) e «Automatico» se scelta a mano. Admin → Tesoreria → «Nomi in carta» (`?s=tes-carte-nomi`): cambia
+  fornitore o «Dimentica».
 
 ## Trappole note
 - Mai `toISOString()` per le date; campi data che salvano subito → `InputDataSalvata` (all'uscita), il backend rifiuta

@@ -281,6 +281,7 @@ def _riga_json(r: Riga, saldo: Decimal, note_manuali: dict) -> dict:
     return {"chiave": r.chiave, "data": r.data, "tipo": r.tipo, "descrizione": r.descrizione, "dare": euro(r.dare),
             "avere": euro(r.avere), "saldo": euro(saldo), "note": r.note, "nota_manuale": note_manuali.get(r.chiave),
             "fattura_id": r.fattura_id, "movimento_id": r.movimento_id, "prima_apertura": r.prima_apertura,
+            "spesa_id": int(r.chiave[2:]) if r.chiave.startswith("S:") else None,       # spesa con carta
             "collegato_con": REGOLE.get(r.regola) if r.regola else None}
 
 
@@ -374,7 +375,8 @@ def elenco_fornitori(db: Session = Depends(get_db), _=Depends(puo_vedere)):
             "n_da_assegnare": sum(1 for pive in dati["ambigui"].values() if piva in pive),
         })
     out.sort(key=lambda x: x["nome"].lower())
-    return {"fornitori": out, "n_da_assegnare": len(dati["ambigui"])}
+    return {"fornitori": out, "n_da_assegnare": len(dati["ambigui"]),
+            "n_carte_da_assegnare": sum(1 for _s, a, _c, _n in dati["carte"]["spese"] if a.regola is None)}
 
 
 @router.get("/fornitori/da-assegnare")

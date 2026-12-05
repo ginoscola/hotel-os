@@ -14,6 +14,7 @@ import {
 } from '../../components/ui'
 import { queryString } from './helpers.jsx'
 import ModaleContanti from './ModaleContanti.jsx'
+import SpeseCartaDaAssegnare from './SpeseCartaDaAssegnare.jsx'
 import UsciteContanti from './UsciteContanti.jsx'
 
 const FILTRI = [
@@ -75,7 +76,7 @@ function Elenco({ dati, onApri, permessi, onCambio }) {
   const [testo, setTesto] = useState('')
   const [filtro, setFiltro] = useState('tutti')
   const [ordine, setOrdine] = useState({ campo: 'nome', dir: 'asc' })
-  const [aperte, setAperte] = useState({ assegnare: false, contanti: false })
+  const [aperte, setAperte] = useState({ assegnare: false, carte: false, contanti: false })
   const ordina = campo => setOrdine(o => ({ campo, dir: o.campo === campo && o.dir === 'asc' ? 'desc' : 'asc' }))
   const elenco = useMemo(() => {
     const t = testo.trim().toLowerCase()
@@ -98,6 +99,11 @@ function Elenco({ dati, onApri, permessi, onCambio }) {
         nota="pagamenti in banca con un nome simile a più fornitori"
         aperta={aperte.assegnare} onToggle={() => setAperte(a => ({ ...a, assegnare: !a.assegnare }))}>
         <PagamentiDaAssegnare puoModificare={permessi.puo_modificare} onCambio={onCambio} />
+      </SezioneApribile>
+      <SezioneApribile titolo={`Spese con carta da assegnare (${formatN(dati.n_carte_da_assegnare ?? 0)})`}
+        nota="spese degli estratti delle carte senza fornitore"
+        aperta={aperte.carte} onToggle={() => setAperte(a => ({ ...a, carte: !a.carte }))}>
+        <SpeseCartaDaAssegnare puoModificare={permessi.puo_modificare} onCambio={onCambio} />
       </SezioneApribile>
       <SezioneApribile titolo="Pagamenti in contanti (Cassa)" nota="uscite di contante di Corrispettivi → Cassa e i loro fornitori"
         aperta={aperte.contanti} onToggle={() => setAperte(a => ({ ...a, contanti: !a.contanti }))}>
@@ -239,6 +245,13 @@ function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContan
                 {['banca', 'entrata'].includes(r.tipo) && r.collegato_con === 'scelto a mano' && (
                   <Button size="sm" variant="ghost" onClick={() => onAutomatico(r)}>Automatico</Button>
                 )}
+                {r.spesa_id && (
+                  <Button size="sm" variant="danger-soft" style={{ marginLeft: 4 }} onClick={() => onTogli(r)}
+                    title="Questa spesa con carta non è di questo fornitore: torna tra le spese con carta da assegnare">Non è suo</Button>
+                )}
+                {r.spesa_id && r.collegato_con === 'carta: scelto a mano' && (
+                  <Button size="sm" variant="ghost" onClick={() => onAutomatico(r)}>Automatico</Button>
+                )}
                 {r.tipo === 'contanti' && r.chiave.startsWith('C:') && <Button size="sm" variant="ghost" onClick={() => onContanti(r)}>Fatture…</Button>}
               </Td>
             )}
@@ -282,6 +295,17 @@ function Estratto({ piva, permessi, onIndietro }) {
     `${g.n} pagamenti collegati: il nome "${g.controparte}" è imparato`)
   const assegnaQui = m => azione(() => api.put(`/tesoreria/fornitori/movimenti/${m.movimento_id}`, { piva }), 'Pagamento assegnato')
   const togli = async r => {
+    if (r.spesa_id) {
+      if (!await conferma({
+        titolo: `Togliere la spesa con carta da ${e.nome}?`,
+        messaggio: `La spesa del ${formatData(r.data)} di ${formatEuro(r.dare || r.avere)} (${r.descrizione}) non sarà più `
+          + 'attribuita a questo fornitore e sparirà dal suo estratto conto: torna in Fornitori → «Spese con carta da '
+          + 'assegnare», dove scegliere il fornitore giusto. Se pagava una fattura, quella torna da pagare.',
+        confermaLabel: 'Sì, non è suo', pericolo: true,
+      })) return
+      return azione(() => api.put(`/tesoreria/carte/spese/${r.spesa_id}/fornitore`, { da_assegnare: true }),
+        'Spesa tolta: ora è tra le spese con carta da assegnare')
+    }
     const cosa = r.tipo === 'entrata' ? 'Il rimborso' : 'Il pagamento'
     if (!await conferma({
       titolo: `Togliere ${cosa.toLowerCase()} da ${e.nome}?`,
@@ -294,7 +318,8 @@ function Estratto({ piva, permessi, onIndietro }) {
   }
   const chiusura = (anno, chiusa) => azione(() => api.put(`/tesoreria/fornitori/${encodeURIComponent(piva)}/chiusura/${anno}`, { chiusa }),
     chiusa ? `${anno}: il saldo degli anni precedenti è considerato chiuso` : `${anno}: torna il saldo degli anni precedenti`)
-  const automatico = r => azione(() => api.delete(`/tesoreria/fornitori/movimenti/${r.movimento_id}`), 'Torna all\'assegnazione automatica')
+  const automatico = r => azione(() => api.delete(r.spesa_id ? `/tesoreria/carte/spese/${r.spesa_id}/fornitore`
+    : `/tesoreria/fornitori/movimenti/${r.movimento_id}`), 'Torna all\'assegnazione automatica')
 
   if (errore) return <><Button variant="ghost" onClick={onIndietro}>← Tutti i fornitori</Button><Messaggio>{errore}</Messaggio></>
   if (!e) return <Loading />

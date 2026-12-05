@@ -2,7 +2,8 @@
 
 Funzioni pure: ricevono spese, fatture e scelte già fatte, restituiscono a chi va ogni spesa e quale fattura paga.
 Regole, in quest'ordine (la prima che trova un fornitore vince):
-1. `manuale`  — scelta sulla singola spesa (piva, oppure None = "Nessun fornitore (scontrino)");
+1. `manuale`  — scelta sulla singola spesa (piva, oppure None = "Nessun fornitore (scontrino)", oppure DA_ASSEGNARE
+                = "Non è suo" dall'estratto: torna nella lista da assegnare);
 2. `nome`     — nome in carta imparato (`nome_carta()` → piva o None);
 3. `importo`  — una sola fattura di pari importo emessa da GIORNI_PRIMA giorni prima a GIORNI_DOPO giorni dopo la
                 spesa; per gli importi tondi (multipli di 50 €) serve anche una somiglianza di nome (500 € di Google
@@ -24,6 +25,8 @@ from app.services.tesoreria_abbinamento import forza_nome, normalizza_nome
 
 REGOLE_CARTA = {"manuale": "scelto a mano", "nome": "nome in carta imparato", "importo": "fattura di pari importo",
                 "nome_fornitore": "nome del fornitore"}
+# scelta a mano "non è di questo fornitore": la spesa torna da assegnare e l'automatico non la riprende
+DA_ASSEGNARE = ""
 GIORNI_PRIMA = 3
 GIORNI_DOPO = 20
 TONDO = Decimal("50")
@@ -93,7 +96,7 @@ def attribuisci(spese: list, fatture: list, nomi_fornitori: dict, manuali: dict,
             continue
         nome = nome_carta(s.descrizione)
         if s.id in manuali:
-            a = Attribuzione(manuali[s.id], "manuale")
+            a = Attribuzione(None, None) if manuali[s.id] == DA_ASSEGNARE else Attribuzione(manuali[s.id], "manuale")
         elif nome in nomi_imparati:
             a = Attribuzione(nomi_imparati[nome], "nome")
         else:

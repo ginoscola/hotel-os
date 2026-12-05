@@ -23,7 +23,7 @@ from app.models.tesoreria import (
 from app.routers.tesoreria_shared import euro, puo_modificare, puo_vedere
 from app.services.tesoreria_abbinamento import forza_nome
 from app.services.tesoreria_carte_attribuzione import (
-    REGOLE_CARTA, FatturaCandidata, attribuisci, nome_carta,
+    DA_ASSEGNARE, REGOLE_CARTA, FatturaCandidata, attribuisci, nome_carta,
 )
 from app.services.tesoreria_fatture import TIPI_ESTERI_ASSEGNABILI, rata_estera
 
@@ -174,8 +174,13 @@ def da_assegnare(db: Session = Depends(get_db), _=Depends(puo_vedere)):
                            or forza_nome(n, g["esempio"]) >= 1), key=lambda x: x[1])[:5]
         out.append(dict(g, conti=sorted(g["conti"]), totale=euro(g["totale"]),
                         proposte=[{"piva": p, "nome": n} for p, n in proposte]))
-    return {"gruppi": out,
+    return {"gruppi": out, "fornitori": _elenco_fornitori(nomi),
             "riepilogo": {k: {"n": v["n"], "importo": euro(v["importo"])} for k, v in riepilogo.items()}}
+
+
+def _elenco_fornitori(nomi: dict) -> list:
+    """Fornitori (partita IVA, ultima ragione sociale) per le tendine, in ordine di nome."""
+    return [{"piva": p, "nome": n} for p, n in sorted(nomi.items(), key=lambda x: x[1].lower())]
 
 
 def _controlla_piva(db: Session, piva: Optional[str]) -> Optional[str]:
@@ -186,23 +191,39 @@ def _controlla_piva(db: Session, piva: Optional[str]) -> Optional[str]:
     return piva
 
 
+def _scegli(db: Session, ids: list, body: dict, utente) -> Optional[str]:
+    """Scelta a mano per le spese `ids`: `{piva}`, `{piva: null}` = scontrino, `{da_assegnare: true}` = "Non è suo"."""
+    piva = DA_ASSEGNARE if body.get("da_assegnare") else _controlla_piva(db, body.get("piva"))
+    spese = {s.id: s for s in db.query(TesoreriaCartaSpesa).filter(TesoreriaCartaSpesa.id.in_(ids))}
+    if not ids or len(spese) != len(set(ids)):
+        raise HTTPException(404, "Spesa non trovata")
+    if any(s.tipo != "spesa" for s in spese.values()):
+        raise HTTPException(400, "Costi della carta e ricariche non vanno ai fornitori")
+    righe = {r.spesa_id: r for r in db.query(TesoreriaCartaSpesaFornitore)
+             .filter(TesoreriaCartaSpesaFornitore.spesa_id.in_(ids))}
+    for i in set(ids):
+        riga = righe.get(i)
+        if riga is None:
+            riga = TesoreriaCartaSpesaFornitore(spesa_id=i)
+            db.add(riga)
+        riga.piva, riga.utente_id = piva, getattr(utente, "id", None)
+    db.commit()
+    return piva
+
+
+@router.put("/carte/spese/fornitore")
+def assegna_spese(body: dict = Body(...), db: Session = Depends(get_db), utente=Depends(puo_modificare)):
+    """Stessa scelta per più spese (`{ids, piva}`): "Solo queste spese", senza imparare il nome in carta."""
+    ids = [int(i) for i in body.get("ids") or []]
+    return {"n": len(set(ids)), "piva": _scegli(db, ids, body, utente)}
+
+
 @router.put("/carte/spese/{spesa_id}/fornitore")
 def assegna_spesa(spesa_id: int, body: dict = Body(...), db: Session = Depends(get_db),
                   utente=Depends(puo_modificare)):
-    """Fornitore di una spesa scelto a mano: `{piva}`; `{piva: null}` = "Nessun fornitore (scontrino)"."""
-    s = db.get(TesoreriaCartaSpesa, spesa_id)
-    if s is None:
-        raise HTTPException(404, "Spesa non trovata")
-    if s.tipo != "spesa":
-        raise HTTPException(400, "Costi della carta e ricariche non vanno ai fornitori")
-    piva = _controlla_piva(db, body.get("piva"))
-    riga = db.query(TesoreriaCartaSpesaFornitore).filter_by(spesa_id=spesa_id).first()
-    if riga is None:
-        riga = TesoreriaCartaSpesaFornitore(spesa_id=spesa_id)
-        db.add(riga)
-    riga.piva, riga.utente_id = piva, getattr(utente, "id", None)
-    db.commit()
-    return {"spesa_id": spesa_id, "piva": piva}
+    """Fornitore di una spesa scelto a mano: `{piva}`; `{piva: null}` = "Nessun fornitore (scontrino)";
+    `{da_assegnare: true}` = "Non è suo" (torna nella lista da assegnare)."""
+    return {"spesa_id": spesa_id, "piva": _scegli(db, [spesa_id], body, utente)}
 
 
 @router.delete("/carte/spese/{spesa_id}/fornitore")
@@ -215,9 +236,16 @@ def togli_spesa(spesa_id: int, db: Session = Depends(get_db), _=Depends(puo_modi
 
 @router.get("/carte/nomi")
 def nomi_imparati(db: Session = Depends(get_db), _=Depends(puo_vedere)):
+    """Nomi in carta imparati con il loro fornitore (null = scontrini), il numero di spese con quel nome, e l'elenco
+    dei fornitori per cambiarlo."""
     nomi, _n = _nomi_numeri(_fatture(db))
-    return [{"nome_carta": n.nome, "piva": n.piva, "fornitore": nomi.get(n.piva) if n.piva else None,
-             "esempio": n.esempio} for n in db.query(TesoreriaCartaNome).order_by(TesoreriaCartaNome.nome)]
+    quante = defaultdict(int)
+    for (descrizione,) in db.query(TesoreriaCartaSpesa.descrizione).filter(TesoreriaCartaSpesa.tipo == "spesa"):
+        quante[nome_carta(descrizione)] += 1
+    return {"nomi": [{"nome_carta": n.nome, "piva": n.piva, "fornitore": nomi.get(n.piva) if n.piva else None,
+                      "esempio": n.esempio, "n_spese": quante.get(n.nome, 0)}
+                     for n in db.query(TesoreriaCartaNome).order_by(TesoreriaCartaNome.nome)],
+            "fornitori": _elenco_fornitori(nomi)}
 
 
 @router.put("/carte/nomi")

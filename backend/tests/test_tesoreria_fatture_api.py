@@ -793,4 +793,15 @@ def test_spese_con_carta_pagano_fatture_e_scadenze(client, Sessione):
     assert d["gruppi"] == [] and d["riepilogo"]["scontrino"]["n"] == 1 and d["riepilogo"]["manuale"]["n"] == 1
     assert client.get("/tesoreria/fornitori/08888888888/estratto", params={"anni": "2026"}).json()["saldo"] == -70
     assert client.delete(f"/tesoreria/carte/spese/{negozio['id']}/fornitore").status_code == 200
-    assert client.get("/tesoreria/carte/nomi").json()[0]["nome_carta"] == "BAR CENTRALE"
+    nomi = client.get("/tesoreria/carte/nomi").json()
+    assert [(n["nome_carta"], n["piva"], n["n_spese"]) for n in nomi["nomi"]] == [("BAR CENTRALE", None, 1)]
+    # "Non è suo" dall'estratto: torna da assegnare; "Solo queste spese" per più spese insieme
+    assert client.put(f"/tesoreria/carte/spese/{negozio['id']}/fornitore", json={"da_assegnare": True}).status_code == 200
+    d = client.get("/tesoreria/carte/da-assegnare").json()
+    assert [g["nome_carta"] for g in d["gruppi"]] == ["NEGOZIO ABC"] and {"piva": "08888888888", "nome": "Market Srl"} in d["fornitori"]
+    r = client.put("/tesoreria/carte/spese/fornitore", json={"ids": [negozio["id"]], "piva": "08888888888"})
+    assert r.status_code == 200 and client.get("/tesoreria/carte/da-assegnare").json()["gruppi"] == []
+    assert client.get("/tesoreria/fornitori").json()["n_carte_da_assegnare"] == 0
+    righe = client.get("/tesoreria/fornitori/08888888888/estratto", params={"anni": "2026"}).json()["anni"][0]["righe"]
+    carta = [r["spesa_id"] for r in righe if r["tipo"] == "carta"]
+    assert len(carta) == 2 and negozio["id"] in carta          # SUPERMERCATO (per importo) e NEGOZIO (a mano)

@@ -1,6 +1,6 @@
 // Admin → Tesoreria: conti (fido e scadenza), categorie (colore, operative o no), regole di
 // classificazione (con prova e ricalcolo), soglie degli avvisi di freschezza, piano affitti, spese straordinarie, advertising e fornitori
-// pagati con carta, ricorrenti, mutuo, dati fiscali,
+// pagati con carta, nomi in carta imparati (spese degli estratti delle carte → fornitore), ricorrenti, mutuo, dati fiscali,
 // parametri della previsione.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import api from '../../api/client.js'
@@ -983,6 +983,82 @@ function FornitoriCarta() {
           salva([...elenco, { codice_fornitore: f.codice_fornitore, fornitore: f.fornitore }]); setScelta('')
         }}>Aggiungi</Button>
       </div>
+    </Card>
+  )
+}
+
+// Nomi in carta imparati (v4.48.0): «RIMINI HFB ECO RIMINI ITA» = Ikea. Tutte le spese degli estratti delle carte con quel
+// nome vanno al fornitore (o a «nessun fornitore» = scontrini). Si imparano da Fornitori → «Spese con carta da assegnare».
+export function AdminTesoreriaNomiCarta() {
+  const [dati, setDati] = useState(null)
+  const [modifiche, setModifiche] = useState({})
+  const avvisi = useAvvisi()
+  const conferma = useConferma()
+
+  const carica = useCallback(() => {
+    api.get('/tesoreria/carte/nomi').then(r => { setDati(r.data); setModifiche({}) }).catch(e => avvisi.errore(mostraErrore(e)))
+  }, [avvisi])
+  useEffect(() => { carica() }, [carica])
+
+  async function salva(n) {
+    const scelta = modifiche[n.nome_carta]
+    try {
+      await api.put('/tesoreria/carte/nomi', { nome_carta: n.nome_carta, piva: scelta === 'scontrino' ? null : scelta })
+      avvisi.successo(`«${n.nome_carta}» aggiornato`)
+      carica()
+    } catch (e) { avvisi.errore(mostraErrore(e)) }
+  }
+
+  async function dimentica(n) {
+    if (!(await conferma({
+      titolo: `Dimenticare il nome «${n.nome_carta}»?`,
+      messaggio: `Le ${n.n_spese} spese con questo nome in carta tornano all'attribuzione automatica (fattura di pari importo `
+        + 'o nome del fornitore); quelle che restano senza fornitore finiscono in Fornitori → «Spese con carta da assegnare».',
+      confermaLabel: 'Dimentica', pericolo: true,
+    }))) return
+    try {
+      await api.delete('/tesoreria/carte/nomi', { params: { nome_carta: n.nome_carta } })
+      carica()
+    } catch (e) { avvisi.errore(mostraErrore(e)) }
+  }
+
+  if (!dati) return <Loading />
+  return (
+    <Card title={`Nomi in carta (${dati.nomi.length})`}>
+      <p className="ui-text-muted" style={{ marginBottom: 8 }}>
+        Il nome con cui un negozio compare negli estratti delle carte, senza numeri e codici, e il fornitore a cui vanno
+        tutte le sue spese, anche quelle dei prossimi estratti. Si aggiungono da Tesoreria → Fornitori → «Spese con carta
+        da assegnare» con «Assegna e ricorda il nome».
+      </p>
+      {dati.nomi.length === 0 ? <StatoVuoto>Nessun nome imparato.</StatoVuoto> : (
+        <Table compact maxHeight="65vh">
+          <thead><tr><Th>Nome in carta</Th><Th num>Spese</Th><Th>Fornitore</Th><Th></Th></tr></thead>
+          <tbody>
+            {dati.nomi.map(n => {
+              const attuale = n.piva || 'scontrino'
+              const scelta = modifiche[n.nome_carta] ?? attuale
+              return (
+                <tr key={n.nome_carta}>
+                  <Td title={n.esempio || ''}>{n.nome_carta}</Td>
+                  <Td num>{n.n_spese}</Td>
+                  <Td>
+                    <Select value={scelta} style={{ maxWidth: 360 }}
+                      onChange={e => setModifiche(m => ({ ...m, [n.nome_carta]: e.target.value }))}>
+                      <option value="scontrino">Nessun fornitore (scontrino)</option>
+                      {n.piva && !dati.fornitori.some(f => f.piva === n.piva) && <option value={n.piva}>{n.fornitore || n.piva}</option>}
+                      {dati.fornitori.map(f => <option key={f.piva} value={f.piva}>{f.nome}</option>)}
+                    </Select>
+                  </Td>
+                  <Td style={{ whiteSpace: 'nowrap' }}>
+                    {scelta !== attuale && <Button size="sm" onClick={() => salva(n)}>Salva</Button>}
+                    <Button size="sm" variant="danger-soft" style={{ marginLeft: 4 }} onClick={() => dimentica(n)}>Dimentica</Button>
+                  </Td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </Table>
+      )}
     </Card>
   )
 }
