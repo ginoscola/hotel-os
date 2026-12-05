@@ -25,6 +25,7 @@ from app.models.tesoreria import (
     TesoreriaMovimentoFornitore, TesoreriaPagataManuale,
 )
 from app.routers.corrispettivi_documenti import _risposta_tabella
+from app.routers.tesoreria_carte_fornitori import coperta, data_spesa, descrizione_spesa
 from app.routers.tesoreria_abbinamenti import MovimentoUscita, _uscite_pagamento, fornitori_carta
 from app.routers.tesoreria_contanti import contanti_per_fornitore
 from app.routers.tesoreria_fatture_stato import _contesto as contesto_fatture
@@ -176,7 +177,7 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
     return {"oggi": oggi, "fornitori": fornitori, "fatture_di": fatture_di, "scadenze": scad, "movimenti": movimenti,
             "assegnati": assegnati, "ambigui": ambigui, "manuali": manuali, "pagate": pagate, "carta": carta,
             "note": note, "data_fotografia": sf["data_fotografia"], "contanti": contanti, "entrate": entrate_di,
-            "chiusure": chiusure, "apertura": apertura,
+            "chiusure": chiusure, "apertura": apertura, "carte": ctx["carte"],
             # assegni senza beneficiario e senza fornitore: possibili pagamenti delle fatture "presunte in contanti"
             "assegni_liberi": [m for m in movimenti.values() if NOMI_ABI.get(m.causale_abi) == "Assegno"
                                and m.id not in assegnati and m.id not in ambigui]}
@@ -220,7 +221,10 @@ def righe_fornitore(dati: dict, piva: str) -> list:
         in_banca = any(abs((m.data - f.data_documento).days) <= GIORNI_SENZA_BANCA for m in pagamenti)
         dovuto = (nuove[0].avere - sum((x.dare for x in nuove if x.tipo == "non_dovuto"), ZERO)) \
             if nuove and nuove[0].tipo == "fattura" else ZERO
-        if piva in dati["carta"] and nuove and nuove[0].avere > 0 and not in_banca:
+        pagata_con_spesa = f.impronta in dati["carte"]["fatture"]
+        if (piva in dati["carta"] and nuove and nuove[0].avere > 0 and not in_banca and not pagata_con_spesa
+                and not coperta(dati["carte"]["copertura"], data_spesa(f))):
+            # "carta presunta" solo dove non ci sono gli estratti delle carte importati (es. prima del 07/01/2026)
             righe.append(Riga(f"K:{f.impronta}", f.data_documento, "carta",
                               "Pagata con carta di credito (fornitore pagato sempre con carta)", dare=dovuto,
                               fattura_id=f.id))
@@ -237,6 +241,10 @@ def righe_fornitore(dati: dict, piva: str) -> list:
                                              "importo, senza beneficiario in banca")
                 righe.append(presunta)
     righe.extend(pagamenti)
+    for s, a, _codice, nome_conto in dati["carte"]["per_piva"].get(piva, []):
+        righe.append(Riga(f"S:{s.id}", s.data_operazione, "carta", descrizione_spesa(s, nome_conto),
+                          dare=s.importo if s.importo > 0 else ZERO, avere=-s.importo if s.importo < 0 else ZERO,
+                          regola=f"carta_{a.regola}"))
     righe.extend(riga_entrata(m, regola) for m, regola in dati["entrate"].get(piva, []))
     for c in dati["contanti"].get(piva, []):
         numeri = ", ".join(s.numero_documento or "" for s in c["scadenze"])

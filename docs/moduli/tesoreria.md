@@ -24,13 +24,15 @@ questo file, da consultare solo per requisiti non ancora sviluppati.
 | 4 | A caparre ✅ v4.20–4.21 · B stipendi netti ✅ v4.22 · **C tempi di pagamento, D verifica previsioni: in attesa di dati** | ⏳ |
 | 5 | Fatture XML passive (ZIP AdE), debiti da registrare, stima IVA | ✅ v4.24 |
 | — | Documenti fiscali PDF (v4.41–4.42), estratti conto fornitori + contanti (v4.43–4.45) | ✅ |
-| — | Estratti conto carte (Amex, BCC, TASCA): **passo 1 lettura+import ✅ v4.46.0 (solo backend)** · passo 2 attribuzione ai fornitori · passo 3 schermate | ⏳ |
+| — | Estratti conto carte (Amex, BCC, TASCA): passo 1 lettura+import ✅ v4.46.0 · passo 2 attribuzione ai fornitori ✅ v4.47.0 (solo backend) · **passo 3 schermate** | ⏳ |
 
-**Carte — dove siamo (05/12/2026)**: fatto il passo 1 (vedi sezione "Estratti conto delle carte"). **Prossimo: passo 2,
-solo con ok esplicito dell'utente.** Nessun file reale ancora importato (solo anteprime di prova, tutte quadrate): i 24
-PDF 2026 sono in `uploads/tesoreria_campioni/carte_2026/{amex,bcc,tasca}` (Amex del 06/01/2026 mancante; BCC di
-dicembre non ancora uscito; Amex 11-06 in due copie identiche). Import dei file reali = passo 3 (dalla schermata) o
-a mano via API dopo il riavvio del backend.
+**Carte — dove siamo (05/12/2026)**: passi 1 e 2 fatti, backend soltanto. I 24 PDF 2026 sono **importati** nel DB reale
+(23 import: Amex 11-06 in due copie identiche; manca l'Amex del 06/01/2026, BCC di dicembre non ancora uscito); saldi
+manuali Amex 06/10 e 06/11, BCC 28/09 e 31/10 sostituiti da quelli degli estratti. Nomi in carta impostati: Google Ads,
+Facebook (2 nomi) → Meta, Brico Center → Sogefer, Rimini HFB Eco → Ikea, Tigotà → Gottardo, MailUp → TeamSystem,
+ZanHotel → Hotel Gross. Esito: 190 fatture `pagata_carta`, estratti Google 0,00 e Meta 0,08; **24 spese (4.050 €) da
+assegnare** (Amazon 2×1.000, Deghi, CC Misano TASCA 392 €, Sklum, GGM Gastro, Metro.de…). **Prossimo: passo 3,
+schermate (ok dell'utente già dato per il piano dei 3 passi; chiedere conferma sul disegno).**
 
 **Fase 4 — quando riprendere** (al 05/12/2026: C 39 abbinamenti su 21 fornitori, D 2 previsioni salvate 05/11 e 02/12):
 - C quando ≥ ~60 abbinamenti automatici/confermati su ≥ 10 fornitori:
@@ -40,16 +42,16 @@ a mano via API dopo il riavvio del backend.
 - D quando ≥ 3 previsioni salvate distanti ≥ 1 mese con mesi già chiusi (`tesoreria_previsioni_salvate`).
 
 ## Mappa del codice
-- Modelli `app/models/tesoreria.py`; migrazioni `tes001_2026` … `tes026_2026`.
+- Modelli `app/models/tesoreria.py`; migrazioni `tes001_2026` … `tes027_2026`.
 - Router aggregatore `routers/tesoreria.py` (prefix `/tesoreria`) + `tesoreria_shared.py` (permessi `puo_vedere`/
   `puo_modificare`/`puo_importare` = `richiedi_permesso('tesoreria', …)`, `storage_dir()` da env `TESORERIA_DIR`,
   `regole_attive()`, `categoria_automatica()`, `ricalcola_categorie()`, `aggiorna_caparre()`, `indice_welcome()`,
   `cella_importo()`/`cella_data()` per gli export). Sotto-router: `_import`, `_movimenti`, `_config`, `_report`, `_kpi`,
   `_scadenzario`, `_scadenzario_report`, `_abbinamenti`, `_impegni`, `_impegni_abbina`, `_piani`, `_previsione`,
-  `_caparre`, `_fatture`, `_fatture_stato`, `_iva`, `_documenti`, `_fornitori`, `_contanti`, `_carte`.
+  `_caparre`, `_fatture`, `_fatture_stato`, `_iva`, `_documenti`, `_fornitori`, `_contanti`, `_carte`, `_carte_fornitori`.
 - Servizi puri `services/tesoreria_*.py`: `parser` (CBI), `classificatore`, `saldi`, `report`, `passcom_parser`,
   `scadenzario`, `abbinamento`, `calendario`, `tari_parser`, `piani`, `previsione`, `caparre`, `fatture_parser`,
-  `fatture`, `fatture_vista`, `iva`, `spese_straordinarie`, `documenti_parser`, `estratto`, `carte_parser`.
+  `fatture`, `fatture_vista`, `iva`, `spese_straordinarie`, `documenti_parser`, `estratto`, `carte_parser`, `carte_attribuzione`.
 - Frontend `pages/Tesoreria.jsx` (tab in `localStorage('tesoreria_tab')`, `?tab=`), `pages/tesoreria/Tab*.jsx`
   (Posizione, Consuntivo, Movimenti, Scadenzario, Fornitori, Fatture, Previsione, Impegni, Caparre, KPI, Import,
   DocumentiFiscali), `helpers.jsx` (`permessiTesoreria()`, `Importo`, `BadgeCategoria`, `SelectCategoria`,
@@ -258,19 +260,31 @@ a mano via API dopo il riavvio del backend.
   (toglierebbe la data BCC, stampata con caratteri doppi "2 288//0055//22002266" → 28/05/2026). Amex: "CR" sulla riga
   o sotto = accredito; riga "ADDEBITO IN C/C SALVO BUON FINE" saltata. BCC: spesa in valuta = descrizione sopra,
   "20,00 USD" sotto; bollo e quote in testa senza carta; carte 3840 Elisa, 7293 Gino, 4958 aggiuntiva. TASCA: punto
-  decimale, spese negative nel file (invertite), commissione della ricarica = riga di costo.
+  decimale, spese negative nel file (invertite), commissione della ricarica = riga di costo; descrizione tagliata a
+  "Totale Movimenti" (il piè di pagina finiva nell'ultimo movimento).
 - Saldo carte di credito: l'import scrive il saldo alla **data di chiusura = importo dovuto** (origine `import`,
   `carte_import_id`) e cancella i saldi **manuali** dalla chiusura a +27 giorni (mostrati in anteprima; eliminando
   l'import non tornano). La prepagata non scrive saldi. Attività "saldo carta" = saldi di ogni origine + fine periodo
   degli import.
-- **Passo 2 (da fare, ok esplicito)**: attribuzione delle spese ai fornitori ed estratti conto (righe `carta` precise
-  al posto della "carta presunta"). Prova sui dati 2026: 363 spese / 80.550 €, 225 abbinabili a una sola fattura di
-  pari importo tra −3 e +20 giorni (46.560 €). Nomi in carta ≠ fornitore: RIMINI HFB ECO = Ikea, BRICO CENTER =
-  Sogefer, TIGOTA' = Gottardo, C C MISANO = Sogeal (probabile), MAILUP = TeamSystem, 3CPAYMENT*ZANHOTEL = Hotel
-  Gross, metro.it = Metro (a volte venditore Onorato). Importi tondi ingannano (500 Google Ads ↔ fatture Meta da 500).
-  Scelta dell'utente per le spese senza fattura: **"lista da smaltire"** "Spese con carta da assegnare": per spesa o
-  per nome in carta → fornitore oppure "Nessun fornitore (scontrino)". TASCA = solo spese dei dipendenti (giugno–agosto).
-- **Passo 3 (da fare)**: schermate (import in scheda Import, lista da smaltire, righe carta nell'estratto fornitore).
+- **Attribuzione ai fornitori (v4.47.0)**: `carte_attribuite(db, fatture)` (`routers/tesoreria_carte_fornitori.py`) è
+  l'unico punto, nel contesto delle fatture (`ctx["carte"]`). Regole (`services/tesoreria_carte_attribuzione.py`), la
+  prima che trova vince: scelta a mano sulla spesa (`tesoreria_carte_spese_fornitore`, piva NULL = scontrino) > nome in
+  carta imparato (`tesoreria_carte_nomi`, `nome_carta()` toglie cifre, codice dopo `*`, sigle web/societarie) > una
+  sola fattura di pari importo da −3 a +20 giorni (importi tondi, multipli di 50 €, solo con nome simile) > nome
+  uguale a un solo fornitore. Per le integrazioni estere (TD16–19) importo = imponibile e data = fattura originale
+  (`data_spesa()`). Una fattura è pagata da una spesa sola. Costi e ricariche mai attribuiti.
+- Effetti: fattura XML e scadenze Passcom collegate → `pagata_carta` (fuori dai debiti della previsione; `pagata_come`
+  = nome della carta, data = giorno della spesa). Estratto fornitore: righe `carta` "Pagata con … – descrizione"
+  (storni in Avere), chiave `S:{id}`. "Carta presunta" (fornitori sempre con carta) solo fuori dalla **copertura** =
+  giorni coperti dagli estratti di tutte le carte di credito (oggi 07/01–06/11/2026).
+- Fatture mensili (Google): molte spese senza fattura di pari importo, il saldo dell'estratto torna sui totali.
+- API: `GET /carte/da-assegnare` (gruppi per nome in carta con proposte + riepilogo per regola), `GET
+  /carte/spese-fornitori`, `PUT|DELETE /carte/spese/{id}/fornitore`, `GET|PUT|DELETE /carte/nomi`.
+- Dati: TASCA = solo spese dei dipendenti (giugno–agosto), Lidl fa una fattura per scontrino; "C C MISANO" = Arca
+  Commerciale; Metro DUESSELDORF = METRO Markets (venditore a volte Onorato).
+- **Passo 3 (da fare)**: schermate — import dei PDF in scheda Import (anteprima con quadratura e saldi sostituiti),
+  lista "Spese con carta da assegnare" (per gruppo: fornitore proposto / scelto, "Nessun fornitore (scontrino)", per
+  singola spesa), nomi imparati in Admin, riga carta nell'estratto con "Non è suo" → spesa di nuovo da assegnare.
 
 ## Trappole note
 - Mai `toISOString()` per le date; campi data che salvano subito → `InputDataSalvata` (all'uscita), il backend rifiuta

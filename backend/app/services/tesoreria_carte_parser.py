@@ -275,7 +275,9 @@ def leggi_tasca(testo: str) -> EstrattoCarta:
         blocco = [r for r in righe_testo[i:fine] if r and not r.startswith("Pag.") and "Data acquisto" not in r
                   and "registrazione originale" not in r and not r.startswith("Data Importo")]
         x = RE_TASCA_INIZIO.match(blocco[0])
-        testo_blocco = " ".join([x.group(3)] + blocco[1:])
+        # l'ultimo movimento della lista si portava dietro il piè di pagina ("Totale Movimenti -923.32 EUR Lista
+        # Autorizzazioni… NOTA: …"): si taglia lì
+        testo_blocco = " ".join([x.group(3)] + blocco[1:]).split("Totale Movimenti")[0]
         importi = RE_TASCA_IMPORTI.search(testo_blocco)
         if not importi:
             est.avvisi.append(f"Movimento del {x.group(1)} senza importo leggibile: saltato")

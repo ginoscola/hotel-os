@@ -30,7 +30,7 @@ from app.services.tesoreria_fatture import (
 CAMPI_ELENCO = (
     "id", "import_id", "impronta", "id_sdi", "nome_file", "data_ricezione", "cedente_paese", "cedente_piva",
     "cedente_cf", "cedente_denominazione", "tipo_documento", "numero", "data_documento", "totale", "imponibile",
-    "imposta", "ritenuta", "causale", "n_ddt", "ha_allegati",
+    "imposta", "ritenuta", "causale", "n_ddt", "ha_allegati", "fatture_collegate",
 )
 
 
@@ -74,8 +74,11 @@ def _contesto(db: Session) -> dict:
         trovate = trova_in_passcom(f, indice, noto.codice_fornitore if noto else None, forza_nome)
         if trovate:
             in_passcom[f.id] = trovate
+    from app.routers.tesoreria_carte_fornitori import carte_attribuite
     return {"data_foto": data_foto, "ultima_registrazione": ultima_reg, "limite": limite_da_registrare(ultima_reg),
-            "fatture": fatture, "codici": codici, "in_passcom": in_passcom, "carta": fornitori_carta(db)}
+            "fatture": fatture, "codici": codici, "in_passcom": in_passcom, "carta": fornitori_carta(db),
+            # spese con carta degli estratti importati: fattura → spesa che l'ha pagata (stato `pagata_carta`)
+            "carte": carte_attribuite(db, fatture)}
 
 
 def aggiorna_fornitori_piva(db: Session, ctx: Optional[dict] = None) -> int:
@@ -164,7 +167,7 @@ def stato_fatture(db: Session, oggi: Optional[date] = None, ctx: Optional[dict] 
     for f in ctx["fatture"]:
         codice = _codice(f, ctx["codici"])
         stato = stato_fattura(f, f.id in ctx["in_passcom"], pagamenti.get(f.impronta, set()), f.impronta in manuali,
-                              codice in ctx["carta"], ctx["limite"], oggi)
+                              codice in ctx["carta"] or f.impronta in ctx["carte"]["fatture"], ctx["limite"], oggi)
         rate = rate_da_pagare(f, codice, giorni.get(f.cedente_piva)) if not f.autofattura else []
         if stato in STATI_DEBITO:
             rate_debito.extend(rate)

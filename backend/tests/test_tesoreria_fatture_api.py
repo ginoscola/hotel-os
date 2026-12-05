@@ -23,7 +23,7 @@ from app.auth import richiedi_admin, richiedi_utente_attivo  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.tesoreria import (  # noqa: E402
-    TesoreriaConto, TesoreriaFornitorePiva, TesoreriaMovimento, TesoreriaScadenza, TesoreriaScadImport,
+    TesoreriaCartaImport, TesoreriaCartaSpesa, TesoreriaConto, TesoreriaFornitorePiva, TesoreriaMovimento, TesoreriaScadenza, TesoreriaScadImport,
 )
 from app.routers.tesoreria_fatture_stato import stato_fatture  # noqa: E402
 from app.services.tesoreria_fatture import (  # noqa: E402
@@ -127,7 +127,7 @@ def pulisci(test_engine):
         conn.execute(text(
             "TRUNCATE tesoreria_fatture_import, tesoreria_fornitori_piva, tesoreria_abbinamenti, "
             "tesoreria_pagate_manuali, tesoreria_fornitori_banca, tesoreria_movimenti, tesoreria_conti, "
-            "tesoreria_scadenze, tesoreria_scad_import, tesoreria_estratto_note, tesoreria_estratto_chiusure, cassa_movimenti, user_module_permissions, module_permissions, modules, users "
+            "tesoreria_scadenze, tesoreria_scad_import, tesoreria_estratto_note, tesoreria_estratto_chiusure, tesoreria_carte_nomi, cassa_movimenti, user_module_permissions, module_permissions, modules, users "
             "RESTART IDENTITY CASCADE"))
         conn.execute(text("DELETE FROM app_config WHERE key = 'tesoreria_estratti_apertura'"))
         conn.execute(text("INSERT INTO modules (code, name, ordine, attivo) VALUES ('tesoreria', 'TESORERIA', 30, true)"))
@@ -736,3 +736,61 @@ def test_pagamenti_in_contanti_collegati_alla_cassa(client, Sessione):
         .status_code == 400
     utente_corrente["u"] = VIEWER
     assert client.put(f"/tesoreria/contanti/{frutta['cassa_id']}", json={"piva": "x"}).status_code == 403
+
+
+def test_spese_con_carta_pagano_fatture_e_scadenze(client, Sessione):
+    """Estratti delle carte (passo 2): spesa di pari importo → fattura XML e scadenza Passcom `pagata_carta`, righe
+    carta nell'estratto del fornitore, integrazione estera per la data della fattura originale, lista da assegnare,
+    scelta per spesa e per nome in carta. Dati sintetici."""
+    from app.routers.tesoreria_scadenzario_report import stato_scadenze
+    _passcom(Sessione, OGGI - timedelta(days=1),
+             [("601.00001", "FERRAMENTA ROSSI S.R.L.", "150", date(2026, 3, 1), "150.00", date(2026, 3, 31))])
+    _importa(client, zip_fatture([
+        ("1", date(2026, 3, 2), fattura_xml("07777777777", "Ferramenta Rossi Srl", "BA000150", "2026-03-01", "150.00")),
+        ("2", date(2026, 3, 11), fattura_xml("08888888888", "Market Srl", "M1", "2026-03-10", "45.20")),
+        ("3", date(2026, 4, 6), fattura_xml("IE999", "Pubblicita Ltd", "10/1", "2026-04-05", "100.00", tipo="TD17",
+                                            paese="IE", collegata=("A1", "2026-03-20"))),
+    ]))
+    with Sessione() as db:
+        conto = TesoreriaConto(codice="AMEX", nome="Carta Test", tipo="carta_credito", formato_estratto="amex")
+        db.add(conto)
+        db.flush()
+        imp = TesoreriaCartaImport(conto_id=conto.id, formato="amex", nome_file="e.pdf", sha256="y" * 64,
+                                   periodo_da=date(2026, 2, 1), periodo_a=date(2026, 4, 30))
+        db.add(imp)
+        db.flush()
+        for i, (giorno, descrizione, importo) in enumerate([
+                (date(2026, 2, 28), "FERR ROSSI PESARO", "150.00"),       # tondo, nome simile: F1 (Passcom)
+                (date(2026, 3, 9), "SUPERMERCATO XYZ 12", "45.20"),       # M1
+                (date(2026, 3, 20), "ADV*X1Y2 SERVIZI", "81.97"),         # imponibile della TD17, data originale
+                (date(2026, 3, 21), "BAR CENTRALE 7", "3.50"),
+                (date(2026, 3, 22), "NEGOZIO ABC", "70.00")]):
+            db.add(TesoreriaCartaSpesa(conto_id=conto.id, import_id=imp.id, data_operazione=giorno, descrizione=descrizione,
+                                       importo=Decimal(importo), tipo="spesa", impronta=f"S{i}"))
+        db.commit()
+
+    stati = _stati(client)
+    assert (stati["M1"], stati["BA000150"]) == ("pagata_carta", "in_scadenzario")
+    with Sessione() as db:
+        f1 = next(r for r in stato_scadenze(db)["scadenze"] if r["numero_documento"] == "150")
+    assert (f1["stato"], f1["pagata_come"], f1["data_pagamento"]) == ("pagata_carta", "Carta Test", date(2026, 2, 28))
+
+    market = client.get("/tesoreria/fornitori/08888888888/estratto", params={"anni": "2026"}).json()
+    assert market["saldo"] == 0
+    carta = [r for r in market["anni"][0]["righe"] if r["tipo"] == "carta"]
+    assert [(r["descrizione"], r["dare"], r["collegato_con"]) for r in carta] == [
+        ("Pagata con Carta Test – SUPERMERCATO XYZ 12", 45.2, "carta: fattura di pari importo")]
+    assert client.get("/tesoreria/fornitori/IE999/estratto").json()["saldo"] == 0
+
+    d = client.get("/tesoreria/carte/da-assegnare").json()
+    assert [g["nome_carta"] for g in d["gruppi"]] == ["NEGOZIO ABC", "BAR CENTRALE"]
+    assert d["riepilogo"]["importo"]["n"] == 3
+    bar, negozio = d["gruppi"][1]["spese"][0], d["gruppi"][0]["spese"][0]
+    assert client.put("/tesoreria/carte/nomi", json={"descrizione": bar["descrizione"], "piva": None}).status_code == 200
+    assert client.put(f"/tesoreria/carte/spese/{negozio['id']}/fornitore", json={"piva": "08888888888"}).status_code == 200
+    assert client.put(f"/tesoreria/carte/spese/{negozio['id']}/fornitore", json={"piva": "00000000000"}).status_code == 404
+    d = client.get("/tesoreria/carte/da-assegnare").json()
+    assert d["gruppi"] == [] and d["riepilogo"]["scontrino"]["n"] == 1 and d["riepilogo"]["manuale"]["n"] == 1
+    assert client.get("/tesoreria/fornitori/08888888888/estratto", params={"anni": "2026"}).json()["saldo"] == -70
+    assert client.delete(f"/tesoreria/carte/spese/{negozio['id']}/fornitore").status_code == 200
+    assert client.get("/tesoreria/carte/nomi").json()[0]["nome_carta"] == "BAR CENTRALE"

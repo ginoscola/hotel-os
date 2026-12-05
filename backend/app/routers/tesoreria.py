@@ -25,7 +25,7 @@ from fastapi import APIRouter
 from app.routers import (
     tesoreria_config, tesoreria_import, tesoreria_kpi, tesoreria_movimenti, tesoreria_report, tesoreria_scadenzario,
     tesoreria_abbinamenti, tesoreria_impegni, tesoreria_piani, tesoreria_previsione, tesoreria_scadenzario_report, tesoreria_caparre,
-    tesoreria_fatture, tesoreria_iva, tesoreria_documenti, tesoreria_fornitori, tesoreria_contanti, tesoreria_carte,
+    tesoreria_fatture, tesoreria_iva, tesoreria_documenti, tesoreria_fornitori, tesoreria_contanti, tesoreria_carte, tesoreria_carte_fornitori,
 )
 
 router = APIRouter(prefix="/tesoreria", tags=["tesoreria"])
@@ -47,3 +47,4 @@ router.include_router(tesoreria_documenti.router)
 router.include_router(tesoreria_fornitori.router)
 router.include_router(tesoreria_contanti.router)
 router.include_router(tesoreria_carte.router)
+router.include_router(tesoreria_carte_fornitori.router)

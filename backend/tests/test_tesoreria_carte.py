@@ -276,3 +276,68 @@ def test_api_errori(client):
     r = _anteprima(client, BCC)                 # nessun conto con formato 'bcc'
     assert r.status_code == 400 and "bcc" in r.json()["detail"]
     assert client.post("/tesoreria/carte/import/conferma", json={"token": "0" * 32}).status_code == 410
+
+
+# ── Attribuzione ai fornitori (passo 2) ─────────────────────────────────────────
+
+def _spesa(i, giorno, descrizione, importo, tipo="spesa"):
+    return SimpleNamespace(id=i, data_operazione=giorno, descrizione=descrizione, importo=D(importo), tipo=tipo)
+
+
+def _fc(impronta, piva, nome, giorno, *importi):
+    from app.services.tesoreria_carte_attribuzione import FatturaCandidata
+    return FatturaCandidata(impronta, piva, nome, giorno, frozenset(D(i) for i in importi))
+
+
+def test_nome_carta():
+    from app.services.tesoreria_carte_attribuzione import nome_carta
+    assert nome_carta("GOOGLE*ADS5800572242 GO CC GOOGLE.COM") == nome_carta("GOOGLE *ADS111 GO CC GOOGLE.COM")
+    assert nome_carta("FACEBK *6CCCRBVV72 FACEBOOK.COM") == nome_carta("FACEBK *W5DH59RB82 FACEBOOK.COM") \
+        == "FACEBK FACEBOOK"
+    assert nome_carta("C C MISANO ADRIAT ITA") == "CC MISANO ADRIAT ITA"
+    assert nome_carta("LIDL 1365 CATTOLICA ITA") == "LIDL CATTOLICA ITA"
+
+
+def test_attribuzione_regole():
+    from app.services.tesoreria_carte_attribuzione import attribuisci
+    g = date(2026, 3, 10)
+    fatture = [_fc("F1", "111", "Market Srl", date(2026, 3, 12), "45.20"),
+               _fc("F2", "222", "Meta Platforms", date(2026, 3, 11), "500.00"),
+               _fc("F3", "333", "Pubblicita Rossi", date(2026, 3, 11), "500.00"),
+               _fc("F4", "444", "Ferramenta Bianchi", date(2026, 3, 1), "30.00"),
+               _fc("F5", "555", "Doppio Uno", date(2026, 3, 11), "77.00"),
+               _fc("F6", "666", "Doppio Due", date(2026, 3, 12), "77.00")]
+    nomi = {"111": "Market Srl", "222": "Meta Platforms", "333": "Pubblicita Rossi", "444": "Ferramenta Bianchi",
+            "777": "OpenAI LLC"}
+    spese = [_spesa(1, g, "SUPERMERCATO 123", "45.20"),            # importo: una sola fattura nella finestra
+             _spesa(2, g, "GOOGLE*ADS99 GOOGLE.COM", "500.00"),     # tondo senza nome simile: nessuna fattura
+             _spesa(3, g, "FACEBK *X1 META PLATFORMS", "500.00"),   # tondo con nome simile: Meta
+             _spesa(4, g, "FERR BIANCHI", "30.00"),                 # fattura 9 giorni prima: fuori finestra (−3)
+             _spesa(5, g, "QUALCOSA", "77.00"),                     # due fatture di pari importo: nessuna
+             _spesa(6, g, "OPENAI LLC SAN FRANCISCO", "20.00"),     # nome del fornitore
+             _spesa(7, g, "BAR SPORT", "3.50"),                     # nome imparato: scontrino
+             _spesa(8, g, "NEGOZIO", "45.20"),                      # scelta a mano
+             _spesa(9, g, "IMPOSTA DI BOLLO", "2.00", tipo="costo")]
+    a = attribuisci(spese, fatture, nomi, {8: "444"}, {"BAR SPORT": None})
+    assert (a[1].piva, a[1].regola, a[1].fattura) == ("111", "importo", "F1")
+    assert (a[2].piva, a[2].regola) == (None, None)
+    assert (a[3].piva, a[3].regola, a[3].fattura) == ("222", "importo", "F2")
+    assert (a[4].piva, a[4].regola) == ("444", "nome_fornitore") and a[4].fattura is None
+    assert (a[5].piva, a[5].regola) == (None, None)
+    assert (a[6].piva, a[6].regola) == ("777", "nome_fornitore")
+    assert (a[7].piva, a[7].regola) == (None, "nome")
+    assert (a[8].piva, a[8].regola, a[8].fattura) == ("444", "manuale", None)   # F1 già pagata dalla spesa 1
+    assert 9 not in a
+
+
+def test_una_fattura_pagata_da_una_spesa_sola():
+    from app.services.tesoreria_carte_attribuzione import attribuisci
+    f = [_fc("F1", "111", "Lidl Italia", date(2026, 6, 2), "23.51")]
+    spese = [_spesa(1, date(2026, 6, 1), "LIDL 1 CATTOLICA", "23.51"), _spesa(2, date(2026, 6, 3), "LIDL 1 CATTOLICA", "23.51")]
+    a = attribuisci(spese, f, {"111": "Lidl Italia"}, {}, {})
+    assert a[1].fattura == "F1" and (a[2].piva, a[2].fattura) == (None, None)   # nome diverso: da assegnare
+
+
+def test_tasca_piede_pagina_tagliato():
+    e = leggi_estratto(TASCA.rstrip("\n") + " Totale Movimenti -90.40 EUR Lista Autorizzazioni NOTA: testo lungo\n")
+    assert e.righe[-1].descrizione == "SUPERMERCATO"

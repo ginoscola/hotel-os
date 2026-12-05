@@ -769,3 +769,28 @@ class TesoreriaCartaSpesa(Base):
     tipo               = Column(String(10), nullable=False)             # TIPI_RIGA_CARTA: spesa | costo | ricarica
     carta              = Column(String(60), nullable=True)              # es. '3840 SCOLA ELISA' (BCC ha più carte)
     impronta           = Column(String(64), nullable=False)
+
+
+class TesoreriaCartaSpesaFornitore(Base):
+    """Fornitore di una spesa con carta scelto a mano: `piva` = fornitore (partita IVA o codice fiscale delle sue
+    fatture), NULL = "Nessun fornitore (scontrino)": la spesa esce dalla lista da assegnare."""
+    __tablename__ = "tesoreria_carte_spese_fornitore"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    spesa_id   = Column(Integer, ForeignKey("tesoreria_carte_spese.id", ondelete="CASCADE"), nullable=False, unique=True)
+    piva       = Column(String(30), nullable=True, index=True)
+    utente_id  = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class TesoreriaCartaNome(Base):
+    """Nome in carta imparato (`nome_carta()` della descrizione, es. 'RIMINI HFB ECO RIMINI ITA' = Ikea): tutte le spese
+    con quel nome vanno al fornitore `piva`; NULL = scontrini senza fornitore (es. bar, farmacia)."""
+    __tablename__ = "tesoreria_carte_nomi"
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    nome       = Column(String(100), nullable=False, unique=True)
+    piva       = Column(String(30), nullable=True)
+    esempio    = Column(String(300), nullable=True)                     # descrizione originale di una spesa
+    utente_id  = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

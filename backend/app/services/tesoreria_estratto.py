@@ -36,7 +36,10 @@ GIORNI_SENZA_BANCA = 40     # fattura "presunta pagata" (carta, contanti) se il 
 NOMI_ABI = {"26//11": "Bonifico", "26//10": "Bonifico", "26//31": "Bonifico", "31//48": "Ri.Ba.",
             "31//22": "Addebito SEPA", "31//21": "Addebito SEPA", "13//00": "Assegno"}
 REGOLE = {"manuale": "scelto a mano", "abbinamento": "abbinato alla scadenza", "iban": "IBAN delle fatture",
-          "alias": "nome imparato", "nome": "nome", "nome_debole": "nome simile"}
+          "alias": "nome imparato", "nome": "nome", "nome_debole": "nome simile",
+          # spese degli estratti delle carte (v4.47.0)
+          "carta_manuale": "carta: scelto a mano", "carta_nome": "carta: nome imparato",
+          "carta_importo": "carta: fattura di pari importo", "carta_nome_fornitore": "carta: nome del fornitore"}
 
 
 @dataclass
