@@ -80,6 +80,9 @@ Sklum, Metro.de…).
   a colonne fisse per codice ABI (bonifici/giroconti/stipendi nome nei primi 24 car.; SDD; Ri.Ba.; esteri ORD/BEN;
   istantanei "BEN"). `descrizione` = testo completo (usato da regole e ricerca), `causale` = solo causale.
   "Rileggi i file originali" (`POST /import/riprocessa`) rilegge gli XML conservati: niente reimport.
+  Ri.Ba. senza `Nm` (file "movimenti 8081 20-10 02-11.xml", unico così): nome dalla descrizione dopo «Addebito RIBA CBI
+  attivo <rif> <gg/mm/aa>», 24 caratteri come con `Nm` (v4.49.2; corrette le 32 Ri.Ba. del 02/11/2026). Gli SDD senza
+  `Nm` restano senza nome (nella descrizione gli spazi sono compressi: le colonne non tornano) → assegnare a mano.
 - **Regole**: campo descrizione|controparte, operatore inizia|contiene, valori OR + `valori_anche` AND, segno, priorità.
   Sul nome usare `inizia` sulla **controparte** (la banca attacca la causale al nome). ⚠️ Giroconti: mai "contiene KM DI
   MARE" sulla descrizione (ogni bonifico in uscita ha "Intestazione ordinante: KM DI MARE SRL").

@@ -161,6 +161,9 @@ NOME_BONIFICO = 24          # bonifici in uscita: nome a 24 caratteri, poi la ca
 CODICI_NOME_FISSO = ("26//11", "26//10", "39//11", "34//00")   # bonifici in uscita, giroconti
 CODICI_SDD = ("31//22", "31//21")
 CODICE_RIBA = "31//48"
+NOME_RIBA = 24              # Ri.Ba.: creditore a 24 caratteri dopo riferimento e scadenza
+# Ri.Ba. senza il campo nome della banca (file "movimenti 8081 …", ottobre 2026): nome dalla descrizione
+_RE_RIBA = re.compile(r"Addebito RIBA CBI attivo \S+ (\d\d/\d\d/\d\d) (.+?)(?: Car\. avviso\b.*)?$")
 CODICI_SENZA_CONTROPARTE = ("45//15", "45//91", "45//92", "68//00")   # carte, ricariche, storni della banca
 PREFISSI_BONIFICO = ("26/", "34/", "39/", "48/")   # codici ABI dei bonifici (uscita, giroconti, stipendi, entrata)
 _RE_ESTERO = re.compile(r"(?:ORD|BEN)\.:\s*(.+?)(?:\s{2,}(.*))?$")
@@ -224,6 +227,9 @@ def controparte_e_causale(descrizione: str, nome_banca: Optional[str], causale_a
             controparte, causale = nome[:31], f"SDD {_piatto(nome[31:])}"
     elif causale_abi == CODICE_RIBA and nome:
         controparte, causale = nome[31:55], f"Ri.Ba. scadenza {nome[22:30].strip()}".strip()
+    elif causale_abi == CODICE_RIBA and _RE_RIBA.match(testa):
+        m = _RE_RIBA.match(testa)
+        controparte, causale = m.group(2)[:NOME_RIBA], f"Ri.Ba. scadenza {m.group(1)}"
 
     if controparte is None:
         # ripiego sul testo solo per i bonifici; mutuo, interessi, imposte, spese: nessuna controparte

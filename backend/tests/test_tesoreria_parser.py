@@ -212,6 +212,11 @@ USCITA_ETICHETTE = (
     ("Addebito RIBA CBI attivo 07090/2026A0000000000 30/09/26 GAMMA S.R.L. VIA ROMA 1 Car. avviso : 30/09/26",
      "07090/2026A0000000000 30/09/26 GAMMA S.R.L.            VIA ROMA 1             Car. avviso : 30/09/26",
      "31//48", "-1200", ("GAMMA S.R.L.", "Ri.Ba. scadenza 30/09/26")),
+    # Ri.Ba. senza il campo nome della banca: nome dalla descrizione, troncato a 24 come sopra
+    ("Addebito RIBA CBI attivo 05387/000000000000001 31/10/26 DELTA GELATI S.R.L. VIA FINTA, 3 RICCIONE Car. avviso : 29/10/26",
+     None, "31//48", "-363.59", ("DELTA GELATI S.R.L. VIA", "Ri.Ba. scadenza 31/10/26")),
+    ("Addebito RIBA CBI attivo 08995/000000000000002 31/10/26 EPSILON SRL", "", "31//48", "-98.35",
+     ("EPSILON SRL", "Ri.Ba. scadenza 31/10/26")),
     # bonifico istantaneo: nome e causale attaccati, resta tutto in controparte
     ("Disposizione per emolumenti intern *INSTANT DEL 23/10/2026 ORE 12:16 ID. 0000IT BEN ANNA BIANCHI",
      "*INSTANT DEL 23/10/2026 ORE 12:16 ID. 0000IT BEN ANNA BIANCHI", "39//11", "-629.07", ("ANNA BIANCHI", "")),
