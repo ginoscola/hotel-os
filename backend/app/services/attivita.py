@@ -44,6 +44,8 @@ ESTATE = (5, 6, 7, 8, 9)
 DOPO_ESTATE = (6, 7, 8, 9, 10)       # dati del mese prima, da giugno (maggio) a ottobre (settembre)
 INVERNO = (10, 11, 12, 1, 2, 3, 4, 5)
 
+_NOTA_CARTA = ("«Tesoreria → Import e saldi → Estratti conto delle carte (PDF)»: trascinare il PDF {cosa}, controllare l'anteprima e confermare (il saldo della carta si scrive da solo, niente saldo a mano). Poi «Fornitori → Spese con carta da assegnare»: assegnare le spese nuove senza fornitore. Fatta quando il PDF del mese è importato.")
+
 CATALOGO = [
     # ── Ogni giorno, in stagione ──
     Attivita("corr_welcome", "Import corrispettivi Welcome (giorno prima)", "Corrispettivi", "giornaliera",
@@ -92,8 +94,8 @@ CATALOGO = [
              nota="Servono anche alla Tesoreria per gli stipendi del 10."),
     Attivita("coperti", "Coperti Mare Mosso e scontrini Buona Onda", "USALI", "mensile", giorno=10,
              mesi=DOPO_ESTATE, parti=("MMS", "BON"), link="/usali?tab=fnb", nota="Food & Beverage → Coperti."),
-    Attivita("amex", "Estratto American Express (chiusura il 6)", "Tesoreria", "mensile", giorno=10,
-             link="/tesoreria?tab=import", nota="Import e saldi → saldo manuale = importo dovuto."),
+    Attivita("amex", "Estratto American Express (PDF, chiusura il 6)", "Tesoreria", "mensile", giorno=10,
+             link="/tesoreria?tab=import", nota=_NOTA_CARTA.format(cosa="dell'estratto conto Amex del mese")),
     Attivita("utenze", "Utenze: kWh, acqua, gas", "Statistiche Produzione", "mensile", giorno=15,
              link="/statistiche-produzione?tab=prod-occupazione", nota="Occupazione e Consumo, dati del mese prima."),
     Attivita("caparre", "Completa la coda delle caparre", "Tesoreria", "mensile", giorno=15, mesi=INVERNO,
@@ -123,9 +125,14 @@ CATALOGO = [
                   "diverse non si abbinano e il csv viene ignorato. Dove va: USALI → Conto Economico contabile → "
                   "Import, una coppia xlsx + csv per struttura: ogni import sostituisce i mesi già caricati di "
                   "quella struttura. Fatta quando nel mese c'è un import per ognuna delle quattro strutture."),
-    Attivita("tasca", "Saldo prepagata TASCA", "Tesoreria", "mensile", giorno=28, link="/tesoreria?tab=import"),
-    Attivita("bcc", "Estratto carta BCC (chiusura il 28)", "Tesoreria", "mensile", giorno=31, link="/tesoreria?tab=import",
-             nota="Import e saldi → saldo manuale = saldo attuale."),
+    Attivita("tasca", "Lista movimenti prepagata TASCA (PDF)", "Tesoreria", "mensile", giorno=28,
+             link="/tesoreria?tab=import",
+             nota="Se nel mese la prepagata è stata usata: «Tesoreria → Import e saldi → Estratti conto delle carte "
+                  "(PDF)», trascinare il PDF della lista movimenti (dall'ultimo caricato a oggi) e confermare; poi "
+                  "«Fornitori → Spese con carta da assegnare». Sempre: nella stessa pagina inserire il saldo a mano "
+                  "della prepagata (la lista movimenti non lo riporta). Fatta con il PDF o con il saldo del mese."),
+    Attivita("bcc", "Estratto carta BCC (PDF, chiusura il 28)", "Tesoreria", "mensile", giorno=31,
+             link="/tesoreria?tab=import", nota=_NOTA_CARTA.format(cosa="dell'estratto conto della Carta BCC del mese")),
     # ── Ogni anno ──
     Attivita("dati_fiscali", "Controllo annuale dei Dati fiscali {anno}", "Tesoreria", "annuale", giorno=31, mese=1,
              automatica=False, link="/admin?s=tes-fiscale",

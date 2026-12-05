@@ -83,7 +83,7 @@ per gli admin, `pages/home/RiquadroAttivita.jsx` ("N attività in ritardo · M e
   `services/attivita.py` (puro: occorrenze, finestre, stato), evidenze in `_evidenze()` di `routers/attivita.py`
   (date degli import/dati: corrispettivi per `data_documento`, `rt_chiusure`, incassi MMS/BON, snapshot Revenue per
   hotel, `created_at` degli import di banca/Produzione/Passbi/Passcom/CE contabile (per struttura)/Welcome/previsioni salvate,
-  versamenti in Cassa, saldi manuali AMEX/BCC/TASCA; dati per (anno, mese) — cedolini, coperti, utenze — contano
+  versamenti in Cassa, AMEX/BCC solo con l'estratto PDF importato (`periodo_a`; il saldo a mano non basta, v4.49.3), TASCA PDF o saldo a mano; dati per (anno, mese) — cedolini, coperti, utenze — contano
   dal 1° del mese dopo; budget e stagioni dell'anno dopo contano a dicembre dell'anno prima).
 - Finestre: giornaliera = giorno del dato (scadenza il giorno dopo, solo nei giorni di `hotel_seasons` degli hotel
   indicati), settimanale = settimana lun–dom della scadenza, mensile = il mese, annuale = l'anno. `parti` = evidenze

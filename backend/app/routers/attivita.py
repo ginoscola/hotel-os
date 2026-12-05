@@ -154,11 +154,13 @@ def _evidenze(db: Session, da: date, a: date) -> dict:
     ev["utenze"] = {"": _mese_dopo(db.query(ProdOccupazioneConsumo.anno, ProdOccupazioneConsumo.mese).filter(
         ProdOccupazioneConsumo.voce_code.like("utenze_%")).distinct())}
     for codice, conto in (("amex", "AMEX"), ("bcc", "CARTA_BCC"), ("tasca", "TASCA")):
-        # saldo inserito a mano o letto dall'estratto conto importato (la prepagata non ha saldo: fine lista)
-        ev[codice] = {"": sorted(set(_date(db.query(TesoreriaSaldo.data).join(TesoreriaConto).filter(
-            TesoreriaConto.codice == conto, tra(TesoreriaSaldo.data)))) | set(_date(
-            db.query(TesoreriaCartaImport.periodo_a).join(TesoreriaConto).filter(
-                TesoreriaConto.codice == conto, tra(TesoreriaCartaImport.periodo_a)))))}
+        # carte di credito: solo l'estratto PDF importato (il saldo a mano non porta le spese ai fornitori, v4.49.3);
+        # prepagata: anche il saldo a mano (la lista movimenti non ha il saldo; nei mesi senza spese niente PDF)
+        date_pdf = set(_date(db.query(TesoreriaCartaImport.periodo_a).join(TesoreriaConto).filter(
+            TesoreriaConto.codice == conto, tra(TesoreriaCartaImport.periodo_a))))
+        date_saldo = set(_date(db.query(TesoreriaSaldo.data).join(TesoreriaConto).filter(
+            TesoreriaConto.codice == conto, tra(TesoreriaSaldo.data)))) if codice == "tasca" else set()
+        ev[codice] = {"": sorted(date_pdf | date_saldo)}
     # annuali: il budget e le stagioni dell'anno dopo si preparano nell'anno prima
     ev["budget"] = {"": sorted({date(y - 1, 12, 1) for (y,) in db.query(BudgetEntry.season_year).filter(
         BudgetEntry.version == "v1").distinct()})}
