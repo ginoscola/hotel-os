@@ -75,6 +75,10 @@ def test_righe_fattura():
     assert righe_fattura(fatt(tipo="TD04", totale="50.00"), D("-50.00"), False)[0].dare == D("50.00")
     assert righe_fattura(fatt(tipo="TD17", totale="122.00"), D("0"), False)[0].avere == D("100.00")
     assert righe_fattura(fatt(tipo="TD20"), D("0"), False) == []
+    # fattura (TD01) con importo negativo = nota di credito in Dare
+    r = righe_fattura(fatt(totale="-2555.76"), D("-2555.76"), False)
+    assert [(x.tipo, x.dare, x.avere) for x in r] == [("nota_credito", D("2555.76"), 0)]
+    assert "importo negativo" in r[0].descrizione
 
 
 def test_estratto_per_anni_con_saldo_iniziale():
@@ -206,6 +210,17 @@ def test_rate_che_citano_la_fattura_prima_dell_apertura():
     corto = [Riga("f", date(2025, 12, 1), "fattura", "Fattura n. 112 del 01/12/2025", avere=D("50"), fattura_id=1),
              Riga("a", date(2026, 1, 5), "banca", "Bonifico – ordine 112 cliente", dare=D("30"))]
     assert fatture_pagate_dopo(corto, ap) == []
+    # fattura sbagliata di dicembre stornata a gennaio con una nota di credito: entra nell'apertura come "stornata"
+    stornata = [Riga("f", date(2025, 12, 31), "fattura", "Fattura n. 2025-VD-7560 del 31/12/2025", avere=D("2555.76"),
+                     fattura_id=1),
+                Riga("n", date(2026, 1, 31), "nota_credito", "Nota di credito n. 2026-VD-523 del 31/01/2026",
+                     dare=D("2555.76"), fattura_id=2)]
+    insieme = set()
+    assert [(f.fattura_id, d) for f, d in fatture_pagate_dopo(stornata, ap, insieme)] == [(1, D("2555.76"))]
+    assert insieme == {1}
+    aggiungi_apertura(stornata, ap, [])
+    a = next(r for r in stornata if r.tipo == "apertura")
+    assert a.avere == D("2555.76") and "stornata dopo con nota di credito" in a.descrizione
     # ...ma una rata pagata prima che esista la ft 112 del 2026 è ancora della ft 112 del 2025
     stesso[2] = Riga("a", date(2026, 1, 20), "banca", "Bonifico – saldo FT 112", dare=D("851.56"))
     assert [(f.fattura_id, d) for f, d in fatture_pagate_dopo(stesso, ap)] == [(1, D("851.56"))]

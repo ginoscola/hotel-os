@@ -242,9 +242,10 @@ def righe_fattura(f, da_pagare: Decimal, omaggio: bool) -> list:
         return [Riga(chiave, f.data_documento, "fattura",
                      f"Fattura estera {numero} (integrazione {f.tipo_documento}: al fornitore si paga l'imponibile)",
                      avere=imponibile, fattura_id=f.id)]
-    if f.nota_credito:
-        return [Riga(chiave, f.data_documento, "nota_credito", f"Nota di credito {numero}", dare=abs(f.totale),
-                     fattura_id=f.id)]
+    if f.nota_credito or f.totale < 0:
+        # anche fatture (TD01) con importo negativo: Caffè Pascucci storna così una fattura sbagliata
+        testo = f"Nota di credito {numero}" + ("" if f.nota_credito else " (emessa come fattura con importo negativo)")
+        return [Riga(chiave, f.data_documento, "nota_credito", testo, dare=abs(f.totale), fattura_id=f.id)]
     out = [Riga(chiave, f.data_documento, "fattura", f"Fattura {numero}", avere=f.totale, fattura_id=f.id)]
     dovuto = ZERO if omaggio else da_pagare
     differenza = f.totale - dovuto
@@ -348,7 +349,7 @@ def _dovuti(righe: list) -> dict:
     return {r.fattura_id: r.avere - non_dovuto[r.fattura_id] for r in righe if r.tipo == "fattura"}
 
 
-def fatture_pagate_dopo(righe: list, apertura: date) -> list:
+def fatture_pagate_dopo(righe: list, apertura: date, stornate: Optional[set] = None) -> list:
     """Fatture prima dell'apertura pagate dopo (es. dicembre 2025 pagata a gennaio 2026): un pagamento dopo l'apertura
     di pari importo, entro 180 gg dalla fattura, che non è di una fattura di pari importo dopo l'apertura. Ogni
     pagamento conta una volta sola. Le Ri.Ba. che pagano più fatture insieme non si riconoscono (MARR)."""
@@ -356,7 +357,10 @@ def fatture_pagate_dopo(righe: list, apertura: date) -> list:
     prima = [r for r in righe if r.tipo == "fattura" and r.data < apertura]
     dopo = [r for r in righe if r.tipo == "fattura" and r.data >= apertura]
     usate, out, pagamenti_usati = set(), [], set()
-    pagamenti = sorted((r for r in righe if r.tipo in TIPI_PAGAMENTO and r.data >= apertura), key=lambda r: r.data)
+    # anche le note di credito dopo l'apertura chiudono fatture di prima (fattura sbagliata di dicembre stornata a
+    # gennaio): finiscono in `stornate` (fattura_id) per la descrizione
+    pagamenti = sorted((r for r in righe if (r.tipo in TIPI_PAGAMENTO or r.tipo == "nota_credito")
+                        and r.data >= apertura), key=lambda r: r.data)
     # rate che citano il numero della fattura ('saldo ft 4/1', 'FT 4-1'): affitto Du Parc 2025 pagato in 5 bonifici;
     # numeri lunghi anche senza 'FT' ('SDD INR1571868' di ALD, che fattura ogni mese lo stesso importo)
     citanti = [(p, p.descrizione.upper()) for p in pagamenti]
@@ -388,6 +392,8 @@ def fatture_pagate_dopo(righe: list, apertura: date) -> list:
                     and 0 <= (pag.data - f.data).days <= GIORNI_FATTURA_PAGAMENTO:
                 usate.add(f.fattura_id)
                 out.append((f, dovuti[f.fattura_id]))
+                if pag.tipo == "nota_credito" and stornate is not None:
+                    stornate.add(f.fattura_id)
                 break
     return out
 
@@ -397,7 +403,8 @@ def aggiungi_apertura(righe: list, apertura: date, aperte_passcom: list) -> None
     note automatiche) ma non conta. Riga al giorno prima che azzera il saldo ricostruito, poi il **saldo di apertura**:
     scadenze ancora aperte in Passcom con documento prima dell'apertura (`aperte_passcom`: [(numero, importo)]) + fatture
     prima dell'apertura pagate dopo (`fatture_pagate_dopo`)."""
-    pagate = fatture_pagate_dopo(righe, apertura)
+    stornate = set()
+    pagate = fatture_pagate_dopo(righe, apertura, stornate)
     saldo_prima = ZERO
     for r in righe:
         if r.data < apertura:
@@ -411,7 +418,9 @@ def aggiungi_apertura(righe: list, apertura: date, aperte_passcom: list) -> None
                           dare=saldo_prima if saldo_prima > 0 else ZERO, avere=-saldo_prima if saldo_prima < 0 else ZERO,
                           prima_apertura=True))
     voci = [f"ft {n or '—'} aperta in Passcom ({formatta_euro_it(i)})" for n, i in aperte_passcom] + \
-           [f"{f.descrizione.replace('Fattura ', 'ft ')} pagata dopo ({formatta_euro_it(d)})" for f, d in pagate]
+           [f"{f.descrizione.replace('Fattura ', 'ft ')} "
+            f"{'stornata dopo con nota di credito' if f.fattura_id in stornate else 'pagata dopo'} ({formatta_euro_it(d)})"
+            for f, d in pagate]
     importo = sum((i for _, i in aperte_passcom), ZERO) + sum((d for _, d in pagate), ZERO)
     if abs(importo) > TOLLERANZA:
         righe.append(Riga(f"A:{apertura.isoformat()}", apertura, "apertura",

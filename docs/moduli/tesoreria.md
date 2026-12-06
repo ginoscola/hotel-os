@@ -265,7 +265,10 @@ Sklum, Metro.de…).
   ogni anno: la citazione vale per la fattura dopo l'apertura con lo stesso numero già emessa al giorno del pagamento,
   v4.52.1, NEST 'saldo FT 112' del 2026).
   Numero citato: corto solo dopo 'FT'/'FATT'; lungo e distintivo (≥ 6 caratteri con cifre) anche da solo (v4.53.1:
-  ALD 'SDD INR1571868', importo uguale ogni mese → il ripiego per importo non bastava). Vale anche per la modalità Check. Contanti presunti (MP01 chiusa
+  ALD 'SDD INR1571868', importo uguale ogni mese → il ripiego per importo non bastava). Vale anche per la modalità Check.
+  Anche una **nota di credito dopo l'apertura** chiude una fattura di prima di pari importo ("stornata dopo con nota di
+  credito", v4.53.2: Caffè Pascucci, fattura sbagliata del 31/12/2025 stornata il 31/01/2026). Una fattura (TD01/TD24)
+  con **importo negativo** è una nota di credito: in Dare, "emessa come fattura con importo negativo" (11 al 06/12/2026). Contanti presunti (MP01 chiusa
   in Passcom senza pagamento) solo prima dell'apertura. Flag "Considera chiuso l'anno precedente" per anno.
 - Assegnazione pagamenti: scelta a mano > abbinamento > IBAN > alias > nome (spareggio sulle parole identiche).
 - **Restituzioni a clienti** (caparre rese, conti errati, cauzioni, penali OTA: rimborsi di pagamenti anticipati, il
