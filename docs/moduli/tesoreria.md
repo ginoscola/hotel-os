@@ -240,6 +240,8 @@ Sklum, Metro.de…).
 - Fornitore = P.IVA delle fatture SDI; ricostruito da **fatture SDI + banca + Cassa** (Passcom solo come controllo).
   Fattura in Avere; pagamenti, note di credito, quote non dovute in Dare; rimborsi del fornitore in Avere solo se la
   causale lo dice. Formato Data · Descrizione · Dare · Avere · Saldo · Note; codice conto 601.xxxxx.
+- Elenco fornitori, filtri (solo frontend, `FILTRO_SALDO` in `TabFornitori.jsx`, soglia 0,01 €): Tutti · Con saldo
+  (≠ 0) · Con saldo avere (> 0, da pagare) · Con saldo dare (< 0, pagato in anticipo) · Con note.
 - **Apertura** `app_config.tesoreria_estratti_apertura` (default 2026-01-01): prima solo consultazione; saldo di apertura =
   aperte in Passcom + fatture precedenti pagate dopo (anche rate che citano il numero). Contanti presunti (MP01 chiusa
   in Passcom senza pagamento) solo prima dell'apertura. Flag "Considera chiuso l'anno precedente" per anno.

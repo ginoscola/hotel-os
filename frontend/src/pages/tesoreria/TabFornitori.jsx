@@ -24,8 +24,15 @@ const LINK = { background: 'none', border: 0, padding: 0, font: 'inherit', color
 const FILTRI = [
   { value: 'tutti', label: 'Tutti' },
   { value: 'aperti', label: 'Con saldo' },
+  { value: 'avere', label: 'Con saldo avere' },   // saldo > 0: da pagare
+  { value: 'dare', label: 'Con saldo dare' },     // saldo < 0: pagato in anticipo
   { value: 'note', label: 'Con note' },
 ]
+const FILTRO_SALDO = {
+  aperti: s => Math.abs(s) >= 0.01,
+  avere: s => s >= 0.01,
+  dare: s => s <= -0.01,
+}
 
 // ── Elenco ─────────────────────────────────────────────────────────────────────
 
@@ -106,7 +113,7 @@ function Elenco({ dati, onApri, permessi, onCambio }) {
     const t = testo.trim().toLowerCase()
     const sel = dati.fornitori.filter(f => (!t || f.nome.toLowerCase().includes(t) || f.piva.includes(t)
       || (f.codice_conto || '').includes(t))
-      && (filtro !== 'aperti' || Math.abs(f.saldo) >= 0.01) && (filtro !== 'note' || f.n_note > 0))
+      && (!FILTRO_SALDO[filtro] || FILTRO_SALDO[filtro](f.saldo)) && (filtro !== 'note' || f.n_note > 0))
     const segno = ordine.dir === 'asc' ? 1 : -1
     return [...sel].sort((a, b) => {
       const x = a[ordine.campo], y = b[ordine.campo]
