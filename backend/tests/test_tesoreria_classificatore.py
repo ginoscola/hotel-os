@@ -115,6 +115,12 @@ def test_restituzioni_a_clienti():
     assert cat("Bonifico tramite Internet Banking *LUCA VERDI restituzione penale booking.com", "-96.12") == 999
     assert cat("Bonifico a vs favore *MARIO ROSSI RESTITUZIONE STIPENDIO SETTEMBRE", "925") != 999
     assert cat("Bonifico tramite Internet Banking *FORNITORE BETA SPA saldo ft 1", "-100") != 999
+    m = _migrazione("tes031_2026_restituzioni_altre_causali")         # conti stornati e soggiorni accorciati
+    regole = [RegolaClassificazione(categoria_id=999, campo="descrizione", operatore="contiene", valori=m.VALORI,
+                                    segno="uscita", priorita=85)] + regole
+    assert cat("Bonifico *INSTANT ID. 08995IT BEN Mario RossiStorno conto per arrivo posticipato", "-226") == 999
+    assert cat("Bonifico tramite Internet Banking *Anna Verdi Rimborso per partenza antID.BON:0899", "-180") == 999
+    assert cat("Bonifico tramite Internet Banking *FORNITORE BETA SPA rimborso spese trasporto", "-40") != 999
 
 
 def test_segno_della_regola():

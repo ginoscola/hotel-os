@@ -90,7 +90,8 @@ Sklum, Metro.de…).
   Sul nome usare `inizia` sulla **controparte** (la banca attacca la causale al nome). ⚠️ Giroconti: mai "contiene KM DI
   MARE" sulla descrizione (ogni bonifico in uscita ha "Intestazione ordinante: KM DI MARE SRL").
   Categoria manuale mai toccata dal ricalcolo; categoria disattivata = sue regole ignorate; `da_classificare` protetta.
-  Categoria «Restituzioni a clienti» (tes028, v4.52.0): uscite con "RESTITU"/"RISTITU" nella descrizione, priorità 85
+  Categoria «Restituzioni a clienti» (tes028, v4.52.0): uscite con "RESTITU"/"RISTITU" e (tes031, v4.55.1) "STORNO
+  CONTO"/"PARTENZA ANT"/"ARRIVO POSTICIP" nella descrizione ("RIMBORSO" da solo no: anche fornitori), priorità 85
   (prima di tassa di soggiorno, affitti, OTA); nella previsione nel gruppo «altre» (~15.000 €/anno, prima erano tra
   i fornitori). 80 movimenti riclassificati il 06/12/2026 (26.941,67 €).
   Storni bancari nella categoria del movimento che annullano. Assicurazioni = "MANCINI ASSICURAZIONI DI MANCINI ANDREA";
