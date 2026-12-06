@@ -373,7 +373,8 @@ Sklum, Metro.de…).
   checkbox in Admin → Nomi in carta) vale quando non c'è una fattura di pari importo nella finestra. La spesa con
   scontrino non paga fatture. Nell'estratto: riga `scontrino` in Avere di pari importo, chiave `SC:` + chiave del
   pagamento (`riga_scontrino()`), collegamento certo nel Check; il pagamento non chiude fatture prima dell'apertura.
-  Pulsante «Scontrino»/«Annulla scontrino» sulla riga carta (Annulla = `false`, si aspetta la fattura anche col nome).
+  Pulsante «Scontrino»/«Annulla scontrino» sulla riga carta o contanti, solo in modalità Check (Annulla = `false`, si
+  aspetta la fattura anche col nome).
 
 ## Trappole note
 - Mai `toISOString()` per le date; campi data che salvano subito → `InputDataSalvata` (all'uscita), il backend rifiuta

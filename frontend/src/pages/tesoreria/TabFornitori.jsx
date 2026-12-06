@@ -362,8 +362,8 @@ function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContan
                 {r.spesa_id && r.collegato_con === 'carta: scelto a mano' && (
                   <Button size="sm" variant="ghost" onClick={() => onAutomatico(r)}>Automatico</Button>
                 )}
-                {(r.spesa_id && r.dare > 0) || (r.tipo === 'contanti' && r.chiave.startsWith('C:')
-                  && (r.con_scontrino || r.note.includes(NON_COLLEGATO))) ? (
+                {check && ((r.spesa_id && r.dare > 0) || (r.tipo === 'contanti' && r.chiave.startsWith('C:')
+                  && (r.con_scontrino || r.note.includes(NON_COLLEGATO)))) ? (
                     <Button size="sm" variant="ghost" onClick={() => onScontrino(r, !r.con_scontrino)}
                       title={r.con_scontrino ? 'Torna ad aspettare la fattura elettronica'
                         : 'Pagato con scontrino, nessuna fattura elettronica: una riga in Avere pareggia il pagamento'}>
@@ -576,7 +576,7 @@ function Estratto({ piva, permessi, onIndietro, onTutti }) {
         fatture precedenti pagate dopo; gli anni prima restano da consultare (in grigio) ma non contano.
         Ricostruito da fatture elettroniche e pagamenti (banca, contanti in Cassa, pagate a mano, carta), più i rimborsi
         ricevuti dal fornitore. Le fatture da pagare in contanti già chiuse in Passcom, senza uscita in Cassa, risultano
-        pagate in contanti (presunto). «Scontrino» su una spesa con carta o un'uscita di contante senza fattura (farmacia,
+        pagate in contanti (presunto). In modalità Check, «Scontrino» su una spesa con carta o un'uscita di contante senza fattura (farmacia,
         supermercato, piccoli negozi) aggiunge il documento in Avere che la pareggia. In giallo le righe con cose da verificare. «Non è suo» toglie un pagamento attribuito
         a torto; «Nota» aggiunge un appunto alla riga.
       </p>
