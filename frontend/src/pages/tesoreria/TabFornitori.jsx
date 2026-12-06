@@ -2,7 +2,7 @@
 // Cassa, pagate a mano, carta): fattura in Avere, pagamenti/note di credito/quote non dovute in Dare, saldo = debito.
 // Elenco con ricerca → estratto del fornitore per uno o più anni, con note automatiche (cose da verificare) e manuali,
 // codice conto dello studio, pagamenti da collegare (nome in banca da imparare, pagamenti ambigui), export.
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import api from '../../api/client.js'
 import { ExportMenu } from '../../components/ExportMenu.jsx'
 import { colors } from '../../styles/tokens.js'
@@ -107,11 +107,16 @@ function PagamentiDaAssegnare({ puoModificare, onCambio }) {
   )
 }
 
-function Elenco({ dati, onApri, permessi, onCambio }) {
-  const [testo, setTesto] = useState('')
-  const [filtro, setFiltro] = useState('tutti')
-  const [ordine, setOrdine] = useState({ campo: 'nome', dir: 'asc' })
-  const [aperte, setAperte] = useState({ assegnare: false, carte: false, contanti: false })
+const VISTA_INIZIALE = {
+  testo: '', filtro: 'tutti', ordine: { campo: 'nome', dir: 'asc' },
+  aperte: { assegnare: false, carte: false, contanti: false },
+}
+
+// vista (ricerca, filtro, ordinamento, sezioni aperte) tenuta da TabFornitori: tornando da un estratto con ← resta com'era
+function Elenco({ dati, onApri, permessi, onCambio, vista, setVista }) {
+  const { testo, filtro, ordine, aperte } = vista
+  const imposta = campo => valore => setVista(v => ({ ...v, [campo]: typeof valore === 'function' ? valore(v[campo]) : valore }))
+  const setTesto = imposta('testo'), setFiltro = imposta('filtro'), setOrdine = imposta('ordine'), setAperte = imposta('aperte')
   const ordina = campo => setOrdine(o => ({ campo, dir: o.campo === campo && o.dir === 'asc' ? 'desc' : 'asc' }))
   const elenco = useMemo(() => {
     const t = testo.trim().toLowerCase()
@@ -304,7 +309,7 @@ function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContan
   )
 }
 
-function Estratto({ piva, permessi, onIndietro }) {
+function Estratto({ piva, permessi, onIndietro, onTutti }) {
   const [anni, setAnni] = useState(null)        // null = quelli proposti dal server (ultimo anno)
   const [e, setE] = useState(null)
   const [errore, setErrore] = useState(null)
@@ -360,13 +365,19 @@ function Estratto({ piva, permessi, onIndietro }) {
   const automatico = r => azione(() => api.delete(r.spesa_id ? `/tesoreria/carte/spese/${r.spesa_id}/fornitore`
     : `/tesoreria/fornitori/movimenti/${r.movimento_id}`), 'Torna all\'assegnazione automatica')
 
-  if (errore) return <><Button variant="ghost" onClick={onIndietro}>← Tutti i fornitori</Button><Messaggio>{errore}</Messaggio></>
+  const navigazione = (
+    <div style={{ display: 'flex', gap: 8 }}>
+      <Button variant="ghost" onClick={onIndietro} title="Torna alla pagina di prima (ricerca e filtri come li avevi lasciati)">←</Button>
+      <Button variant="ghost" onClick={onTutti} title="Elenco completo dei fornitori, senza ricerca né filtri">Tutti i fornitori</Button>
+    </div>
+  )
+  if (errore) return <>{navigazione}<Messaggio>{errore}</Messaggio></>
   if (!e) return <Loading />
   const urlExport = `/tesoreria/fornitori/${encodeURIComponent(piva)}/estratto/export?${queryString({ anni: (anni || []).join(',') })}`
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div><Button variant="ghost" onClick={onIndietro}>← Tutti i fornitori</Button></div>
+      {navigazione}
       <Card title={e.nome} actions={<div style={{ display: 'flex', gap: 8 }}>
         {puoModificare && isAdmin() && <Button size="sm" variant="secondary" onClick={() => setContanti({})}>Pagata in contanti</Button>}
         <ExportMenu nome={`estratto_conto_${e.piva}`} url={urlExport} />
@@ -472,14 +483,24 @@ export default function TabFornitori({ permessi, pivaIniziale }) {
   const [dati, setDati] = useState(null)
   const [errore, setErrore] = useState(null)
   const [piva, setPiva] = useState(pivaIniziale || null)
+  const [vista, setVista] = useState(VISTA_INIZIALE)
+  const scroll = useRef(0)            // posizione nella pagina dell'elenco, ripresa tornando con ←
 
   const carica = useCallback(() => {
     api.get('/tesoreria/fornitori').then(r => setDati(r.data)).catch(e => setErrore(mostraErrore(e)))
   }, [])
   useEffect(() => { carica() }, [carica])
 
-  if (piva) return <Estratto piva={piva} permessi={permessi} onIndietro={() => { setPiva(null); carica() }} />
+  const apri = p => { scroll.current = window.scrollY; setPiva(p); window.scrollTo(0, 0) }
+  const torna = (azzera) => {
+    if (azzera) setVista(VISTA_INIZIALE)
+    const y = azzera ? 0 : scroll.current
+    setPiva(null)
+    carica()
+    requestAnimationFrame(() => window.scrollTo(0, y))
+  }
+  if (piva) return <Estratto piva={piva} permessi={permessi} onIndietro={() => torna(false)} onTutti={() => torna(true)} />
   if (errore) return <Messaggio>{errore}</Messaggio>
   if (!dati) return <Loading />
-  return <Elenco dati={dati} onApri={setPiva} permessi={permessi} onCambio={carica} />
+  return <Elenco dati={dati} onApri={apri} permessi={permessi} onCambio={carica} vista={vista} setVista={setVista} />
 }

@@ -242,6 +242,8 @@ Sklum, Metro.de…).
   causale lo dice. Formato Data · Descrizione · Dare · Avere · Saldo · Note; codice conto 601.xxxxx.
 - Elenco fornitori, filtri (solo frontend, `FILTRO_SALDO` in `TabFornitori.jsx`, soglia 0,01 €): Tutti · Con saldo
   (≠ 0) · Con saldo avere (> 0, da pagare) · Con saldo dare (< 0, pagato in anticipo) · Con note.
+- Estratto di un fornitore: «←» torna all'elenco com'era (ricerca, filtro, ordinamento, sezioni aperte, posizione
+  nella pagina: stato `vista` tenuto in `TabFornitori`), «Tutti i fornitori» lo riapre senza ricerca né filtri.
 - **Apertura** `app_config.tesoreria_estratti_apertura` (default 2026-01-01): prima solo consultazione; saldo di apertura =
   aperte in Passcom + fatture precedenti pagate dopo (anche rate che citano il numero). Contanti presunti (MP01 chiusa
   in Passcom senza pagamento) solo prima dell'apertura. Flag "Considera chiuso l'anno precedente" per anno.
