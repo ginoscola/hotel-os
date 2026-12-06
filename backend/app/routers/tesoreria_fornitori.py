@@ -215,6 +215,8 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
             "assegnati": assegnati, "ambigui": ambigui, "manuali": manuali, "pagate": pagate, "carta": carta,
             "note": note, "data_fotografia": sf["data_fotografia"], "contanti": contanti, "entrate": entrate_di,
             "chiusure": chiusure, "apertura": apertura, "carte": ctx["carte"],
+            # restituzioni a clienti: mai per nome, né tra i pagamenti "forse di questo fornitore"
+            "solo_certi": solo_certi,
             # addebiti Amazon senza fattura del venditore (o con più venditori possibili): {movimento_id: [candidate]}
             "amazon_liberi": amazon_liberi,
             # assegni senza beneficiario e senza fornitore: possibili pagamenti delle fatture "presunte in contanti"
@@ -363,9 +365,11 @@ def _estratto_fornitore(db: Session, piva: str, anni: Optional[str]) -> dict:
                     for m, pive in dati["ambigui"].items() if piva in pive]
     passcom = _passcom(dati, forn)
     possibili = [{"nome_banca": g["nome"], "controparte": g["controparte"], "n": len(g["movimenti"]),
+                  "movimenti": [m.id for m in g["movimenti"]],
                   "importo": euro(-sum((m.importo for m in g["movimenti"]), ZERO)),
                   "dal": min(m.data for m in g["movimenti"]), "al": max(m.data for m in g["movimenti"])}
-                 for g in possibili_pagamenti(forn, list(dati["movimenti"].values()), dati["assegnati"],
+                 for g in possibili_pagamenti(forn, [m for m in dati["movimenti"].values() if m.id not in dati["solo_certi"]],
+                                              dati["assegnati"],
                                               dati["ambigui"], dati["manuali"])]
     return {
         "piva": forn.piva, "nome": forn.nome, "codice_conto": codice, "anni_disponibili": tutto["anni_disponibili"],
@@ -733,6 +737,30 @@ def assegna_movimento(movimento_id: int, body: dict = Body(...), db: Session = D
         db.add(TesoreriaMovimentoFornitore(movimento_id=movimento_id, piva=piva, utente_id=getattr(utente, "id", None)))
     db.commit()
     return {"movimento_id": movimento_id, "piva": piva}
+
+
+@router.post("/fornitori/{piva}/non-suoi")
+def non_suoi(piva: str, body: dict = Body(...), db: Session = Depends(get_db), utente=Depends(puo_modificare)):
+    """Pagamenti proposti come "forse di questo fornitore" che non lo sono (`{movimenti: [id], categoria_id?}`): di
+    nessun fornitore (come «Non è suo»: non più proposti in nessun estratto) e, se data, con la categoria scelta a mano
+    (es. «Restituzioni a clienti» per caparre e conti resi)."""
+    from app.routers.tesoreria_movimenti import aggiorna_movimento
+    ids = list(dict.fromkeys(int(i) for i in body.get("movimenti") or []))
+    trovati = {m.id: m for m in db.query(TesoreriaMovimento).filter(TesoreriaMovimento.id.in_(ids))} if ids else {}
+    if not ids or len(trovati) != len(ids):
+        raise HTTPException(404, "Movimento non trovato")
+    if any(m.importo >= 0 for m in trovati.values()):
+        raise HTTPException(400, "Solo pagamenti (uscite)")
+    categoria_id = body.get("categoria_id")
+    if categoria_id:
+        cat = db.get(TesoreriaCategoria, categoria_id)
+        if cat is None or cat.tipo != "uscita":
+            raise HTTPException(400, "Categoria di uscita non trovata")
+    for i in ids:
+        if categoria_id:
+            aggiorna_movimento(i, {"categoria_id": categoria_id}, db, utente)
+        assegna_movimento(i, {"piva": None}, db, utente)
+    return {"piva": piva, "movimenti": ids, "categoria_id": categoria_id}
 
 
 @router.post("/fornitori/{piva}/nome-banca")

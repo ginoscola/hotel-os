@@ -214,6 +214,48 @@ function ModaleNota({ riga, piva, onChiudi, onFatto }) {
   )
 }
 
+// «Non sono suoi» sui pagamenti proposti per somiglianza di nome: di nessun fornitore e, se scelta, la categoria
+// (es. «Restituzioni a clienti» per caparre e conti resi)
+function ModaleNonSuoi({ gruppo, piva, fornitore, onChiudi, onFatto }) {
+  const [categorie, setCategorie] = useState([])
+  const [categoria, setCategoria] = useState('')
+  const [lavoro, setLavoro] = useState(false)
+  const avvisi = useAvvisi()
+  useEffect(() => {
+    api.get('/tesoreria/categorie')
+      .then(r => setCategorie(r.data.filter(c => c.tipo === 'uscita' && c.attivo !== false)))
+      .catch(e => avvisi.errore(mostraErrore(e)))
+  }, [avvisi])
+  async function salva() {
+    setLavoro(true)
+    try {
+      await api.post(`/tesoreria/fornitori/${encodeURIComponent(piva)}/non-suoi`,
+        { movimenti: gruppo.movimenti, categoria_id: categoria ? Number(categoria) : null })
+      avvisi.successo(`${gruppo.n} pagamenti tolti da ${fornitore}`)
+      onFatto()
+    } catch (e) { avvisi.errore(mostraErrore(e)); setLavoro(false) }
+  }
+  return (
+    <Modal titolo={`«${gruppo.controparte}» non è ${fornitore}`} onChiudi={onChiudi} larghezza={520}
+      footer={<>
+        <Button variant="secondary" onClick={onChiudi}>Annulla</Button>
+        <Button onClick={salva} disabled={lavoro}>Non sono suoi</Button>
+      </>}>
+      <p className="ui-text-muted" style={{ marginTop: 0 }}>
+        {formatN(gruppo.n)} pagamenti per {formatEuro(gruppo.importo)} ({formatData(gruppo.dal)}
+        {gruppo.al !== gruppo.dal ? ` – ${formatData(gruppo.al)}` : ''}): diventano di nessun fornitore e non vengono
+        più proposti in nessun estratto.
+      </p>
+      <Field label="Cosa sono? (facoltativo, cambia la categoria del movimento)">
+        <Select value={categoria} onChange={e => setCategoria(e.target.value)} style={{ width: '100%' }}>
+          <option value="">— lascia la categoria attuale —</option>
+          {categorie.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
+        </Select>
+      </Field>
+    </Modal>
+  )
+}
+
 function CodiceConto({ e, puoModificare, onFatto }) {
   const [modifica, setModifica] = useState(false)
   const [codice, setCodice] = useState(e.codice_conto || '')
@@ -348,6 +390,7 @@ function Estratto({ piva, permessi, onIndietro, onTutti }) {
   const [errore, setErrore] = useState(null)
   const [nota, setNota] = useState(null)
   const [contanti, setContanti] = useState(null)
+  const [nonSuoi, setNonSuoi] = useState(null)   // gruppo di "Pagamenti forse di questo fornitore"
   const [check, setCheck] = useState(() => {
     try { return localStorage.getItem(LS_CHECK) === '1' } catch { return false }   // preferenza non leggibile: spenta
   })
@@ -471,7 +514,8 @@ function Estratto({ piva, permessi, onIndietro, onTutti }) {
         <Card title="Pagamenti forse di questo fornitore" style={{ marginBottom: 0 }}>
           <p className="ui-text-muted" style={{ marginTop: 0 }}>
             In banca con un nome simile ma non abbastanza per collegarli da soli. Confermando il nome, HotelOS lo impara e
-            collega tutti i pagamenti con quel nome (anche i prossimi).
+            collega tutti i pagamenti con quel nome (anche i prossimi). «Non sono suoi» li toglie dalla proposta (e
+            può dire cosa sono, es. una restituzione di caparra).
           </p>
           <Table compact>
             <thead><tr><Th>Nome in banca</Th><Th num>Pagamenti</Th><Th num>Totale</Th><Th>Periodo</Th><Th></Th></tr></thead>
@@ -480,7 +524,11 @@ function Estratto({ piva, permessi, onIndietro, onTutti }) {
                 <tr key={g.nome_banca}>
                   <Td>{g.controparte}</Td><Td num>{formatN(g.n)}</Td><Td num>{formatEuro(g.importo)}</Td>
                   <Td muted>{formatData(g.dal)} – {formatData(g.al)}</Td>
-                  <Td>{puoModificare && <Button size="sm" onClick={() => imparaNome(g)}>Sono suoi</Button>}</Td>
+                  <Td style={{ whiteSpace: 'nowrap' }}>{puoModificare && <>
+                    <Button size="sm" onClick={() => imparaNome(g)}>Sono suoi</Button>
+                    <Button size="sm" variant="danger-soft" style={{ marginLeft: 4 }} onClick={() => setNonSuoi(g)}
+                      title="Non sono di questo fornitore: di nessun fornitore, con la categoria se vuoi (es. restituzione caparra)">Non sono suoi</Button>
+                  </>}</Td>
                 </tr>
               ))}
             </tbody>
@@ -534,6 +582,8 @@ function Estratto({ piva, permessi, onIndietro, onTutti }) {
       </p>
 
       {vedi && <VistaFattura id={vedi} onChiudi={() => setVedi(null)} />}
+      {nonSuoi && <ModaleNonSuoi gruppo={nonSuoi} piva={piva} fornitore={e.nome} onChiudi={() => setNonSuoi(null)}
+        onFatto={() => { setNonSuoi(null); carica() }} />}
       {nota && <ModaleNota riga={nota} piva={piva} onChiudi={() => setNota(null)} onFatto={() => { setNota(null); carica() }} />}
       {contanti && (
         <ModaleContanti cassaId={contanti.cassaId} data={contanti.data} importo={contanti.importo} collegata={!!contanti.cassaId}

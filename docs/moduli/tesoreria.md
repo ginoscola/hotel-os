@@ -275,7 +275,11 @@ Sklum, Metro.de…).
   conto caparre della contabilità qui non si usa): a un fornitore solo con prova certa — scelta a mano, abbinamento,
   IBAN delle sue fatture, nome imparato — perché allora è un soggetto con partita IVA e va in contabilità; mai per
   somiglianza del nome (`CATEGORIE_SOLO_PROVE_CERTE`, `assegna_movimenti(solo_certi=…)`: "cesare tagietti" andava su
-  CESAR S.P.A., "alessio verde" su ALES&CO). Altrimenti restano fuori dagli estratti.
+  CESAR S.P.A., "alessio verde" su ALES&CO). Altrimenti restano fuori dagli estratti e dai «Pagamenti forse di questo
+  fornitore» (`dati["solo_certi"]`).
+- «Pagamenti forse di questo fornitore» (`possibili_pagamenti()`, prima parola del nome in comune): «Sono suoi» impara
+  il nome; «Non sono suoi» (v4.55.0, `POST /fornitori/{piva}/non-suoi {movimenti, categoria_id?}`) li rende di nessun
+  fornitore (piva NULL, non più proposti ovunque) e, se scelta, dà la categoria a mano (riusa `aggiorna_movimento()`).
   Esclusi giroconti, tassa di soggiorno, F24, stipendi, mutuo (`CATEGORIE_NON_FORNITORI`). Movimento tolto a mano =
   riga in `tesoreria_movimenti_fornitore` con piva NULL (es. riaddebito Du Parc, movimento 5252).
 - **Acquisti Amazon da venditori esterni (v4.51.0–4.51.1)**: addebiti SDD di Amazon Payments ("AMZN Mktp",

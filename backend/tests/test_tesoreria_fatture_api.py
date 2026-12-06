@@ -893,3 +893,34 @@ def test_assegni_emessi_e_versati_assegnati_al_fornitore(client, Sessione):
     with Sessione() as db:          # il nome di chi versa (entrata) non diventa un nome in banca del fornitore
         from app.models.tesoreria import TesoreriaFornitoreBanca
         assert db.query(TesoreriaFornitoreBanca).count() == 0
+
+
+def test_pagamenti_possibili_che_non_sono_del_fornitore(client, Sessione):
+    """"Pagamenti forse di questo fornitore": le restituzioni a clienti non si propongono; «Non sono suoi» li toglie
+    (di nessun fornitore) e può dare la categoria. Dati sintetici."""
+    from app.models.tesoreria import TesoreriaCategoria
+    _importa(client, zip_fatture([("1", date(2026, 3, 1), fattura_xml("05555555555", "Marco Verdi", "1", "2026-03-01",
+                                                                     "100.00"))]))
+    _uscita(Sessione, date(2026, 3, 10), "-50.00", "Marco Rossi")
+    _uscita(Sessione, date(2026, 3, 11), "-60.00", "Marcolini Anna")
+    with Sessione() as db:
+        rest = db.query(TesoreriaCategoria).filter_by(codice="restituzioni_clienti").first()
+        if rest is None:
+            rest = TesoreriaCategoria(codice="restituzioni_clienti", nome="Restituzioni a clienti", tipo="uscita")
+            db.add(rest)
+            db.flush()
+        db.query(TesoreriaMovimento).filter_by(controparte="Marcolini Anna").update({"categoria_id": rest.id})
+        db.commit()
+        rest_id = rest.id
+    e = client.get("/tesoreria/fornitori/05555555555/estratto").json()
+    assert [(p["controparte"], len(p["movimenti"])) for p in e["possibili"]] == [("Marco Rossi", 1)]
+    ids = e["possibili"][0]["movimenti"]
+    assert client.post("/tesoreria/fornitori/05555555555/non-suoi", json={"movimenti": [999]}).status_code == 404
+    assert client.post("/tesoreria/fornitori/05555555555/non-suoi",
+                       json={"movimenti": ids, "categoria_id": 99999}).status_code == 400
+    r = client.post("/tesoreria/fornitori/05555555555/non-suoi", json={"movimenti": ids, "categoria_id": rest_id})
+    assert r.status_code == 200, r.text
+    assert client.get("/tesoreria/fornitori/05555555555/estratto").json()["possibili"] == []
+    with Sessione() as db:
+        m = db.get(TesoreriaMovimento, ids[0])
+        assert (m.categoria_id, m.categoria_manuale) == (rest_id, True)
