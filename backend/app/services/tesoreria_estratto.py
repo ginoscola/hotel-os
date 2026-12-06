@@ -310,7 +310,6 @@ def aggiungi_chiusure(righe: list, anni_chiusi: set) -> None:
 TIPI_PAGAMENTO = ("banca", "manuale", "contanti", "carta")
 
 
-RE_CITA_FATTURA = re.compile(r"\b(?:FT|FATT)")       # causale che cita una fattura: solo lì si cerca il numero
 
 
 def _numero(descrizione: str) -> Optional[str]:
@@ -328,10 +327,16 @@ def _re_numero(descrizione: str):
 
 @lru_cache(maxsize=10_000)
 def _regex_numero(numero: str):
+    """Numero corto ('4/1', '112'): solo dopo 'FT'/'FATT'. Numero lungo e distintivo (≥ 6 caratteri con cifre, es.
+    'INR1571868'): anche da solo, come negli addebiti SDD di ALD ('SDD INR1571868') che non scrivono 'FT'."""
     if len(numero) < 3:
         return None
     parti = [re.escape(p) for p in re.split(r"[/\-\s]+", numero) if p]
-    return re.compile(r"\b(?:FT|FATT\w*)\.?\s*(?:N\.?\s*)?" + r"\s*[/\-]\s*".join(parti) + r"(?![\w/])")
+    corpo = r"\s*[/\-]\s*".join(parti)
+    prefisso = r"(?:FT|FATT\w*)\.?\s*(?:N\.?\s*)?"
+    if len("".join(parti)) >= 6 and any(c.isdigit() for c in numero):
+        return re.compile(r"(?<![\w/])(?:" + prefisso + r")?" + corpo + r"(?![\w/])")
+    return re.compile(r"\b" + prefisso + corpo + r"(?![\w/])")
 
 
 def _dovuti(righe: list) -> dict:
@@ -352,9 +357,9 @@ def fatture_pagate_dopo(righe: list, apertura: date) -> list:
     dopo = [r for r in righe if r.tipo == "fattura" and r.data >= apertura]
     usate, out, pagamenti_usati = set(), [], set()
     pagamenti = sorted((r for r in righe if r.tipo in TIPI_PAGAMENTO and r.data >= apertura), key=lambda r: r.data)
-    # rate che citano il numero della fattura ('saldo ft 4/1', 'FT 4-1'): affitto Du Parc 2025 pagato in 5 bonifici.
-    # Si cerca solo nei pagamenti che citano una fattura: di regola nessuno, e la ricerca non si prepara nemmeno
-    citanti = [(p, p.descrizione.upper()) for p in pagamenti if RE_CITA_FATTURA.search(p.descrizione.upper())]
+    # rate che citano il numero della fattura ('saldo ft 4/1', 'FT 4-1'): affitto Du Parc 2025 pagato in 5 bonifici;
+    # numeri lunghi anche senza 'FT' ('SDD INR1571868' di ALD, che fattura ogni mese lo stesso importo)
+    citanti = [(p, p.descrizione.upper()) for p in pagamenti]
     # la numerazione riparte ogni anno: 'saldo FT 112' di aprile 2026 è della ft 112 del 2026 (NEST), non di quella
     # del 2025 con lo stesso numero. Vale la fattura dopo l'apertura con quel numero già emessa al giorno del pagamento
     numeri_dopo = defaultdict(list)
@@ -530,8 +535,7 @@ def pareggi(righe: list, certi: dict) -> dict:
         cita = _re_numero(f["riga"].descrizione)
         if cita is None:
             continue
-        mie = [p for p in pagamenti if libera(p) and RE_CITA_FATTURA.search(p["riga"].descrizione.upper())
-               and cita.search(p["riga"].descrizione.upper()) and p["data"] >= f["data"] - timedelta(GIORNI_CHECK_PRIMA)]
+        mie = [p for p in pagamenti if libera(p) and cita.search(p["riga"].descrizione.upper()) and p["data"] >= f["data"] - timedelta(GIORNI_CHECK_PRIMA)]
         if mie:
             chiudi([f] + mie, "numero")
 

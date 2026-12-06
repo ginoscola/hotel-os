@@ -263,7 +263,9 @@ Sklum, Metro.de…).
 - **Apertura** `app_config.tesoreria_estratti_apertura` (default 2026-01-01): prima solo consultazione; saldo di apertura =
   aperte in Passcom + fatture precedenti pagate dopo (anche rate che citano il numero; la numerazione riparte
   ogni anno: la citazione vale per la fattura dopo l'apertura con lo stesso numero già emessa al giorno del pagamento,
-  v4.52.1, NEST 'saldo FT 112' del 2026). Contanti presunti (MP01 chiusa
+  v4.52.1, NEST 'saldo FT 112' del 2026).
+  Numero citato: corto solo dopo 'FT'/'FATT'; lungo e distintivo (≥ 6 caratteri con cifre) anche da solo (v4.53.1:
+  ALD 'SDD INR1571868', importo uguale ogni mese → il ripiego per importo non bastava). Vale anche per la modalità Check. Contanti presunti (MP01 chiusa
   in Passcom senza pagamento) solo prima dell'apertura. Flag "Considera chiuso l'anno precedente" per anno.
 - Assegnazione pagamenti: scelta a mano > abbinamento > IBAN > alias > nome (spareggio sulle parole identiche).
 - **Restituzioni a clienti** (caparre rese, conti errati, cauzioni, penali OTA: rimborsi di pagamenti anticipati, il
