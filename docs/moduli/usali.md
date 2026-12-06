@@ -63,7 +63,7 @@ Schede di `Usali.jsx`: Conto Economico, Movimenti Attivi, Conto Economico contab
 - **KPI** (`services/usali_contabile_kpi.py`): camere da `daily_revenue` (`produzione_mensile()`); stato mese `ok` /
   `chiuso` (fuori stagione: solo costi) / `mancante` (KPI per camera `None`) / `non_applicabile` (BON). KPI per camera
   sui soli mesi `ok` (Σ/Σ), rapporti sugli importi su tutti i mesi; ADR/RevPAR con i **ricavi camere contabili**.
-  `risultato_per_mese()` è usata dalla Tesoreria (IRES).
+  `risultato_per_mese()` è usata dal Cash Flow (IRES).
 - Categorie KPI: match case-insensitive sul nome conto, regola con reparto vince sulla generica; food/beverage solo in
   Costi Operativi > F&B, commissioni solo in > Camere. Admin `?s=usali-categorie-kpi`.
 - "Acquisto Voucher per dipendenti" = conto di transito (deve azzerarsi con i voucher in busta paga), mai in personale.

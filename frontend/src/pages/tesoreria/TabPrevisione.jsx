@@ -280,7 +280,7 @@ function PannelloProva({ onProva, attiva, onTogli }) {
     <Card title="Prova: cosa succede se">
       <p className="ui-text-muted" style={{ marginBottom: 8 }}>
         Sposta le rate Du Parc, delle spese straordinarie in previsione e dei compensi, o accendi e spegni le spese straordinarie: grafico e tabella si ricalcolano, ma <strong>nulla viene salvato</strong>.
-        Se la prova ti convince, cambia la rata in Admin → Tesoreria → Piano affitti.
+        Se la prova ti convince, cambia la rata in Admin → Cash Flow → Piano affitti.
       </p>
       <div style={{ display: 'flex', gap: 32, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div>
@@ -460,7 +460,7 @@ export default function TabPrevisione({ permessi, tipoAnno = 'solare' }) {
             {' '}sul passato quelle pagate (uscite in banca segnate straordinarie e fatture collegate alle spese; {formatEuroIntero(totPagate)} nei mesi del grafico),
             {' '}sul futuro quelle previste ({totStraordinarie > 0 ? `${formatEuroIntero(totStraordinarie)} fino a fine previsione` : 'nessuna, per ora'}).
             {' '}A ogni inizio anno riparte dal saldo: la distanza è quanto pesano le straordinarie di quell'anno. 
-            Si inseriscono in Admin → Tesoreria → Spese straordinarie (solo quelle «In previsione»); quelle già pagate in passato (pagamenti segnati come straordinari e fatture collegate, con modalità e data di pagamento) non entrano nelle stime.
+            Si inseriscono in Admin → Cash Flow → Spese straordinarie (solo quelle «In previsione»); quelle già pagate in passato (pagamenti segnati come straordinari e fatture collegate, con modalità e data di pagamento) non entrano nelle stime.
           </p>
         )}
         <GraficoSaldo d={d} scenario={scenario} tipoAnno={tipoAnno} dueLinee={linee === 'due'} />

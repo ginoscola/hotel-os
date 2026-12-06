@@ -202,7 +202,7 @@ export default function TabImpegni({ permessi }) {
         {(giorniDa(dati.credito_iva_aggiornato_al) ?? Infinity) > GIORNI_CREDITO_VECCHIO && (
           <Messaggio tipo="warn">
             Credito IVA {dati.credito_iva_aggiornato_al ? `aggiornato l'ultima volta il ${formatData(dati.credito_iva_aggiornato_al)}` : 'mai aggiornato'}:
-            {' '}inserire il residuo dal gestionale in Admin → Tesoreria → Dati fiscali, altrimenti la copertura degli F24 è una stima.
+            {' '}inserire il residuo dal gestionale in Admin → Cash Flow → Dati fiscali, altrimenti la copertura degli F24 è una stima.
           </Messaggio>
         )}
 

@@ -1,4 +1,5 @@
 <!-- DIARIO STORICO della Tesoreria (28/10–04/12/2026), testo integrale com'era in tesoreria.md fino al 05/12/2026. Il riferimento attuale (regole valide oggi) è tesoreria.md: questo file si legge solo per sapere perché si è deciso qualcosa o com'era prima. Dove dice "questa sezione" si intende questo file. -->
+<!-- Dal 06/12/2026 il modulo si chiama "Cash Flow" (codice e route restano `tesoreria`): qui il vecchio nome "Tesoreria" è lasciato com'era. -->
 
 ## Modulo Tesoreria (in sviluppo — progetto a più fasi e più sessioni)
 Flusso di cassa di KM di Mare S.r.l.: posizione di cassa di oggi, consuntivo (dove sono andati i

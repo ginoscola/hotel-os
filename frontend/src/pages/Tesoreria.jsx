@@ -66,7 +66,7 @@ export default function Tesoreria() {
 
   return (
     <div>
-      <PageHeader title="Tesoreria" subtitle="KM di Mare S.r.l. — flusso di cassa">
+      <PageHeader title="Cash Flow" subtitle="KM di Mare S.r.l. — flusso di cassa">
         <SegmentedControl options={OPZIONI_TIPO_ANNO} value={tipoAnno} onChange={cambiaTipoAnno} />
       </PageHeader>
       <Tabs tabs={TABS} value={tab} onChange={cambiaTab} />

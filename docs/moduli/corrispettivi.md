@@ -50,7 +50,7 @@ Registro fiscale di scontrini e fatture, chiusure RT, cassa contante, analisi ri
 - **Per competenza**: Riepilogo Fatturati (default, export `?competenza=true`, `acconti.verso_anni_successivi/
   da_anni_precedenti`), USALI CE (`_ricavi_ristorante`, `_somma_penali_corrispettivi`), F&B (`_carica_corrispettivi`).
 - **Per data documento**: giornalieri, Controllo RT e `report_fatturati()` chiamato dall'interno (IVA, KPI e previsione
-  Tesoreria, WAVE, Analisi Ricavi). `report_fatturati` testa `competenza is True` (nelle chiamate interne il default è
+  Cash Flow, WAVE, Analisi Ricavi). `report_fatturati` testa `competenza is True` (nelle chiamate interne il default è
   un oggetto `Query`).
 
 ## Tabelle
@@ -108,8 +108,8 @@ chiamante lo passi sempre.
   negativa**, non un versamento). Negativi su versamento/saldo iniziale → 400 (`_parse_body()`); il form normalizza.
 - `GET /cassa/riepilogo?anno=` → `riepilogo_cassa()`: contante incassato = `report_tipo_incasso()['Contante']` (non
   riaggregato). Il contante include la TS pagata in contanti.
-- Le uscite di contante possono essere collegate a fornitori/fatture dalla Tesoreria (`tesoreria_contanti`, FK
-  CASCADE); card "Uscite di contante ai fornitori" (solo admin). Funzioni lette dalla Tesoreria: `riepilogo_cassa()`.
+- Le uscite di contante possono essere collegate a fornitori/fatture dal Cash Flow (`tesoreria_contanti`, FK
+  CASCADE); card "Uscite di contante ai fornitori" (solo admin). Funzioni lette dal Cash Flow: `riepilogo_cassa()`.
 
 ## Chiusure RT e CORRISP.xml
 - **Totale trasmesso** = Σ (`ImportoParziale` − `TotaleAmmontareAnnulli` + imposta ricalcolata sul netto) per le

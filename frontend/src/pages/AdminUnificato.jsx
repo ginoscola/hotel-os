@@ -92,7 +92,7 @@ const SEZIONI = [
     ],
   },
   {
-    gruppo: 'Tesoreria',
+    gruppo: 'Cash Flow',
     voci: [
       { id: 'tes-conti',     label: 'Conti e fidi' },
       { id: 'tes-categorie', label: 'Categorie' },

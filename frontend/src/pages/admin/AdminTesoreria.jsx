@@ -565,7 +565,7 @@ export function AdminTesoreriaInterventi() {
         può restare qui come promemoria. Con «Fatture e pagamenti» colleghi le fatture (dello scadenzario o appena arrivate allo SDI)
         e i pagamenti in banca (acconti, saldi): la stima si riduce partendo dalla prima rata; quando fatture e pagamenti coprono
         la stima e le fatture sono pagate, la spesa diventa «Pagato». Anche i lavori già fatti si raccolgono qui, per anno alberghiero
-        (un lavoro dell'inverno 2026/27 è del 2027): colleghi le fatture, anche già pagate, da Tesoreria → Fatture o da «Fatture e pagamenti»,
+        (un lavoro dell'inverno 2026/27 è del 2027): colleghi le fatture, anche già pagate, da Cash Flow → Fatture o da «Fatture e pagamenti»,
         con come e quando sono state pagate. Così hai il costo finale del lavoro e le spese escono dalle stime degli anni dopo.
       </p>
       {visibili.length === 0 ? <StatoVuoto>Nessuna spesa straordinaria{annoFiltro !== 'tutti' ? ' in questo anno' : ''}</StatoVuoto> : (
@@ -1027,7 +1027,7 @@ export function AdminTesoreriaNomiCarta() {
     <Card title={`Nomi in carta (${dati.nomi.length})`}>
       <p className="ui-text-muted" style={{ marginBottom: 8 }}>
         Il nome con cui un negozio compare negli estratti delle carte, senza numeri e codici, e il fornitore a cui vanno
-        tutte le sue spese, anche quelle dei prossimi estratti. Si aggiungono da Tesoreria → Fornitori → «Spese con carta
+        tutte le sue spese, anche quelle dei prossimi estratti. Si aggiungono da Cash Flow → Fornitori → «Spese con carta
         da assegnare» con «Assegna e ricorda il nome».
       </p>
       {dati.nomi.length === 0 ? <StatoVuoto>Nessun nome imparato.</StatoVuoto> : (

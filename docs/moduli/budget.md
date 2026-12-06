@@ -96,7 +96,7 @@ gg, `GET /{anno}/export`). Griglia: dalla prima apertura all'ultima chiusura deg
 consuntivo delle chiuse, altrimenti budget (niente pickup: nessuna prenotazione). `GET /budget/gruppo/{anno}/
 confronto` espone `ristoranti`: la scheda Gruppo li somma ai ricavi, KPI camere solo hotel. La Home usa
 `_confronto_gruppo_dati()`, che resta solo hotel. Le versioni non si clonano come per gli hotel: una versione
-nuova si riempie a mano o da anno precedente. Tesoreria Fase 3: leggere gli incassi da qui.
+nuova si riempie a mano o da anno precedente. Cash Flow Fase 3: leggere gli incassi da qui.
 **Confronto e Proiezione anche per i ristoranti** (v4.7.0): MMS/BON nel selettore delle due schede (non in
 Inserimento: passandoci con un ristorante selezionato si torna su DPH), `pages/budget/VisteRistorante.jsx` sui
 dati di `GET /budget-ristoranti/{anno}` (`fonte` per settimana, `trend` con soglia 5%, `settimane_chiuse/totali`).

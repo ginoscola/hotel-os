@@ -1,7 +1,7 @@
 <!-- Spostato da CLAUDE.md il 07/11/2026, testo invariato: dove si legge "questa sezione" o "in CLAUDE.md" si intende questo file. Le regole generali restano in CLAUDE.md. -->
 
 ## Architettura modulare
-Moduli: `revenue` (/dashboard/gruppo), `produzione` (/statistiche-produzione — Statistiche Produzione, vedi sezione dedicata), `budget` (/budget), `usali` (/usali — Conto Economico, Movimenti Attivi, CE contabile, Food & Beverage, vedi sezioni dedicate), `dipendenti` (/dipendenti), `corrispettivi` (/corrispettivi), `forecast` (/forecast), `tesoreria` (/tesoreria — flusso di cassa, vedi sezione Modulo Tesoreria; endpoint con permessi per modulo di `app/permessi.py`).
+Moduli: `revenue` (/dashboard/gruppo), `produzione` (/statistiche-produzione — Statistiche Produzione, vedi sezione dedicata), `budget` (/budget), `usali` (/usali — Conto Economico, Movimenti Attivi, CE contabile, Food & Beverage, vedi sezioni dedicate), `dipendenti` (/dipendenti), `corrispettivi` (/corrispettivi), `forecast` (/forecast), `tesoreria` (/tesoreria — flusso di cassa, vedi sezione Modulo Cash Flow; endpoint con permessi per modulo di `app/permessi.py`).
 Tabelle: `modules` (code PK, name, icon, route, ordine, attivo, colore), `module_permissions` (module_code, ruolo, puo_vedere, puo_modificare, puo_importare).
 NavBar L1: tab moduli da `GET /modules/`; L2: sotto-nav del modulo attivo.
 Su schermi ≤ 768 px (cellulare, v4.32.0) L1 mostra solo logo e pulsante ☰, che apre un menu a tendina con moduli, Admin e
@@ -17,7 +17,7 @@ Permessi: al login → `localStorage['moduli_permessi']`; ProtectedRoute verific
 modulo)` è l'unica implementazione delle regole (admin sempre tutto; modulo disattivato = niente per
 i non admin; ruolo da `module_permissions`; override per utente solo su `puo_vedere`), usata sia da
 `lista_moduli()` (NavBar) sia dalla dipendenza `richiedi_permesso(code, 'vedere'|'modificare'|
-'importare')` → 403. Modificare/importare richiedono anche vedere. Oggi la usa solo Tesoreria; gli
+'importare')` → 403. Modificare/importare richiedono anche vedere. Oggi la usa solo Cash Flow; gli
 altri moduli restano su `richiedi_admin`/`richiedi_utente_attivo`.
 **Aggiungere modulo**: riga in `modules` → righe `module_permissions` → pagina JSX → `<Route moduleCode="">` in App.jsx. Appare automaticamente in NavBar (tab L1 + link).
 ⚠️ **Ma il tab NON risulta evidenziato come attivo se la sua route non è aggiunta anche in
@@ -66,7 +66,7 @@ inesistente e non aveva mai funzionato.
 **USALI**: `usali-kpi` (range KPI), `usali-cc` (mappatura costi lavoro), `usali-movimenti` (righe Movimenti Attivi per struttura), `usali-fnb` (reparti cedolini → punto vendita della scheda Food & Beverage)
 **Budget**: `budget-previsione` (AdminBudgetPrevisione — correttivi e parametri della proiezione fine stagione)
 **Statistiche Produzione**: `prod-categorie` (ProdCategorie), `prod-mapping` (ProdMappingDettagli — mapping testo Welcome→categoria)
-**Tesoreria**: `tes-conti`, `tes-categorie`, `tes-regole`, `tes-soglie`, `tes-affitti` (rate in data e %), `tes-interventi`, `tes-advertising` (advertising con carta e fornitori pagati con carta), `tes-ricorrenti`, `tes-mutuo`, `tes-fiscale`, `tes-previsione` (crescita uscite e scenari) (tutti in `pages/admin/AdminTesoreria.jsx`)
+**Cash Flow**: `tes-conti`, `tes-categorie`, `tes-regole`, `tes-soglie`, `tes-affitti` (rate in data e %), `tes-interventi`, `tes-advertising` (advertising con carta e fornitori pagati con carta), `tes-ricorrenti`, `tes-mutuo`, `tes-fiscale`, `tes-previsione` (crescita uscite e scenari) (tutti in `pages/admin/AdminTesoreria.jsx`)
 Stagioni: `GET /hotels/{code}/seasons/{year}`, `POST /hotels/{code}/seasons` (upsert).
 Dati test: flag `is_test`; `GET|DELETE /admin/test-stats|test-data`, `GET|DELETE /dipendenti/admin/test-stats|test-data`.
 
@@ -92,7 +92,7 @@ dati via API invece di usare l'interfaccia da un "PC virtuale" (lento e costoso 
   abbia l'utente. **Mai valida sugli endpoint admin** (`richiedi_admin` la rifiuta) e non si può creare per un
   utente admin. Quindi anche i dati esposti solo da endpoint admin (es. costo del lavoro in Home) restano fuori.
 - Endpoint (admin): `GET|POST /admin/chiavi-api`, `POST /admin/chiavi-api/{id}/revoca` (non si riattiva).
-- Utente in uso: `agente-ai` (viewer, password casuale mai usata, override Tesoreria = vede; Dipendenti
+- Utente in uso: `agente-ai` (viewer, password casuale mai usata, override Cash Flow = vede; Dipendenti
   visibile come per tutti i viewer: scelta dell'utente, 27/11/2026, la usa il bot contabile). Una sola chiave
   condivisa dagli agenti Grok; la chiave la usa solo il titolare.
 - Per l'agente: indirizzo pubblico `VITE_API_URL`, elenco endpoint in `/openapi.json`.

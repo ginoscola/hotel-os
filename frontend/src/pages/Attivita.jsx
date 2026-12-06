@@ -145,7 +145,7 @@ export default function Attivita() {
         <KpiTile label="Da fare" value={r.da_fare} />
         <KpiTile label="Fatte" value={r.fatta} colore={colors.success} />
         {imp.totale > 0 && (
-          <KpiTile label="Impegni Tesoreria del mese" value={imp.da_pagare}
+          <KpiTile label="Impegni Cash Flow del mese" value={imp.da_pagare}
             sub={`da pagare su ${imp.totale}${imp.scaduti ? ` · ${imp.scaduti} scaduti` : ''}`}
             colore={imp.scaduti ? colors.danger : undefined} />
         )}
@@ -173,7 +173,7 @@ export default function Attivita() {
 
       {imp.totale > 0 && (
         <p className="ui-text-muted">
-          Le scadenze fiscali, gli affitti e il mutuo restano in <Link to="/tesoreria">Tesoreria → Impegni</Link>.
+          Le scadenze fiscali, gli affitti e il mutuo restano in <Link to="/tesoreria">Cash Flow → Impegni</Link>.
         </p>
       )}
     </div>

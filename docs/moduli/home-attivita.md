@@ -74,11 +74,11 @@ Pagina `/attivita` (`pages/Attivita.jsx`, **solo admin**, come la Home non è un
 `rilevaModuloAttivo()` → `'home'`): cosa caricare o aggiornare, per settimana del mese (`NavMese`, apre sul mese
 **in corso** — eccezione voluta alla regola "mese precedente": è una lista di cose da fare), riquadro "In ritardo"
 (tutte le scadenze non fatte dalla data di partenza a oggi, vedi sotto; "Segna tutti come fatti" per ripulire), casella "Nascondi le fatte"
-(`localStorage('attivita_nascondi_fatte')`, solo a schermo: il PDF le mostra sempre con la spunta), impegni di Tesoreria del mese solo come
-conteggio (il calendario fiscale resta in Tesoreria → Impegni), **PDF** del mese con caselle da spuntare. In Home,
+(`localStorage('attivita_nascondi_fatte')`, solo a schermo: il PDF le mostra sempre con la spunta), impegni di Cash Flow del mese solo come
+conteggio (il calendario fiscale resta in Cash Flow → Impegni), **PDF** del mese con caselle da spuntare. In Home,
 per gli admin, `pages/home/RiquadroAttivita.jsx` ("N attività in ritardo · M entro 7 giorni") e, sotto, dalla v4.42.0
   "Documenti fiscali caricati: N da verificare · M da confermare" (`GET /tesoreria/documenti-fiscali/riepilogo`, permesso
-  vedere Tesoreria; link a `/tesoreria?tab=documenti`).
+  vedere Cash Flow; link a `/tesoreria?tab=documenti`).
 - **Stato ricavato dagli import**, nessuna spunta per la maggior parte delle voci: catalogo `CATALOGO` in
   `services/attivita.py` (puro: occorrenze, finestre, stato), evidenze in `_evidenze()` di `routers/attivita.py`
   (date degli import/dati: corrispettivi per `data_documento`, `rt_chiusure`, incassi MMS/BON, snapshot Revenue per
@@ -93,9 +93,9 @@ per gli admin, `pages/home/RiquadroAttivita.jsx` ("N attività in ritardo · M e
   dove cercare nel cassetto fiscale e con quali anni (v4.23.1); nel PDF la nota è stampata sotto le voci a mano.
 - **«Vai» porta alla scheda giusta** (v4.33.0): i `link` del catalogo hanno `?tab=<id scheda>` (es. `/tesoreria?tab=import`),
   letto da `hooks/useSchedaDaUrl.js` (`schedaRichiesta()` per lo stato iniziale + `useSchedaDaUrl()` che poi toglie il
-  parametro) in Tesoreria, Corrispettivi, Statistiche Produzione, USALI, Forecast e Dipendenti. Scheda inesistente o
+  parametro) in Cash Flow, Corrispettivi, Statistiche Produzione, USALI, Forecast e Dipendenti. Scheda inesistente o
   non visibile per il ruolo → la pagina apre l'ultima usata. Nuova pagina a schede raggiungibile da un'attività: stesso hook.
-- Dati fiscali della Tesoreria: `credito_iva` (v4.36.0, mensile, il 20, **automatica**: fatta se nel mese i crediti IVA
+- Dati fiscali del Cash Flow: `credito_iva` (v4.36.0, mensile, il 20, **automatica**: fatta se nel mese i crediti IVA
   sono stati salvati in Dati fiscali, date in `credito_iva_aggiornamenti`; residuo preso dal gestionale, fonte ancora
   da definire con l'utente) e `dati_fiscali` (annuale, 31/1: tributi fissi, orizzonte, crediti esauriti), con
   dichiarazione IVA, Redditi e TARI già presenti. L'import delle quietanze F24 è stato valutato e scartato
@@ -117,4 +117,4 @@ per gli admin, `pages/home/RiquadroAttivita.jsx` ("N attività in ritardo · M e
   usano lista, `/riepilogo` (Home) e PDF ("In ritardo dai mesi prima").
 - ⚠️ **Nuovo import o dato ricorrente in un modulo → aggiungerlo a `CATALOGO` e, se verificabile, a `_evidenze()`**,
   altrimenti lo scadenziario non lo conosce. Al primo avvio (04/11/2026) ottobre risultava pieno di ritardi perché
-  la Tesoreria è partita il 28/10: normale, si ripuliscono con "Segna tutti come fatti".
+  il Cash Flow è partito il 28/10: normale, si ripuliscono con "Segna tutti come fatti".

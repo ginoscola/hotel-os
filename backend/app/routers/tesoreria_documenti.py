@@ -135,7 +135,7 @@ def proposta(db: Session, doc: TesoreriaDocumentoFiscale, parametri: dict, oggi:
                                                 TesoreriaImpegno.fonte == "avviso",
                                                 TesoreriaImpegno.base_stima == f"Avviso n. {v['numero']}").count()
         if gia:
-            return solo("Avviso già caricato in Tesoreria → Impegni: solo archivio.")
+            return solo("Avviso già caricato in Cash Flow → Impegni: solo archivio.")
         return {"righe": [{"campo": f"TARI {doc.anno_imposta} {v['fase']} rata {r['numero'].lower()}",
                            "prima": "stima", "dopo": f"{_euro(r['importo'])} entro il "
                                                      f"{formatta_data_it(date.fromisoformat(r['scadenza']))}"}

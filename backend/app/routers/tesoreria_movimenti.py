@@ -158,7 +158,7 @@ def export_movimenti(
     ]
     periodo = f" dal {cella_data(data_da)}" if data_da else ""
     periodo += f" al {cella_data(data_a)}" if data_a else ""
-    return _risposta_tabella(formato, "tesoreria_movimenti", f"Tesoreria — movimenti{periodo}",
+    return _risposta_tabella(formato, "tesoreria_movimenti", f"Cash Flow — movimenti{periodo}",
                              intestazioni, dati, LARGHEZZE_PDF, COLONNE_NUMERICHE_PDF)
 
 

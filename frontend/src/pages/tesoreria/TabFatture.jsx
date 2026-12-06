@@ -104,7 +104,7 @@ function ModaleAssegna({ ids, onChiudi, onFatto }) {
           )}
           <p className="ui-text-muted" style={{ margin: 0 }}>
             Modalità e data di pagamento vengono proposte dalla fattura (o dal pagamento trovato in banca): si correggono in Admin →
-            Tesoreria → Spese straordinarie → «Fatture e pagamenti». Una fattura già in un'altra spesa viene spostata; le autofatture non si assegnano.
+            Cash Flow → Spese straordinarie → «Fatture e pagamenti». Una fattura già in un'altra spesa viene spostata; le autofatture non si assegnano.
           </p>
         </div>
       )}

@@ -1,5 +1,6 @@
 <!-- STORICO di corrispettivi (testo integrale fino al 05/12/2026, con storie dei bug e prove). Il riferimento attuale è corrispettivi.md: leggere questo file solo per sapere perché si è deciso qualcosa. -->
 <!-- Spostato da CLAUDE.md il 07/11/2026, testo invariato: dove si legge "questa sezione" o "in CLAUDE.md" si intende questo file. Le regole generali restano in CLAUDE.md. -->
+<!-- Dal 06/12/2026 il modulo Tesoreria si chiama "Cash Flow" (codice e route restano `tesoreria`): qui il vecchio nome è lasciato com'era. -->
 
 ## Modulo Corrispettivi
 

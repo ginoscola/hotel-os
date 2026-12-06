@@ -5,7 +5,7 @@ WAVE = Weekly Achieved Value vs Excellence: fatturato del periodo ÷ miglior fat
 periodo (netto IVA, senza tassa di soggiorno), KPI sempre sui totali. Specifica completa: `prompt_hotelos_wave.md`
 nella root (**fuori da git**, verrà cancellata a lavoro finito: le decisioni vanno scritte qui). Storico 2022–2025:
 `uploads/wave/Storico_fatturato_WAVE_2022-2025.xlsx` (foglio Storico, colonna H). Stesse regole di lavoro della
-Tesoreria: una fase per volta, ok esplicito prima del codice, chiedere nei dubbi.
+Cash Flow: una fase per volta, ok esplicito prima del codice, chiedere nei dubbi.
 Fasi: 1 storico + riferimento · 2 Dashboard Hotel · 3 Gruppo + Home · 4 ritmo di stagione.
 **Stato**: ✅ Fase 1 (v4.8.0), ✅ Fase 2 (v4.9.0), 31/10/2026. Fase 3 (Gruppo + Home) solo con ok dell'utente.
 

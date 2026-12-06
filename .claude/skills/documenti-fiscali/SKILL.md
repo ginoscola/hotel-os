@@ -1,11 +1,11 @@
 ---
 name: documenti-fiscali
-description: Elabora i documenti fiscali "da verificare" di HotelOS (Tesoreria → Documenti fiscali) che il lettore automatico non ha riconosciuto o non ha letto con certezza — dichiarazioni IVA, Redditi SC, IRAP, avvisi TARI, scansioni. Usare quando l'utente scrive /documenti-fiscali o chiede di elaborare documenti fiscali caricati in HotelOS.
+description: Elabora i documenti fiscali "da verificare" di HotelOS (Cash Flow → Documenti fiscali) che il lettore automatico non ha riconosciuto o non ha letto con certezza — dichiarazioni IVA, Redditi SC, IRAP, avvisi TARI, scansioni. Usare quando l'utente scrive /documenti-fiscali o chiede di elaborare documenti fiscali caricati in HotelOS.
 ---
 
-# Documenti fiscali da verificare (Tesoreria HotelOS)
+# Documenti fiscali da verificare (Cash Flow HotelOS)
 
-I PDF si caricano in HotelOS (Tesoreria → Documenti fiscali). Il backend legge da solo dichiarazioni IVA, Redditi SC,
+I PDF si caricano in HotelOS (Cash Flow → Documenti fiscali). Il backend legge da solo dichiarazioni IVA, Redditi SC,
 IRAP e avvisi TARI quando sono PDF con testo nel formato atteso. Tutto il resto resta in stato **`da_verificare`**:
 qui lo legge Claude. Regola fissa: **Claude non inserisce mai dati fiscali direttamente**. Scrive la lettura sul
 documento, che passa a "da confermare", e la **conferma la fa l'utente in HotelOS**, che vede prima/dopo di ogni valore.
@@ -80,7 +80,7 @@ db.commit(); db.close()
 EOF
 ```
 
-Il documento passa a «Da confermare» con la nota «Letto da Claude». Poi dire all'utente: **Tesoreria → Documenti
+Il documento passa a «Da confermare» con la nota «Letto da Claude». Poi dire all'utente: **Cash Flow → Documenti
 fiscali → controllare la colonna «Cosa succede» → Conferma**. La conferma inserisce i dati, ricalcola il calendario
 fiscale, spunta l'attività dello scadenziario e archivia il PDF. Non chiamare `conferma_documento()` da qui.
 

@@ -51,7 +51,7 @@ def _conto_da_iban(db: Session, iban: str) -> TesoreriaConto:
     conto = db.query(TesoreriaConto).filter(TesoreriaConto.iban == iban).first()
     if conto is None:
         raise HTTPException(
-            400, f"Nessun conto con IBAN {iban}: impostarlo in Admin → Tesoreria → Conti prima dell'import"
+            400, f"Nessun conto con IBAN {iban}: impostarlo in Admin → Cash Flow → Conti prima dell'import"
         )
     if not conto.ha_import:
         raise HTTPException(400, f"Il conto {conto.nome} non è impostato per l'import degli estratti conto")

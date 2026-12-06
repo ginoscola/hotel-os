@@ -68,7 +68,7 @@ def put_soglie(body: dict = Body(...), db: Session = Depends(get_db), _=Depends(
     soglie = {**leggi_soglie(db), **nuove}
     riga = db.query(AppConfig).filter(AppConfig.key == CHIAVE_SOGLIE).first()
     if riga is None:
-        riga = AppConfig(key=CHIAVE_SOGLIE, description="Tesoreria: soglie in giorni degli avvisi di freschezza")
+        riga = AppConfig(key=CHIAVE_SOGLIE, description="Cash Flow: soglie in giorni degli avvisi di freschezza")
         db.add(riga)
     riga.value = json.dumps(soglie)
     db.commit()
@@ -438,6 +438,6 @@ def export_consuntivo(data_da: date, data_a: date, conto_id: Optional[int] = Non
                       imp(m["netto_operativo_ap"]), imp(m["netto_operativo"] - m["netto_operativo_ap"])])
 
     conto = c["conti"][0]["nome"] if conto_id and c["conti"] else "tutti i conti"
-    titolo = f"Tesoreria — consuntivo dal {cella_data(data_da)} al {cella_data(data_a)} ({conto})"
+    titolo = f"Cash Flow — consuntivo dal {cella_data(data_da)} al {cella_data(data_a)} ({conto})"
     return _risposta_tabella(formato, f"tesoreria_consuntivo_{data_da.isoformat()}_{data_a.isoformat()}",
                              titolo, intestazioni, righe, [30, 9, 12, 12, 12, 13, 12], (1, 2, 3, 4, 5, 6))

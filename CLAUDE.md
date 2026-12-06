@@ -60,13 +60,13 @@ Ruoli `admin` / `viewer`. JWT HS256 (PyJWT), 8h, token in `localStorage('auth_to
 `backend/.env` (≥ 32 caratteri, non quella di esempio). L'app è pubblica: l'utente `admin` di installazione è
 **disattivato** (mai riattivarlo senza cambiare la password; gli admin sono nominativi).
 - Lettura `richiedi_utente_attivo`; scrittura (upload, budget, admin/*) `richiedi_admin`; login senza auth (5/15min per IP).
-- Permessi per modulo: `richiedi_permesso(code, 'vedere'|'modificare'|'importare')` (`app/permessi.py`, oggi Tesoreria).
+- Permessi per modulo: `richiedi_permesso(code, 'vedere'|'modificare'|'importare')` (`app/permessi.py`, oggi Cash Flow).
 - Agenti AI: header `X-API-Key`, sempre sola lettura, mai valida su `richiedi_admin` (`admin-moduli.md`).
 - `api/client.js` allega il Bearer, 401 → `/login?sessione_scaduta=1`.
 
 ## Moduli (dettagli in `admin-moduli.md`)
 `revenue` (/dashboard/gruppo), `produzione` (/statistiche-produzione), `budget`, `usali`, `dipendenti`,
-`corrispettivi`, `forecast`, `tesoreria`. Home (`/home`) e Attività (`/attivita`) non sono moduli.
+`corrispettivi`, `forecast`, `tesoreria` (nome visibile "Cash Flow"). Home (`/home`) e Attività (`/attivita`) non sono moduli.
 **Nuovo modulo**: riga in `modules` + `module_permissions` → pagina JSX → `lazyConRicarica()` e `<Route moduleCode="">`
 in App.jsx → **prefisso in `rilevaModuloAttivo()` e caso in `getSubnav()` di `NavBar.jsx`** (a mano).
 Admin: `/admin` → `AdminUnificato.jsx`, sezioni `?s=`; un nuovo gruppo in `SEZIONI` eredita sidebar e persistenza.
@@ -90,7 +90,7 @@ cd frontend && npm run build                                     # dopo modifich
   Schema da `create_all()`: ogni indice/vincolo di una migrazione va dichiarato anche nel modello. La fixture `client`
   sovrascrive anche `richiedi_admin`/`richiedi_utente_attivo` (`lambda: SimpleNamespace(id=None)`).
   **Mai dati reali nei test che cancellano** (valori sintetici).
-- Cartelle `uploads/` scritte dal backend (utente `hotelos`) richiedono ACL (vedi USALI e Tesoreria).
+- Cartelle `uploads/` scritte dal backend (utente `hotelos`) richiedono ACL (vedi USALI e Cash Flow).
 
 ## Localizzazione
 `MESI_IT`, `GIORNI_IT`, `formatta_data_it()`, `formatta_euro_it()` solo in `utils/locale_it.py`, mai ridefiniti.
@@ -137,7 +137,7 @@ Aggiornare il catalogo quando si aggiunge un componente. Prima di costruire un e
 ---
 
 ## Indice dei moduli (`docs/moduli/`)
-Tesoreria, Corrispettivi, Forecast, USALI e Produzione hanno anche `<modulo>-diario.md` (storia integrale: bug, prove,
+Cash Flow, Corrispettivi, Forecast, USALI e Produzione hanno anche `<modulo>-diario.md` (storia integrale: bug, prove,
 scelte scartate): aprirlo solo se serve il perché di una regola.
 | File | Contenuto | Da sapere subito |
 |---|---|---|
@@ -153,5 +153,5 @@ scelte scartate): aprirlo solo se serve il perché di una regola.
 | `produzione.md` | Statistiche Produzione, pasti, ricavi camere, occupazione | dedup su `oid_welcome`; cambio mapping → "Ricalcola categorie" |
 | `usali.md` | Conto Economico, CE contabile, F&B, Movimenti Attivi | MMS accorpato su DPH; importi `Numeric(14,4)`; costo lavoro dai cedolini |
 | `backup.md` | Backup notturno (systemd, Raspberry, GitHub) | backup come `gino`, backend come `hotelos` (ACL) |
-| `tesoreria.md` | Tesoreria: regole attuali, stato fasi (storia in `tesoreria-diario.md`) | Fase 4 C/D in attesa di dati: controllare i criteri a ogni sessione; ok esplicito prima del codice |
+| `tesoreria.md` | Cash Flow: regole attuali, stato fasi (storia in `tesoreria-diario.md`) | Fase 4 C/D in attesa di dati: controllare i criteri a ogni sessione; ok esplicito prima del codice |
 | `wave.md` | Indice WAVE a fasi | dati Revenue ÷ 1,10; riferimento = migliore degli anni precedenti |

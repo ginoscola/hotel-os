@@ -1,8 +1,11 @@
-# Modulo Tesoreria — riferimento
+# Modulo Cash Flow — riferimento
 
 Flusso di cassa di KM di Mare S.r.l. (P.IVA 04569190400): posizione di oggi, consuntivo, scadenzario fornitori,
 fatture elettroniche, previsione dei mesi futuri con il fido come soglia, estratti conto fornitori, documenti fiscali.
-Modulo `tesoreria`, route `/tesoreria`, Admin gruppo "Tesoreria" (`?s=tes-…`).
+Modulo `tesoreria`, route `/tesoreria`, Admin gruppo "Cash Flow" (`?s=tes-…`).
+**Nome visibile "Cash Flow"** (dal 06/12/2026, prima "Tesoreria"): nel menu arriva da `modules.name`; nei testi scritti
+a mano (titolo pagina, gruppo Admin, istruzioni "Cash Flow → …", Attività, messaggi d'errore, titoli degli export) si
+scrive "Cash Flow". Codice, route, file, tabelle e classi restano `tesoreria`/`Tesoreria*`.
 
 **Questo file = regole valide oggi.** La storia (perché, prove sui dati, versioni intermedie, numeri di collaudo) è in
 `tesoreria-diario.md` (testo integrale fino al 04/12/2026): leggerlo solo se serve il motivo di una scelta.
@@ -13,7 +16,7 @@ questo file, da consultare solo per requisiti non ancora sviluppati.
 - Prima di scrivere codice (anche un blocco nuovo): strategia, file coinvolti, rischi → **ok esplicito**. Nei dubbi
   (formati, regole, casi limite) **chiedere sempre**, non decidere da soli.
 - Dati reali nelle prove: DB di test, poi svuotato. Dati fiscali/contrattuali reali in `app_config`, mai in git.
-- A ogni sessione Tesoreria: controllare i criteri della Fase 4 C/D (sotto) e, se raggiunti, dirlo all'utente.
+- A ogni sessione Cash Flow: controllare i criteri della Fase 4 C/D (sotto) e, se raggiunti, dirlo all'utente.
 
 ## Stato
 | Fase | Contenuto | Stato |
@@ -244,7 +247,7 @@ Sklum, Metro.de…).
   Esclusi giroconti, tassa di soggiorno, F24, stipendi, mutuo (`CATEGORIE_NON_FORNITORI`). Movimento tolto a mano =
   riga in `tesoreria_movimenti_fornitore` con piva NULL (es. riaddebito Du Parc, movimento 5252).
 - **Contanti = uscita della Cassa di Corrispettivi** (`cassa_movimenti` rettifica negativa, unico dato) collegata con
-  `tesoreria_contanti`; "Pagata in contanti" la crea (serve permesso Tesoreria modificare **e** admin). Effetto: stato
+  `tesoreria_contanti`; "Pagata in contanti" la crea (serve permesso Cash Flow modificare **e** admin). Effetto: stato
   `pagata_manuale` "In contanti (Cassa)".
 - **Assegni (v4.49.0)**: la banca non riporta il beneficiario (`13//00`, "Vs assegno n."). Assegni emessi dall'apertura
   senza fornitore → Fornitori → «Pagamenti da assegnare» (`tipo` assegno) con i fornitori proposti per importo
@@ -305,7 +308,7 @@ Sklum, Metro.de…).
   assegnare» (`SpeseCartaDaAssegnare.jsx`): per gruppo «Assegna e ricorda il nome» (`PUT /carte/nomi`) o «Solo queste
   spese» (`PUT /carte/spese/fornitore {ids, piva}`), per spesa «Assegna questa»; scelta "Nessun fornitore (scontrino)".
   Estratto: riga carta con «Non è suo» (`{da_assegnare: true}`, salvato come piva `''`: torna in lista e l'automatico
-  non la riprende) e «Automatico» se scelta a mano. Admin → Tesoreria → «Nomi in carta» (`?s=tes-carte-nomi`): cambia
+  non la riprende) e «Automatico» se scelta a mano. Admin → Cash Flow → «Nomi in carta» (`?s=tes-carte-nomi`): cambia
   fornitore o «Dimentica».
 
 ## Trappole note

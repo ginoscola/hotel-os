@@ -44,7 +44,7 @@ true). Semantica reale: "prenotazioni importate da Welcome". Modelli `Prenotazio
   `n_bloccate_modificate`.
 - `PUT /prenotazioni-cancellate/{id}` (admin, `modificato_manualmente`, `notti` ricalcolate dal server),
   `DELETE /{id}?conferma=true`, `GET /import/storico`, `DELETE /import/{id}?conferma=true`, `GET|DELETE /admin/test-stats|test-data`.
-- Dopo import ed eliminazione di un import si chiama `aggiorna_caparre()` della Tesoreria (incrocio caparre ↔ ospiti).
+- Dopo import ed eliminazione di un import si chiama `aggiorna_caparre()` del Cash Flow (incrocio caparre ↔ ospiti).
 - `created_at` serializzato come data pura (`.date().isoformat()`): `formatDataIt()` non legge un datetime completo.
 
 ### Consultazione

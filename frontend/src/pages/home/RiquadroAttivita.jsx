@@ -33,7 +33,7 @@ export default function RiquadroAttivita() {
       )}
       {partiDoc.length > 0 && (
         <Messaggio tipo={doc.da_verificare ? 'warn' : 'info'}>
-          Documenti fiscali caricati: {partiDoc.join(' · ')} — <Link to="/tesoreria?tab=documenti">apri Tesoreria → Documenti fiscali</Link>
+          Documenti fiscali caricati: {partiDoc.join(' · ')} — <Link to="/tesoreria?tab=documenti">apri Cash Flow → Documenti fiscali</Link>
         </Messaggio>
       )}
     </div>

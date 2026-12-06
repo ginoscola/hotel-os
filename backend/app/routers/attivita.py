@@ -466,8 +466,8 @@ def esporta(anno: Optional[int] = Query(None), mese: Optional[int] = Query(None,
         el += [Paragraph(titolo, stili["Heading4"]), _tabella_pdf(_righe_pdf(s["voci"], p), larghezza), Spacer(1, 6)]
     imp = _impegni(db, anno, mese, oggi)
     if imp["totale"]:
-        el.append(Paragraph(f"Impegni di Tesoreria del mese (F24, affitti, mutuo…): {imp['totale']}, "
-                            f"da pagare {imp['da_pagare']} — vedi Tesoreria → Impegni.", p))
+        el.append(Paragraph(f"Impegni del Cash Flow del mese (F24, affitti, mutuo…): {imp['totale']}, "
+                            f"da pagare {imp['da_pagare']} — vedi Cash Flow → Impegni.", p))
     doc.build(el)
     buf.seek(0)
     nome = f"attivita_{anno}-{mese:02d}.pdf"
