@@ -51,6 +51,11 @@ def test_assegna_movimenti_per_regola():
     assegnati, ambigui = assegna_movimenti(FORNITORI, movimenti, manuali={7: None}, da_abbinamenti={8: "05"})
     assert assegnati == {1: ("01", "nome"), 2: ("04", "iban"), 4: ("06", "alias"), 8: ("05", "abbinamento")}
     assert ambigui == {3: ["04", "05"], 5: ["07", "08"]}
+    # restituzioni ai clienti: solo prove certe (IBAN, alias, a mano, abbinamento), mai la somiglianza del nome
+    rimborsi = [mov(11, "Hotel Du Parc Snc"), mov(12, "A2A SPA", abi="31//22"),
+                mov(13, "PESCE", testo="Iban beneficiario: IT60 X054 2811 1010 0000 0123 456")]
+    assegnati, ambigui = assegna_movimenti(FORNITORI, rimborsi, manuali={}, da_abbinamenti={}, solo_certi={11, 12, 13})
+    assert assegnati == {12: ("06", "alias"), 13: ("04", "iban")} and ambigui == {}
 
 
 def test_righe_fattura():

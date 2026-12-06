@@ -48,6 +48,9 @@ router = APIRouter()
 ZERO = Decimal("0.00")
 CATEGORIE_NON_FORNITORI = ("Giroconti interni", "Tassa di soggiorno", "F24 imposte e contributi",
                            "Personale – stipendi", "Mutuo – rate e spese", "Mutuo – erogazione")
+# caparre e conti resi ai clienti: a un fornitore (con partita IVA: va in contabilità) solo con una prova certa — scelta
+# a mano, abbinamento, IBAN delle sue fatture, nome imparato — mai per somiglianza del nome (cesare → CESAR S.P.A.)
+CATEGORIE_SOLO_PROVE_CERTE = ("Restituzioni a clienti",)
 CHIAVE_APERTURA = "tesoreria_estratti_apertura"     # app_config: data da cui partono gli estratti (gg/mm/aaaa o ISO)
 APERTURA_PREDEFINITA = date(2026, 1, 1)             # dati completi solo dal 2026 (decisione dell'utente, 04/12/2026)
 
@@ -139,6 +142,9 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
                .join(TesoreriaCategoria, TesoreriaCategoria.id == TesoreriaMovimento.categoria_id)
                .filter(TesoreriaCategoria.nome.in_(CATEGORIE_NON_FORNITORI))}
     movimenti = {m.id: m for m in _uscite_pagamento(db, escluse)}
+    solo_certi = {i for (i,) in db.query(TesoreriaMovimento.id)
+                  .join(TesoreriaCategoria, TesoreriaCategoria.id == TesoreriaMovimento.categoria_id)
+                  .filter(TesoreriaCategoria.nome.in_(CATEGORIE_SOLO_PROVE_CERTE))}
     manuali = {m.movimento_id: m.piva for m in db.query(TesoreriaMovimentoFornitore)}
     # uscite assegnate a mano a un fornitore anche se non sono bonifici, Ri.Ba., SDD o assegni (scelta dai Movimenti)
     extra = [i for i, piva in manuali.items() if piva and i not in movimenti]
@@ -148,7 +154,8 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
             movimenti[m.id] = MovimentoUscita(id=m.id, data=m.data_contabile, importo=m.importo,
                                               causale_abi=m.causale_abi, controparte=m.controparte,
                                               testo=f"{m.causale or ''} {m.descrizione}")
-    assegnati, ambigui = assegna_movimenti(list(fornitori.values()), list(movimenti.values()), manuali, da_abbinamenti)
+    assegnati, ambigui = assegna_movimenti(list(fornitori.values()), list(movimenti.values()), manuali, da_abbinamenti,
+                                           solo_certi)
     # acquisti Amazon da venditori esterni: al venditore per numero d'ordine o per importo e data. Candidate solo le
     # fatture con un numero d'ordine Amazon nell'XML (venditori italiani e Amazon stessa, che vende anche tramite Amazon
     # Payments) e le integrazioni estere, escluse quelle già pagate con carta (senza filtro proponeva ALD e Aruba)

@@ -18,9 +18,9 @@ BACKEND = os.path.join(os.path.dirname(__file__), "..")
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "tesoreria")
 
 
-def _migrazione():
-    percorso = os.path.join(BACKEND, "alembic", "versions", "tes001_2026_modulo_tesoreria.py")
-    spec = importlib.util.spec_from_file_location("tes001_2026", percorso)
+def _migrazione(nome="tes001_2026_modulo_tesoreria"):
+    percorso = os.path.join(BACKEND, "alembic", "versions", f"{nome}.py")
+    spec = importlib.util.spec_from_file_location(nome, percorso)
     modulo = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(modulo)
     return modulo
@@ -98,6 +98,23 @@ def test_regole_puntano_a_categorie_esistenti():
 ])
 def test_classificazione(descrizione, importo, atteso):
     assert _categoria(descrizione, importo) == atteso
+
+
+def test_restituzioni_a_clienti():
+    """Caparre e conti resi ai clienti (tes028): prima di affitti, tassa di soggiorno e OTA; le entrate no."""
+    m = _migrazione("tes028_2026_restituzioni_clienti")
+    regole = sorted(REGOLE + [RegolaClassificazione(categoria_id=999, campo="descrizione", operatore="contiene",
+                                                    valori=m.VALORI, segno="uscita", priorita=m.PRIORITA)],
+                    key=lambda r: r.priorita)
+
+    def cat(descrizione, importo):
+        imp = Decimal(importo)
+        return classifica(descrizione, estrai_controparte(descrizione, imp), imp, regole)
+    assert cat("Bonifico tramite Internet Banking *ANNA BIANCHI restituzione caparra hotel international", "-500") == 999
+    assert cat("Bonifico tramite Internet Banking *MARIO ROSSI ristituzione caparra hotel du parc", "-150") == 999
+    assert cat("Bonifico tramite Internet Banking *LUCA VERDI restituzione penale booking.com", "-96.12") == 999
+    assert cat("Bonifico a vs favore *MARIO ROSSI RESTITUZIONE STIPENDIO SETTEMBRE", "925") != 999
+    assert cat("Bonifico tramite Internet Banking *FORNITORE BETA SPA saldo ft 1", "-100") != 999
 
 
 def test_segno_della_regola():

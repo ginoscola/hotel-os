@@ -30,6 +30,7 @@ GRUPPI_STIMA = {
     "fornitori_riba": "fornitori", "fornitori_bonifici": "fornitori", "fornitori_sdd": "fornitori", "assegni": "fornitori",
     "personale": "personale", "utenze": "utenze", "ota_marketing": "marketing", "carte": "carte",
     "spiagge": "altre", "auto": "altre", "banca": "altre",
+    "restituzioni_clienti": "altre",     # caparre rese (~15.000 €/anno): fino a v4.51.3 erano in fornitori_bonifici
 }
 GRUPPI_CRESCITA = ("fornitori", "marketing", "carte", "personale", "utenze", "altre")
 CATEGORIE_DA_SCADENZARIO = {"fornitori"}

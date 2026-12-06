@@ -90,6 +90,9 @@ Sklum, Metro.de…).
   Sul nome usare `inizia` sulla **controparte** (la banca attacca la causale al nome). ⚠️ Giroconti: mai "contiene KM DI
   MARE" sulla descrizione (ogni bonifico in uscita ha "Intestazione ordinante: KM DI MARE SRL").
   Categoria manuale mai toccata dal ricalcolo; categoria disattivata = sue regole ignorate; `da_classificare` protetta.
+  Categoria «Restituzioni a clienti» (tes028, v4.52.0): uscite con "RESTITU"/"RISTITU" nella descrizione, priorità 85
+  (prima di tassa di soggiorno, affitti, OTA); nella previsione nel gruppo «altre» (~15.000 €/anno, prima erano tra
+  i fornitori). 80 movimenti riclassificati il 06/12/2026 (26.941,67 €).
   Storni bancari nella categoria del movimento che annullano. Assicurazioni = "MANCINI ASSICURAZIONI DI MANCINI ANDREA";
   Arturo Mancini Srl è un fornitore di merce (tolto dalla regola 21 sul DB reale, il seme `tes001` lo contiene ancora).
 - `straordinario` sul movimento = spesa una tantum: resta nel consuntivo, esce dalle stime della previsione.
@@ -252,6 +255,11 @@ Sklum, Metro.de…).
   aperte in Passcom + fatture precedenti pagate dopo (anche rate che citano il numero). Contanti presunti (MP01 chiusa
   in Passcom senza pagamento) solo prima dell'apertura. Flag "Considera chiuso l'anno precedente" per anno.
 - Assegnazione pagamenti: scelta a mano > abbinamento > IBAN > alias > nome (spareggio sulle parole identiche).
+- **Restituzioni a clienti** (caparre rese, conti errati, cauzioni, penali OTA: rimborsi di pagamenti anticipati, il
+  conto caparre della contabilità qui non si usa): a un fornitore solo con prova certa — scelta a mano, abbinamento,
+  IBAN delle sue fatture, nome imparato — perché allora è un soggetto con partita IVA e va in contabilità; mai per
+  somiglianza del nome (`CATEGORIE_SOLO_PROVE_CERTE`, `assegna_movimenti(solo_certi=…)`: "cesare tagietti" andava su
+  CESAR S.P.A., "alessio verde" su ALES&CO). Altrimenti restano fuori dagli estratti.
   Esclusi giroconti, tassa di soggiorno, F24, stipendi, mutuo (`CATEGORIE_NON_FORNITORI`). Movimento tolto a mano =
   riga in `tesoreria_movimenti_fornitore` con piva NULL (es. riaddebito Du Parc, movimento 5252).
 - **Acquisti Amazon da venditori esterni (v4.51.0–4.51.1)**: addebiti SDD di Amazon Payments ("AMZN Mktp",

@@ -100,10 +100,13 @@ def _chiave_parola(p: str) -> str:
     return p[:4]
 
 
-def assegna_movimenti(fornitori: list, movimenti: list, manuali: dict, da_abbinamenti: dict) -> tuple:
+def assegna_movimenti(fornitori: list, movimenti: list, manuali: dict, da_abbinamenti: dict,
+                      solo_certi: set = frozenset()) -> tuple:
     """(assegnati {movimento_id: (piva, regola)}, ambigui {movimento_id: [piva, ...]}).
     `movimenti`: oggetti con id, controparte, testo, causale_abi. `manuali`: {movimento_id: piva o None (nessuno)}.
-    `da_abbinamenti`: {movimento_id: piva} dagli abbinamenti automatici/confermati con le scadenze."""
+    `da_abbinamenti`: {movimento_id: piva} dagli abbinamenti automatici/confermati con le scadenze.
+    `solo_certi`: movimenti (restituzioni ai clienti) che vanno a un fornitore solo con scelta a mano, abbinamento,
+    IBAN o nome imparato, mai per somiglianza del nome."""
     per_iban = defaultdict(set)
     per_alias = defaultdict(set)
     indice = defaultdict(set)                       # prime 4 lettere di una parola del nome → fornitori
@@ -136,6 +139,8 @@ def assegna_movimenti(fornitori: list, movimenti: list, manuali: dict, da_abbina
         nome = normalizza_nome(m.controparte)
         if nome and len(per_alias.get(nome, ())) == 1:
             assegnati[m.id] = (next(iter(per_alias[nome])), "alias")
+            continue
+        if m.id in solo_certi:
             continue
         candidati = set()
         for p in parole(m.controparte):
