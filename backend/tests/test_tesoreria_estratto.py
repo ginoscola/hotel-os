@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.services.tesoreria_estratto import (  # noqa: E402
     Fornitore, Riga, aggiungi_apertura, aggiungi_chiusure, fatture_pagate_dopo, assegna_movimenti, contanti_presunti, e_rimborso, estratto,
     nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, righe_fattura, causale_breve,
-    assegna_marketplace, e_marketplace,
+    assegna_marketplace, e_marketplace, ordine_nel_movimento,
 )
 from app.services.tesoreria_carte_attribuzione import FatturaCandidata  # noqa: E402
 
@@ -224,3 +224,28 @@ def test_assegna_marketplace_per_importo_e_data():
     assert [c.piva for c in liberi[4]] == ["14", "13"]           # dalla più vicina
     assert [c.piva for c in liberi[5]] == ["15"]
     assert liberi[6] == []
+
+
+def test_assegna_marketplace_per_numero_d_ordine():
+    """Il numero d'ordine di Amazon Business ('11-26') nella causale SEPA e nell'XML della fattura vince sull'importo."""
+    def cand(impronta, piva, giorno, importo):
+        return FatturaCandidata(impronta, piva, f"Venditore {piva}", giorno, frozenset({D(importo)}), impronta)
+    testo = "SDD Core - Richiesta Incasso SEPA 11-26 AMZN Mktp IT 6EH26HCEB4OP6FUS AMAZON PAYMENTS EUROPE S.C.A."
+    assert ordine_nel_movimento(testo) == "11-26" and ordine_nel_movimento(AMZN) == "43-26"
+    assert ordine_nel_movimento("SDD Core - Richiesta Incasso SEPA D01-2727921-6229461 Amazon Prime IT") is None
+    candidate = [
+        cand("A", "21", date(2026, 6, 1), "34.01"),     # stesso importo, stesso giorno: senza numero sarebbe ambiguo
+        cand("B", "22", date(2026, 6, 1), "34.01"),
+        cand("C", "23", date(2026, 3, 1), "50.00"),     # numero giusto ma troppo lontana
+    ]
+    ordini = {"B": {"11-26"}, "C": {"12-26"}}
+    movimenti = [
+        mov(1, "AMAZON PAYMENTS EUROPE", testo=testo, importo="-34.01", giorno=date(2026, 6, 3)),
+        mov(2, "AMAZON PAYMENTS EUROPE", testo=testo.replace("11-26", "12-26"), importo="-50.00",
+            giorno=date(2026, 6, 3)),
+        mov(3, "AMAZON PAYMENTS EUROPE", testo=testo.replace("11-26", "13-26"), importo="-34.01",
+            giorno=date(2026, 6, 4)),                   # senza numero nelle fatture: resta l'importo
+    ]
+    assegnati, liberi = assegna_marketplace(movimenti, candidate, ordini)
+    assert assegnati == {1: ("22", "marketplace_ordine"), 3: ("21", "marketplace")}
+    assert list(liberi) == [2]

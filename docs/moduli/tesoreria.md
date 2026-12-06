@@ -248,15 +248,22 @@ Sklum, Metro.de…).
 - Assegnazione pagamenti: scelta a mano > abbinamento > IBAN > alias > nome (spareggio sulle parole identiche).
   Esclusi giroconti, tassa di soggiorno, F24, stipendi, mutuo (`CATEGORIE_NON_FORNITORI`). Movimento tolto a mano =
   riga in `tesoreria_movimenti_fornitore` con piva NULL (es. riaddebito Du Parc, movimento 5252).
-- **Acquisti Amazon da venditori esterni (v4.51.0)**: addebiti SDD di Amazon Payments ("AMZN Mktp", `e_marketplace()`)
-  mai assegnati per nome (andavano a DM EUROPE per "EUROPE"); scelta a mano e abbinamento restano prima.
-  `assegna_marketplace()`: al venditore con una fattura di pari importo e data da −3 a +10 giorni (integrazioni estere
-  TD16–19: imponibile e data della fattura originale, via `fatture_candidate()`); più fatture dello stesso venditore →
-  la più vicina; ogni fattura paga un addebito. Candidate solo integrazioni estere e fatture con un numero d'ordine
-  Amazon nell'XML (`RE_ORDINE_AMAZON`), escluse Amazon stessa e le fatture pagate con carta. Gli altri, dall'apertura,
-  vanno in «Pagamenti da assegnare» (`tipo` amazon, fatture di pari importo entro 60 gg proposte). Il codice dopo
-  "AMZN Mktp IT" è un riferimento di pagamento, non il numero d'ordine (che c'è solo nelle fatture dei venditori
-  italiani). Al 06/12/2026: 48 addebiti su 102 abbinati, 13 da assegnare nel 2026.
+- **Acquisti Amazon da venditori esterni (v4.51.0–4.51.1)**: addebiti SDD di Amazon Payments ("AMZN Mktp",
+  `e_marketplace()`) mai assegnati per nome (andavano a DM EUROPE per "EUROPE"); scelta a mano e abbinamento restano
+  prima. `assegna_marketplace()`, ogni fattura paga un addebito:
+  1. **numero d'ordine** (`marketplace_ordine`): l'utente scrive in Amazon Business un progressivo `NN-AA` (foglio Google
+     "Ordini amazon business 2026", colonna A); Amazon lo mette nella causale SEPA ("SEPA 11-26 AMZN Mktp…",
+     `ordine_nel_movimento()`) e il venditore nell'XML (`<IdDocumento>` di DatiOrdineAcquisto, `RE_ORDINE_XML`).
+     Serve anche lo stesso importo e la data entro 60 gg (il progressivo a volte è sbagliato, es. "35-25" nel 2026);
+  2. **importo e data** (`marketplace`): una fattura di pari importo da −3 a +10 giorni (o più dello stesso venditore:
+     la più vicina). Serve per le integrazioni estere TD16–19, che non hanno il numero d'ordine (imponibile e data
+     della fattura originale, via `fatture_candidate()`).
+  Candidate: integrazioni estere e fatture con un numero d'ordine Amazon o un progressivo nell'XML, **Amazon compresa**
+  (molti addebiti Amazon Payments pagano fatture di Amazon Business); escluse le fatture pagate con carta. Gli altri,
+  dall'apertura, vanno in «Pagamenti da assegnare» (`tipo` amazon, fatture di pari importo entro 60 gg proposte).
+  Il codice dopo "AMZN Mktp IT" è un riferimento di pagamento, non il numero d'ordine. Al 06/12/2026: 2026 tutti i 24
+  abbinati (21 per numero), 2025 72 su 78; saldi di Amazon Business e DM Europe a zero. Il foglio Google non si importa:
+  il progressivo arriva già da banca e XML.
 - **Contanti = uscita della Cassa di Corrispettivi** (`cassa_movimenti` rettifica negativa, unico dato) collegata con
   `tesoreria_contanti`; "Pagata in contanti" la crea (serve permesso Cash Flow modificare **e** admin). Effetto: stato
   `pagata_manuale` "In contanti (Cassa)".

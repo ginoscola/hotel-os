@@ -10,7 +10,8 @@ quest'ordine (`assegna_movimenti`): scelta a mano → abbinamento con una scaden
 beneficiario uguale a quello scritto nelle sue fatture (solo bonifici) → nome (alias imparato, poi somiglianza con
 `forza_nome`: vince il nome più simile se è uno solo, altrimenti il pagamento resta "da assegnare").
 Gli addebiti di Amazon Payments (venditori esterni del marketplace) non vanno mai per nome: `assegna_marketplace` li
-collega al venditore con una fattura di pari importo e data vicina, gli altri restano "da assegnare".
+collega al venditore per numero d'ordine (nella causale e nell'XML) o con una fattura di pari importo e data vicina,
+gli altri restano "da assegnare".
 """
 
 import re
@@ -41,12 +42,17 @@ RE_MARKETPLACE = re.compile(r"AMAZON\s+PAYMENTS|AMZN\s+MKTP", re.IGNORECASE)
 GIORNI_MARKETPLACE = (-3, 10)        # addebito da 3 giorni prima a 10 dopo la fattura (originale, per le estere)
 GIORNI_PROPOSTA_MARKETPLACE = 60     # fatture di pari importo proposte per gli addebiti non abbinati
 RE_ORDINE_AMAZON = r"\d{3}-\d{7}-\d{7}"   # numero d'ordine Amazon (es. 408-1305879-5607501) nell'XML della fattura
+# numero d'ordine d'acquisto scritto dall'utente in Amazon Business ('11-26' = 11° ordine del 2026, foglio degli ordini):
+# Amazon lo riporta nella causale SEPA e il venditore nell'XML (<IdDocumento> di DatiOrdineAcquisto)
+RE_ORDINE_SDD = re.compile(r"SEPA\s+(\d{1,3}-\d{2})\s")
+RE_ORDINE_XML = r"<IdDocumento>\s*(\d{1,3}-\d{2})\s*</IdDocumento>"
 
 NOMI_ABI = {"26//11": "Bonifico", "26//10": "Bonifico", "26//31": "Bonifico", "31//48": "Ri.Ba.",
             "31//22": "Addebito SEPA", "31//21": "Addebito SEPA", "13//00": "Assegno"}
 REGOLE = {"manuale": "scelto a mano", "abbinamento": "abbinato alla scadenza", "iban": "IBAN delle fatture",
           "alias": "nome imparato", "nome": "nome", "nome_debole": "nome simile",
           "marketplace": "Amazon: fattura del venditore di pari importo",
+          "marketplace_ordine": "Amazon: numero d'ordine nella fattura",
           # spese degli estratti delle carte (v4.47.0)
           "carta_manuale": "carta: scelto a mano", "carta_nome": "carta: nome imparato",
           "carta_importo": "carta: fattura di pari importo", "carta_nome_fornitore": "carta: nome del fornitore"}
@@ -155,21 +161,41 @@ def e_marketplace(m) -> bool:
     return bool(RE_MARKETPLACE.search(f"{m.controparte or ''} {m.testo or ''}"))
 
 
-def assegna_marketplace(movimenti: list, candidate: list) -> tuple:
-    """(assegnati {movimento_id: (piva, 'marketplace')}, liberi {movimento_id: [FatturaCandidata, ...]}).
-    Un addebito va al venditore se una sola fattura ha lo stesso importo con la data in GIORNI_MARKETPLACE (o se le
-    fatture trovate sono tutte dello stesso venditore: si usa la più vicina). Ogni fattura paga un addebito solo.
-    `liberi`: addebiti non assegnati con le fatture di pari importo entro GIORNI_PROPOSTA_MARKETPLACE, dalla più vicina.
-    `candidate`: FatturaCandidata (impronta, piva, nome, data, importi)."""
+def ordine_nel_movimento(testo: Optional[str]) -> Optional[str]:
+    """Numero d'ordine d'acquisto scritto in Amazon Business (es. '11-26') nella causale dell'addebito SEPA."""
+    x = RE_ORDINE_SDD.search(testo or "")
+    return x.group(1) if x else None
+
+
+def assegna_marketplace(movimenti: list, candidate: list, ordini: Optional[dict] = None) -> tuple:
+    """(assegnati {movimento_id: (piva, regola)}, liberi {movimento_id: [FatturaCandidata, ...]}).
+    1) `marketplace_ordine`: il numero d'ordine dell'addebito ('11-26') è nell'XML della fattura (`ordini`:
+       {impronta: {numeri}}), con lo stesso importo e la data entro GIORNI_PROPOSTA_MARKETPLACE;
+    2) `marketplace`: una sola fattura (o più dello stesso venditore: la più vicina) di pari importo con la data in
+       GIORNI_MARKETPLACE — le integrazioni estere non hanno il numero d'ordine.
+    Ogni fattura paga un addebito solo. `liberi`: addebiti non assegnati con le fatture di pari importo entro
+    GIORNI_PROPOSTA_MARKETPLACE, dalla più vicina. `candidate`: FatturaCandidata (impronta, piva, nome, data, importi)."""
+    ordini = ordini or {}
     da, a = GIORNI_MARKETPLACE
     usate, assegnati, liberi = set(), {}, {}
-    for m in sorted(movimenti, key=lambda m: (m.data, m.id)):
-        valore = -m.importo
-        trovate = sorted((c for c in candidate if c.impronta not in usate and valore in c.importi
-                          and da <= (m.data - c.data).days <= a), key=lambda c: abs((m.data - c.data).days))
+    in_ordine = sorted(movimenti, key=lambda m: (m.data, m.id))
+
+    def scegli(m, trovate, regola):
+        trovate = sorted(trovate, key=lambda c: abs((m.data - c.data).days))
         if trovate and len({c.piva for c in trovate}) == 1:
             usate.add(trovate[0].impronta)
-            assegnati[m.id] = (trovate[0].piva, "marketplace")
+            assegnati[m.id] = (trovate[0].piva, regola)
+
+    for m in in_ordine:
+        numero = ordine_nel_movimento(m.testo)
+        if numero:
+            scegli(m, [c for c in candidate if c.impronta not in usate and numero in ordini.get(c.impronta, ())
+                       and -m.importo in c.importi
+                       and abs((m.data - c.data).days) <= GIORNI_PROPOSTA_MARKETPLACE], "marketplace_ordine")
+    for m in in_ordine:
+        if m.id not in assegnati:
+            scegli(m, [c for c in candidate if c.impronta not in usate and -m.importo in c.importi
+                       and da <= (m.data - c.data).days <= a], "marketplace")
     for m in movimenti:
         if m.id not in assegnati:
             valore = -m.importo

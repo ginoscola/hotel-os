@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
-from sqlalchemy import or_
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -37,7 +37,7 @@ from app.routers.tesoreria_shared import cella_data, cella_importo, euro, puo_mo
 from app.services.tesoreria_abbinamento import forza_nome, normalizza_nome
 from app.services.tesoreria_estratto import (
     GIORNI_SENZA_BANCA, NOMI_ABI, REGOLE, Fornitore, Riga, aggiungi_apertura, aggiungi_chiusure, assegna_marketplace,
-    RE_ORDINE_AMAZON, TIPI_INTEGRAZIONE, assegna_movimenti, contanti_presunti, e_marketplace, e_rimborso,
+    RE_ORDINE_AMAZON, RE_ORDINE_XML, TIPI_INTEGRAZIONE, assegna_movimenti, contanti_presunti, e_marketplace, e_rimborso,
     estratto, nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, righe_fattura,
 )
 from app.services.tesoreria_fatture import PREFISSO_CHIAVE, impronta_da_chiave, omaggio_senza_rivalsa
@@ -149,17 +149,22 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
                                               causale_abi=m.causale_abi, controparte=m.controparte,
                                               testo=f"{m.causale or ''} {m.descrizione}")
     assegnati, ambigui = assegna_movimenti(list(fornitori.values()), list(movimenti.values()), manuali, da_abbinamenti)
-    # acquisti Amazon da venditori esterni: al venditore per importo e data. Candidate solo le fatture con un numero
-    # d'ordine Amazon nell'XML (venditori italiani) e le integrazioni estere; escluse Amazon stessa e le fatture già
-    # pagate con una spesa delle carte (senza filtro proponeva ALD e Aruba per pari importo)
+    # acquisti Amazon da venditori esterni: al venditore per numero d'ordine o per importo e data. Candidate solo le
+    # fatture con un numero d'ordine Amazon nell'XML (venditori italiani e Amazon stessa, che vende anche tramite Amazon
+    # Payments) e le integrazioni estere, escluse quelle già pagate con carta (senza filtro proponeva ALD e Aruba)
+    ordini = defaultdict(set)
+    for impronta, numero in db.execute(text("SELECT impronta, (regexp_matches(xml, :re, 'g'))[1] FROM tesoreria_fatture "
+                                            "WHERE xml ~ :re"), {"re": RE_ORDINE_XML}):
+        ordini[impronta].add(numero)
     con_ordine = {i for (i,) in db.query(TesoreriaFattura.impronta).filter(TesoreriaFattura.xml.op("~")(RE_ORDINE_AMAZON))}
     tutte = [r["fattura"] for righe in fatture_di.values() for r in righe]
     estere = {f.impronta for f in tutte if f.tipo_documento in TIPI_INTEGRAZIONE}
     candidate = [c for c in fatture_candidate(tutte)
-                 if (c.impronta in con_ordine or c.impronta in estere)
-                 and c.impronta not in ctx["carte"]["fatture"] and "AMAZON" not in (c.nome or "").upper()]
+                 if (c.impronta in con_ordine or c.impronta in estere or c.impronta in ordini)
+                 and c.impronta not in ctx["carte"]["fatture"]]
     da_amazon, amazon_liberi = assegna_marketplace(
-        [m for m in movimenti.values() if m.id not in assegnati and m.id not in manuali and e_marketplace(m)], candidate)
+        [m for m in movimenti.values() if m.id not in assegnati and m.id not in manuali and e_marketplace(m)], candidate,
+        ordini)
     assegnati.update(da_amazon)
 
     # soldi che tornano dal fornitore: solo rimborsi riconosciuti dalla causale (o scelti a mano), mai per nome debole
