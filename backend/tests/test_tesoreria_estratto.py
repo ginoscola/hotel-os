@@ -195,6 +195,17 @@ def test_rate_che_citano_la_fattura_prima_dell_apertura():
               Riga("g", date(2026, 4, 2), "fattura", "Fattura n. 112 del 02/04/2026", avere=D("6100"), fattura_id=2),
               Riga("a", date(2026, 4, 14), "banca", "Bonifico – saldo rata 1 di 2 FT 112", dare=D("3050"))]
     assert fatture_pagate_dopo(stesso, ap) == []
+    # numero lungo anche senza 'FT' (SDD con importo uguale ogni mese): la ft di dicembre pagata a febbraio
+    mensile = [Riga("f", date(2025, 12, 17), "fattura", "Fattura n. INR1571868 del 17/12/2025", avere=D("609.50"),
+                    fattura_id=1),
+               Riga("g", date(2026, 1, 17), "fattura", "Fattura n. INR0124085 del 17/01/2026", avere=D("609.50"),
+                    fattura_id=2),
+               Riga("a", date(2026, 2, 2), "banca", "Addebito SEPA – SDD INR1571868, ALD AUTOMOTIVE", dare=D("609.50"))]
+    assert [(f.fattura_id, d) for f, d in fatture_pagate_dopo(mensile, ap)] == [(1, D("609.50"))]
+    # numero corto senza 'FT': nessuna citazione (un '112' qualsiasi in causale non basta)
+    corto = [Riga("f", date(2025, 12, 1), "fattura", "Fattura n. 112 del 01/12/2025", avere=D("50"), fattura_id=1),
+             Riga("a", date(2026, 1, 5), "banca", "Bonifico – ordine 112 cliente", dare=D("30"))]
+    assert fatture_pagate_dopo(corto, ap) == []
     # ...ma una rata pagata prima che esista la ft 112 del 2026 è ancora della ft 112 del 2025
     stesso[2] = Riga("a", date(2026, 1, 20), "banca", "Bonifico – saldo FT 112", dare=D("851.56"))
     assert [(f.fattura_id, d) for f, d in fatture_pagate_dopo(stesso, ap)] == [(1, D("851.56"))]
