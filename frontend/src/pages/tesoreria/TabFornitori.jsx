@@ -251,21 +251,45 @@ function NoteRiga({ r }) {
   )
 }
 
-function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContanti, onVedi }) {
+const LS_CHECK = 'tesoreria_estratto_check'      // modalità Check: preferenza dell'utente
+const BARRATA = { textDecoration: 'line-through' }
+
+// spunta della modalità Check: barrata in automatico (pareggio) o a mano; cliccando si inverte e resta salvata
+function SpuntaCheck({ r, puoModificare, onCheck }) {
+  if (!r.check) return null
+  const c = r.check
+  const titolo = c.barrata ? `Barrata: ${c.regola || 'pareggio'}${c.gruppo ? ` (gruppo ${c.gruppo})` : ''}` : 'Da mettere a posto'
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title={titolo}>
+      <input type="checkbox" checked={c.barrata} disabled={!puoModificare} onChange={ev => onCheck(r, ev.target.checked)} />
+      {c.manuale && puoModificare && (
+        <button type="button" style={{ ...LINK, fontSize: 12 }} onClick={() => onCheck(r, null)}
+          title="Torna al pareggio automatico">auto</button>
+      )}
+    </span>
+  )
+}
+
+function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContanti, onVedi, check, nascondiBarrate, onCheck }) {
+  const righe = check && nascondiBarrate ? b.righe.filter(r => !r.check?.barrata) : b.righe
+  const colonne = check ? 1 : 0
   return (
     <Table compact>
       <thead>
-        <tr><Th>Data</Th><Th>Descrizione</Th><Th num>Dare</Th><Th num>Avere</Th><Th num tot>Saldo</Th><Th>Note</Th>{puoModificare && <Th></Th>}</tr>
+        <tr>{check && <Th title="Barrata = pareggiata con altre righe">Check</Th>}<Th>Data</Th><Th>Descrizione</Th><Th num>Dare</Th><Th num>Avere</Th><Th num tot>Saldo</Th><Th>Note</Th>{puoModificare && <Th></Th>}</tr>
       </thead>
       <tbody>
         <tr className="ui-riga-subtotale">
-          <Td>{formatData(`${b.anno}-01-01`)}</Td><Td>Saldo iniziale {b.anno}</Td><Td num></Td><Td num></Td>
+          {colonne > 0 && <Td></Td>}<Td>{formatData(`${b.anno}-01-01`)}</Td><Td>Saldo iniziale {b.anno}</Td><Td num></Td><Td num></Td>
           <Td num tot>{formatEuro(b.saldo_iniziale)}</Td><Td></Td>{puoModificare && <Td></Td>}
         </tr>
-        {b.righe.map(r => (
-          <tr key={r.chiave} className={r.tipo === 'apertura' ? 'ui-riga-subtotale'
-            : r.prima_apertura || ['non_dovuto', 'chiusura'].includes(r.tipo) ? 'ui-riga-attenuata'
-              : r.note.length ? 'ui-riga-avviso' : undefined}>
+        {righe.map(r => (
+          <tr key={r.chiave} style={check && r.check?.barrata ? BARRATA : undefined}
+            className={check && r.check?.barrata ? 'ui-riga-attenuata'
+              : r.tipo === 'apertura' ? 'ui-riga-subtotale'
+                : r.prima_apertura || ['non_dovuto', 'chiusura'].includes(r.tipo) ? 'ui-riga-attenuata'
+                  : r.note.length || (check && r.check) ? 'ui-riga-avviso' : undefined}>
+            {colonne > 0 && <Td><SpuntaCheck r={r} puoModificare={puoModificare} onCheck={onCheck} /></Td>}
             <Td style={{ whiteSpace: 'nowrap' }}>{formatData(r.data)}</Td>
             <Td>
               {r.fattura_id && TIPI_DOCUMENTO.includes(r.tipo) ? (
@@ -301,7 +325,7 @@ function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContan
           </tr>
         ))}
         <tr className="ui-riga-totale">
-          <Td></Td><Td>Totali {b.anno}</Td><Td num>{formatEuro(b.dare)}</Td><Td num>{formatEuro(b.avere)}</Td>
+          {colonne > 0 && <Td></Td>}<Td></Td><Td>Totali {b.anno}</Td><Td num>{formatEuro(b.dare)}</Td><Td num>{formatEuro(b.avere)}</Td>
           <Td num tot>{formatEuro(b.saldo_finale)}</Td><Td></Td>{puoModificare && <Td></Td>}
         </tr>
       </tbody>
@@ -315,6 +339,14 @@ function Estratto({ piva, permessi, onIndietro, onTutti }) {
   const [errore, setErrore] = useState(null)
   const [nota, setNota] = useState(null)
   const [contanti, setContanti] = useState(null)
+  const [check, setCheck] = useState(() => {
+    try { return localStorage.getItem(LS_CHECK) === '1' } catch { return false }   // preferenza non leggibile: spenta
+  })
+  const [nascondiBarrate, setNascondiBarrate] = useState(false)
+  const cambiaCheck = on => {
+    setCheck(on)
+    try { localStorage.setItem(LS_CHECK, on ? '1' : '0') } catch { /* preferenza non salvata */ }
+  }
   const [vedi, setVedi] = useState(null)       // id della fattura aperta
   const avvisi = useAvvisi()
   const conferma = useConferma()
@@ -364,6 +396,8 @@ function Estratto({ piva, permessi, onIndietro, onTutti }) {
     chiusa ? `${anno}: il saldo degli anni precedenti è considerato chiuso` : `${anno}: torna il saldo degli anni precedenti`)
   const automatico = r => azione(() => api.delete(r.spesa_id ? `/tesoreria/carte/spese/${r.spesa_id}/fornitore`
     : `/tesoreria/fornitori/movimenti/${r.movimento_id}`), 'Torna all\'assegnazione automatica')
+  const salvaCheck = (r, barrata) => azione(() => api.put(`/tesoreria/fornitori/${encodeURIComponent(piva)}/check`,
+    { chiave: r.chiave, barrata }))
 
   const navigazione = (
     <div style={{ display: 'flex', gap: 8 }}>
@@ -389,16 +423,34 @@ function Estratto({ piva, permessi, onIndietro, onTutti }) {
         <div className="ui-kpi-row" style={{ marginBottom: 12 }}>
           <KpiTile label="Saldo a oggi" value={formatEuro(e.saldo)} sub={e.saldo < -0.01 ? 'pagato in anticipo' : e.saldo > 0.01 ? 'da pagare' : 'in pari'}
             colore={e.saldo > 0.01 ? colors.danger : undefined} />
+          {check && <KpiTile label="Da mettere a posto" value={formatEuro(e.check.da_sistemare)}
+            sub={`${formatN(e.check.n_da_sistemare)} righe non barrate · ${formatN(e.check.n_barrate)} barrate`}
+            colore={e.check.n_da_sistemare ? colors.danger : undefined} />}
           {e.passcom && <KpiTile label="Aperto in Passcom" value={formatEuro(e.passcom.aperto)}
             sub={`${formatN(e.passcom.n_scadenze)} righe nello scadenzario del ${formatData(e.data_fotografia)}`} />}
         </div>
-        <Field label="Anni">
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            {e.anni_disponibili.map(a => (
-              <Checkbox key={a} label={String(a)} checked={(anni || []).includes(a)} onChange={on => cambiaAnno(a, on)} />
-            ))}
-          </div>
-        </Field>
+        <div style={{ display: 'flex', gap: 32, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <Field label="Anni">
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+              {e.anni_disponibili.map(a => (
+                <Checkbox key={a} label={String(a)} checked={(anni || []).includes(a)} onChange={on => cambiaAnno(a, on)} />
+              ))}
+            </div>
+          </Field>
+          <Field label="Verifica">
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+              <Checkbox label="Check" checked={check} onChange={cambiaCheck} />
+              {check && <Checkbox label="Nascondi le barrate" checked={nascondiBarrate} onChange={setNascondiBarrate} />}
+            </div>
+          </Field>
+        </div>
+        {check && (
+          <p className="ui-text-muted" style={{ marginBottom: 0 }}>
+            Barrate le fatture e i pagamenti che si pareggiano (collegamenti certi, numero della fattura nella causale,
+            stesso importo, somme di più righe); restano le righe da mettere a posto per arrivare a zero. La spunta si
+            cambia a mano e resta salvata («auto» la riporta al pareggio automatico). Le righe prima dell'apertura non contano.
+          </p>
+        )}
       </Card>
       {e.note_generali.map(n => <Messaggio key={n} tipo="warn">{n}</Messaggio>)}
 
@@ -453,7 +505,8 @@ function Estratto({ piva, permessi, onIndietro, onTutti }) {
           )}>
             {b.righe.length === 0 && <p className="ui-text-muted" style={{ marginTop: 0 }}>Nessun movimento nell'anno.</p>}
             <TabellaAnno b={b} puoModificare={puoModificare} onNota={setNota} onTogli={togli} onAutomatico={automatico} onVedi={setVedi}
-              onContanti={r => setContanti({ cassaId: Number(r.chiave.slice(2)), data: r.data, importo: r.dare })} />
+              onContanti={r => setContanti({ cassaId: Number(r.chiave.slice(2)), data: r.data, importo: r.dare })}
+              check={check} nascondiBarrate={nascondiBarrate} onCheck={salvaCheck} />
           </Card>
         </Fragment>
       ))}

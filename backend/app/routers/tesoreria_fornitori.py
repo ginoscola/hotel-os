@@ -5,7 +5,7 @@
 - Endpoint: `GET /fornitori` (elenco con saldi), `GET /fornitori/{piva}/estratto?anni=2025,2026`,
   `GET /fornitori/{piva}/estratto/export?formato=`, `PUT /fornitori/{piva}/codice-conto`, `PUT /fornitori/note`,
   `GET|PUT|DELETE /fornitori/movimenti/{id}` (fornitore di un movimento: attuale e proposte per importo, scelta a mano),
-  `GET /fornitori/da-assegnare` (pagamenti con nome simile a più fornitori, assegni emessi senza fornitore, addebiti
+  `PUT /fornitori/{piva}/check` (modalità Check: riga barrata a mano), `GET /fornitori/da-assegnare` (pagamenti con nome simile a più fornitori, assegni emessi senza fornitore, addebiti
   Amazon di venditori esterni senza fattura di pari importo).
 """
 
@@ -21,7 +21,8 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.revenue import AppConfig
 from app.models.tesoreria import (
-    TesoreriaAbbinamento, TesoreriaAbbinamentoMovimento, TesoreriaCategoria, TesoreriaConto, TesoreriaEstrattoChiusura,
+    TesoreriaAbbinamento, TesoreriaAbbinamentoMovimento, TesoreriaAbbinamentoScadenza, TesoreriaCategoria, TesoreriaConto,
+    TesoreriaEstrattoCheck, TesoreriaEstrattoChiusura,
     TesoreriaEstrattoNota, TesoreriaFattura,
     TesoreriaFatturaScadenza, TesoreriaFornitoreBanca, TesoreriaFornitorePiva, TesoreriaMovimento,
     TesoreriaMovimentoFornitore, TesoreriaPagataManuale,
@@ -37,7 +38,7 @@ from app.routers.tesoreria_shared import cella_data, cella_importo, euro, puo_mo
 from app.services.tesoreria_abbinamento import forza_nome, normalizza_nome
 from app.services.tesoreria_estratto import (
     GIORNI_SENZA_BANCA, NOMI_ABI, REGOLE, Fornitore, Riga, aggiungi_apertura, aggiungi_chiusure, assegna_marketplace,
-    RE_ORDINE_AMAZON, RE_ORDINE_XML, TIPI_INTEGRAZIONE, assegna_movimenti, contanti_presunti, e_marketplace, e_rimborso,
+    RE_ORDINE_AMAZON, RE_ORDINE_XML, REGOLE_CHECK, TIPI_INTEGRAZIONE, pareggi, assegna_movimenti, contanti_presunti, e_marketplace, e_rimborso,
     estratto, nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, righe_fattura,
 )
 from app.services.tesoreria_fatture import PREFISSO_CHIAVE, impronta_da_chiave, omaggio_senza_rivalsa
@@ -314,8 +315,9 @@ def righe_fornitore(dati: dict, piva: str) -> list:
     return righe
 
 
-def _riga_json(r: Riga, saldo: Decimal, note_manuali: dict) -> dict:
-    return {"chiave": r.chiave, "data": r.data, "tipo": r.tipo, "descrizione": r.descrizione, "dare": euro(r.dare),
+def _riga_json(r: Riga, saldo: Decimal, note_manuali: dict, check: Optional[dict] = None) -> dict:
+    check = check or {}
+    return {"check": check.get(r.chiave), "chiave": r.chiave, "data": r.data, "tipo": r.tipo, "descrizione": r.descrizione, "dare": euro(r.dare),
             "avere": euro(r.avere), "saldo": euro(saldo), "note": r.note, "nota_manuale": note_manuali.get(r.chiave),
             "fattura_id": r.fattura_id, "movimento_id": r.movimento_id, "prima_apertura": r.prima_apertura,
             "spesa_id": int(r.chiave[2:]) if r.chiave.startswith("S:") else None,       # spesa con carta
@@ -344,6 +346,7 @@ def _estratto_fornitore(db: Session, piva: str, anni: Optional[str]) -> dict:
     righe = righe_fornitore(dati, piva)
     tutto = estratto(righe, [])
     est = estratto(righe, _anni(anni, tutto["anni_disponibili"]))
+    check = stato_check(db, dati, piva, righe)
     codice = next(iter(forn.codici), None)
     da_assegnare = [{"movimento_id": m, "data": dati["movimenti"][m].data, "importo": euro(-dati["movimenti"][m].importo),
                      "controparte": dati["movimenti"][m].controparte,
@@ -364,11 +367,68 @@ def _estratto_fornitore(db: Session, piva: str, anni: Optional[str]) -> dict:
                   "chiusura_possibile": b["anno"] > dati["apertura"].year, "chiusura_precedente": b["anno"] in dati["chiusure"].get(piva, set()),
                   "saldo_iniziale": euro(b["saldo_iniziale"]), "dare": euro(b["dare"]),
                   "avere": euro(b["avere"]), "saldo_finale": euro(b["saldo_finale"]),
-                  "righe": [_riga_json(r, s, dati["note"]) for r, s in b["righe"]]} for b in est["anni"]],
+                  "righe": [_riga_json(r, s, dati["note"], check) for r, s in b["righe"]]} for b in est["anni"]],
         "da_assegnare": sorted(da_assegnare, key=lambda x: x["data"], reverse=True),
         "possibili": possibili,
         "note_generali": _note_generali(tutto["saldo"], passcom),
+        "check": riepilogo_check(righe, check),
     }
+
+
+def collegamenti_certi(db: Session, dati: dict, piva: str) -> dict:
+    """{chiave riga di pagamento: {fattura_id}} dai collegamenti già noti: abbinamento con le scadenze (Passcom o rate
+    XML), spesa con carta che paga la fattura, contanti della Cassa, pagata a mano."""
+    fattura_di_chiave, id_di_impronta = {}, {}
+    for r in dati["fatture_di"].get(piva, []):
+        f = r["fattura"]
+        id_di_impronta[f.impronta] = f.id
+        for c in [p["chiave"] for p in r["passcom"]] + [x.chiave for x in r["rate"]]:
+            fattura_di_chiave[c] = f.id
+    certi = defaultdict(set)
+    movimenti = [m for m, (p, regola) in dati["assegnati"].items() if p == piva and regola == "abbinamento"]
+    if movimenti:
+        for mov_id, chiave in db.query(TesoreriaAbbinamentoMovimento.movimento_id, TesoreriaAbbinamentoScadenza.chiave) \
+                .join(TesoreriaAbbinamentoScadenza,
+                      TesoreriaAbbinamentoScadenza.abbinamento_id == TesoreriaAbbinamentoMovimento.abbinamento_id) \
+                .join(TesoreriaAbbinamento, TesoreriaAbbinamento.id == TesoreriaAbbinamentoMovimento.abbinamento_id) \
+                .filter(TesoreriaAbbinamentoMovimento.movimento_id.in_(movimenti),
+                        TesoreriaAbbinamento.stato.in_(("automatico", "confermato"))):
+            if chiave in fattura_di_chiave:
+                certi[f"M:{mov_id}"].add(fattura_di_chiave[chiave])
+    for impronta, spesa in dati["carte"]["fatture"].items():
+        if impronta in id_di_impronta:
+            certi[f"S:{spesa.id}"].add(id_di_impronta[impronta])
+    for c in dati["contanti"].get(piva, []):
+        certi[f"C:{c['cassa_id']}"] |= {fattura_di_chiave[s.chiave] for s in c["scadenze"] if s.chiave in fattura_di_chiave}
+    for p in dati["pagate"].get(piva, []):
+        if p.chiave in fattura_di_chiave:
+            certi[f"P:{p.chiave}"].add(fattura_di_chiave[p.chiave])
+    return certi
+
+
+def stato_check(db: Session, dati: dict, piva: str, righe: list) -> dict:
+    """{chiave riga: {barrata, gruppo, regola, manuale}} per la modalità Check: pareggi automatici, poi le scelte a mano
+    (barrata a mano o tolta dal pareggio)."""
+    automatici = pareggi(righe, collegamenti_certi(db, dati, piva))
+    manuali = {c.chiave: c.barrata for c in db.query(TesoreriaEstrattoCheck).filter(TesoreriaEstrattoCheck.piva == piva)}
+    out = {}
+    for r in righe:
+        if r.prima_apertura or r.tipo == "chiusura":
+            continue
+        gruppo, regola = automatici.get(r.chiave, (None, None))
+        barrata = manuali.get(r.chiave, gruppo is not None)
+        out[r.chiave] = {"barrata": barrata, "gruppo": gruppo if barrata else None,
+                         "regola": REGOLE_CHECK["manuale"] if r.chiave in manuali and barrata
+                         else (REGOLE_CHECK.get(regola) if barrata else None),
+                         "manuale": r.chiave in manuali}
+    return out
+
+
+def riepilogo_check(righe: list, check: dict) -> dict:
+    """Cosa resta da mettere a posto: righe non barrate dall'apertura e la loro somma (Avere − Dare)."""
+    restano = [r for r in righe if r.chiave in check and not check[r.chiave]["barrata"]]
+    return {"n_da_sistemare": len(restano), "da_sistemare": euro(sum((r.avere - r.dare for r in restano), ZERO)),
+            "n_barrate": sum(1 for v in check.values() if v["barrata"])}
 
 
 def _passcom(dati: dict, forn: Fornitore) -> Optional[dict]:
@@ -608,6 +668,29 @@ def salva_nota(body: dict = Body(...), db: Session = Depends(get_db), utente=Dep
         db.add(TesoreriaEstrattoNota(chiave=chiave, piva=piva, nota=nota, utente_id=getattr(utente, "id", None)))
     db.commit()
     return {"chiave": chiave, "nota": nota or None}
+
+
+@router.put("/fornitori/{piva}/check")
+def salva_check(piva: str, body: dict = Body(...), db: Session = Depends(get_db), utente=Depends(puo_modificare)):
+    """Modalità Check: riga barrata a mano (`{chiave, barrata: true}`), tolta dal pareggio automatico (`false`) o
+    tornata all'automatico (`null`)."""
+    chiave = (body.get("chiave") or "").strip()
+    if not chiave or len(chiave) > 200:
+        raise HTTPException(400, "Riga non valida")
+    barrata = body.get("barrata")
+    if barrata is not None and not isinstance(barrata, bool):
+        raise HTTPException(400, "barrata deve essere true, false o null")
+    riga = db.query(TesoreriaEstrattoCheck).filter(TesoreriaEstrattoCheck.piva == piva,
+                                                   TesoreriaEstrattoCheck.chiave == chiave).first()
+    if barrata is None:
+        if riga:
+            db.delete(riga)
+    elif riga:
+        riga.barrata, riga.utente_id = barrata, getattr(utente, "id", None)
+    else:
+        db.add(TesoreriaEstrattoCheck(piva=piva, chiave=chiave, barrata=barrata, utente_id=getattr(utente, "id", None)))
+    db.commit()
+    return {"chiave": chiave, "barrata": barrata}
 
 
 @router.put("/fornitori/movimenti/{movimento_id}")

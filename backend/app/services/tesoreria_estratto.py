@@ -451,3 +451,121 @@ def estratto(righe: list, anni: list) -> dict:
                         "righe": out})
     return {"anni": blocchi, "saldo": sum((r.avere - r.dare for r in ordinate), ZERO),
             "anni_disponibili": sorted({r.data.year for r in ordinate})}
+
+
+# ── Modalità Check: righe che si pareggiano ────────────────────────────────────────────────────────────────────────
+GIORNI_CHECK = 180           # pagamento cercato fino a 180 gg dopo la fattura (e fino a 10 prima: proforma, anticipi)
+GIORNI_CHECK_PRIMA = 10
+MAX_COMBINAZIONE = 4         # una Ri.Ba./un bonifico paga al massimo 4 fatture insieme (o una fattura in 4 rate)
+MAX_CANDIDATI = 10           # combinazioni cercate tra le 10 righe più vicine: oltre, troppe somme uguali per caso
+REGOLE_CHECK = {"collegato": "collegamento certo", "numero": "numero della fattura nella causale",
+                "importo": "stesso importo", "somma": "somma di più righe", "manuale": "barrata a mano"}
+
+
+def pareggi(righe: list, certi: dict) -> dict:
+    """{chiave riga: (gruppo, regola)} per le righe dall'apertura che si annullano tra loro (somma Avere = somma Dare):
+    fatture (al netto di ritenute/omaggi/non dovuto, che si barrano con la loro fattura) e saldo di apertura da una
+    parte, pagamenti e note di credito dall'altra (rimborsi e storni in Avere come le fatture). In ordine:
+    1) `collegato`: `certi` {chiave pagamento: {fattura_id}} (abbinamento, carta, contanti, pagata a mano);
+    2) `numero`: pagamenti che citano il numero della fattura ('saldo FT 240', anche a rate);
+    3) `importo`: stesso importo, dal più vicino nel tempo; 4) `somma`: più fatture in un pagamento o più pagamenti
+    per una fattura, fino a MAX_COMBINAZIONE, scegliendo le righe più vecchie.
+    Le righe prima dell'apertura e quelle di chiusura/apertura vuote non entrano. Solo calcolo, nessun salvataggio."""
+    from itertools import combinations
+
+    attive = [r for r in righe if not r.prima_apertura and r.tipo not in ("chiusura",) and (r.dare or r.avere)]
+    nd = defaultdict(list)                                  # fattura_id → righe "non dovuto" (in Dare)
+    for r in attive:
+        if r.tipo == "non_dovuto" and r.fattura_id:
+            nd[r.fattura_id].append(r)
+    # voci da pareggiare: (chiavi, importo con segno, data, riga principale); + = da pagare, − = pagato
+    voci, per_fattura = [], {}
+    for r in attive:
+        if r.tipo == "non_dovuto" and r.fattura_id in {x.fattura_id for x in attive if x.tipo == "fattura"}:
+            continue
+        chiavi = [r.chiave] + ([x.chiave for x in nd[r.fattura_id]] if r.tipo == "fattura" else [])
+        valore = r.avere - r.dare - (sum((x.dare for x in nd[r.fattura_id]), ZERO) if r.tipo == "fattura" else ZERO)
+        if abs(valore) <= TOLLERANZA:                       # fattura tutta non dovuta (omaggio): già a zero
+            voci.append({"chiavi": chiavi, "valore": ZERO, "data": r.data, "riga": r, "zero": True})
+            continue
+        v = {"chiavi": chiavi, "valore": valore, "data": r.data, "riga": r}
+        voci.append(v)
+        if r.tipo == "fattura" and r.fattura_id:
+            per_fattura[r.fattura_id] = v
+    out, gruppo = {}, [0]
+
+    def libera(v):
+        return v["chiavi"][0] not in out
+
+    def chiudi(gruppo_voci, regola):
+        if any(not libera(v) for v in gruppo_voci):
+            return False
+        if abs(sum((v["valore"] for v in gruppo_voci), ZERO)) > TOLLERANZA:
+            return False
+        gruppo[0] += 1
+        for v in gruppo_voci:
+            for c in v["chiavi"]:
+                out[c] = (gruppo[0], regola)
+        return True
+
+    for v in voci:
+        if v.get("zero"):
+            gruppo[0] += 1
+            for c in v["chiavi"]:
+                out[c] = (gruppo[0], "importo")
+    per_chiave = {v["chiavi"][0]: v for v in voci}
+    # 1) collegamenti certi: pagamenti collegati alle stesse fatture formano un gruppo
+    legami = defaultdict(set)
+    for chiave, fatture in certi.items():
+        if chiave in per_chiave:
+            legami[frozenset(f for f in fatture if f in per_fattura)].add(chiave)
+    for fatture, pagamenti in legami.items():
+        if fatture:
+            chiudi([per_fattura[f] for f in fatture] + [per_chiave[p] for p in pagamenti], "collegato")
+    # 2) numero della fattura citato nella causale (anche rate)
+    pagamenti = [v for v in voci if v["valore"] < 0]
+    for f in sorted((v for v in voci if v["riga"].tipo == "fattura" and v["valore"] > 0), key=lambda v: v["data"]):
+        if not libera(f):
+            continue
+        cita = _re_numero(f["riga"].descrizione)
+        if cita is None:
+            continue
+        mie = [p for p in pagamenti if libera(p) and RE_CITA_FATTURA.search(p["riga"].descrizione.upper())
+               and cita.search(p["riga"].descrizione.upper()) and p["data"] >= f["data"] - timedelta(GIORNI_CHECK_PRIMA)]
+        if mie:
+            chiudi([f] + mie, "numero")
+
+    def vicini(v, altri):
+        da, a = v["data"] - timedelta(GIORNI_CHECK), v["data"] + timedelta(GIORNI_CHECK)
+        return sorted((x for x in altri if libera(x) and da <= x["data"] <= a),
+                      key=lambda x: abs((x["data"] - v["data"]).days))[:MAX_CANDIDATI]
+
+    # 3) stesso importo: da pagare ↔ pagato, il più vicino nel tempo (pagamento di preferenza dopo la fattura)
+    debiti = sorted((v for v in voci if v["valore"] > 0), key=lambda v: v["data"])
+    crediti = [v for v in voci if v["valore"] < 0]
+    for d in debiti:
+        if not libera(d):
+            continue
+        uguali = [c for c in vicini(d, crediti) if abs(c["valore"] + d["valore"]) <= TOLLERANZA
+                  and c["data"] >= d["data"] - timedelta(GIORNI_CHECK_PRIMA)]
+        if uguali:
+            uguali.sort(key=lambda c: (c["data"] < d["data"], abs((c["data"] - d["data"]).days)))
+            chiudi([d, uguali[0]], "importo")
+    # 4) somme: un pagamento per più fatture (Ri.Ba. di fine mese), più pagamenti per una fattura (rate)
+    for singola, molte in ((crediti, debiti), (debiti, crediti)):
+        for s in sorted(singola, key=lambda v: v["data"]):
+            if not libera(s):
+                continue
+            cand = vicini(s, molte)
+            trovata = None
+            for n in range(2, MAX_COMBINAZIONE + 1):
+                for combo in combinations(cand, n):
+                    if abs(sum((c["valore"] for c in combo), s["valore"])) <= TOLLERANZA:
+                        chiave = sum(c["data"].toordinal() for c in combo)
+                        if trovata is None or chiave < trovata[0]:
+                            trovata = (chiave, combo)
+                if trovata:
+                    break
+            if trovata:
+                chiudi([s, *trovata[1]], "somma")
+    return out

@@ -628,6 +628,19 @@ def test_estratto_conto_fornitore(client, Sessione):
     e = client.get("/tesoreria/fornitori/01111111111/estratto", params={"anni": "2026"}).json()
     assert e["anni"][0]["righe"][0]["nota_manuale"] == "chiedere la nota"
 
+    # modalità Check: fattura 200 e nota di credito 20 non si pareggiano → restano da mettere a posto (180 = saldo)
+    assert e["check"] == {"n_da_sistemare": 2, "da_sistemare": 180.0, "n_barrate": 0}
+    nc = e["anni"][0]["righe"][1]
+    assert nc["check"]["barrata"] is False
+    assert client.put("/tesoreria/fornitori/01111111111/check", json={"chiave": nc["chiave"], "barrata": True}).status_code == 200
+    e = client.get("/tesoreria/fornitori/01111111111/estratto", params={"anni": "2026"}).json()
+    assert e["anni"][0]["righe"][1]["check"] == {"barrata": True, "gruppo": None, "regola": "barrata a mano", "manuale": True}
+    assert e["check"] == {"n_da_sistemare": 1, "da_sistemare": 200.0, "n_barrate": 1}
+    assert client.put("/tesoreria/fornitori/01111111111/check", json={"chiave": nc["chiave"], "barrata": "si"}).status_code == 400
+    assert client.put("/tesoreria/fornitori/01111111111/check", json={"chiave": nc["chiave"], "barrata": None}).status_code == 200
+    e = client.get("/tesoreria/fornitori/01111111111/estratto", params={"anni": "2026"}).json()
+    assert e["check"]["n_barrate"] == 0
+
     # A2A: 'A2A SPA' non basta per il nome (parola corta) → possibile, poi imparato con un clic
     a2a = client.get("/tesoreria/fornitori/02222222222/estratto").json()
     assert a2a["saldo"] == 80 and a2a["possibili"][0]["nome_banca"] == "A2A" and a2a["possibili"][0]["n"] == 1

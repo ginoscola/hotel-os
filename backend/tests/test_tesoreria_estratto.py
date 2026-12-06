@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.services.tesoreria_estratto import (  # noqa: E402
     Fornitore, Riga, aggiungi_apertura, aggiungi_chiusure, fatture_pagate_dopo, assegna_movimenti, contanti_presunti, e_rimborso, estratto,
     nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, righe_fattura, causale_breve,
-    assegna_marketplace, e_marketplace, ordine_nel_movimento,
+    assegna_marketplace, e_marketplace, ordine_nel_movimento, pareggi,
 )
 from app.services.tesoreria_carte_attribuzione import FatturaCandidata  # noqa: E402
 
@@ -262,3 +262,37 @@ def test_assegna_marketplace_per_numero_d_ordine():
     assegnati, liberi = assegna_marketplace(movimenti, candidate, ordini)
     assert assegnati == {1: ("22", "marketplace_ordine"), 3: ("21", "marketplace")}
     assert list(liberi) == [2]
+
+
+def test_pareggi_modalita_check():
+    """Modalità Check: righe che si annullano tra loro, per regola; resta quel che va messo a posto."""
+    g = date(2026, 6, 30)
+    def fa(k, giorno, avere, numero, fid):
+        return Riga(k, giorno, "fattura", f"Fattura n. {numero} del {giorno.strftime('%d/%m/%Y')}", avere=D(avere),
+                    fattura_id=fid)
+    righe = [
+        Riga("vecchia", date(2025, 5, 1), "fattura", "Fattura n. 1 del 01/05/2025", avere=D("50"), fattura_id=90,
+             prima_apertura=True),                                                         # prima dell'apertura: fuori
+        fa("F1", date(2026, 4, 2), "6100", "112", 1),                                          # due rate citano il numero
+        Riga("M1", date(2026, 4, 14), "banca", "Bonifico – saldo rata 1 di 2 FT 112", dare=D("3050")),
+        Riga("M2", date(2026, 6, 1), "banca", "Bonifico – saldo rata 2 di 2 FT 112", dare=D("3050")),
+        fa("F2", g, "219.60", "240", 2),                                                      # collegamento certo
+        Riga("S9", date(2026, 8, 5), "carta", "Pagata con Carta BCC", dare=D("219.60")),
+        fa("F3", g, "98.82", "242", 3), fa("F4", date(2026, 7, 28), "291.58", "292", 4),       # Ri.Ba. per due fatture
+        Riga("M3", date(2026, 8, 31), "banca", "Ri.Ba. del 31/08/2026", dare=D("390.40")),
+        fa("F5", date(2026, 8, 31), "190.20", "326", 5),                                      # stesso importo
+        Riga("M4", date(2026, 9, 30), "banca", "Ri.Ba. del 30/09/2026", dare=D("190.20")),
+        fa("F6", date(2026, 9, 1), "122", "400", 6),                                          # con ritenuta
+        Riga("F6:nd", date(2026, 9, 1), "non_dovuto", "Ritenuta d'acconto", dare=D("22"), fattura_id=6),
+        Riga("M5", date(2026, 9, 20), "banca", "Bonifico – compenso", dare=D("100")),
+        fa("F7", date(2026, 10, 1), "77.77", "500", 7),                                       # da mettere a posto
+    ]
+    p = pareggi(righe, certi={"S9": {2}})
+    regole = {k: v[1] for k, v in p.items()}
+    assert regole["F2"] == regole["S9"] == "collegato"
+    assert regole["F1"] == regole["M1"] == regole["M2"] == "numero"
+    assert regole["F5"] == regole["M4"] == "importo"
+    assert regole["F3"] == regole["F4"] == regole["M3"] == "somma"
+    assert regole["F6"] == regole["F6:nd"] == regole["M5"] == "importo"
+    assert p["F3"][0] == p["M3"][0] != p["F5"][0]                    # stesso gruppo solo per righe che si pareggiano
+    assert "F7" not in p and "vecchia" not in p

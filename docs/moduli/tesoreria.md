@@ -249,6 +249,15 @@ Sklum, Metro.de…).
   causale lo dice. Formato Data · Descrizione · Dare · Avere · Saldo · Note; codice conto 601.xxxxx.
 - Elenco fornitori, filtri (solo frontend, `FILTRO_SALDO` in `TabFornitori.jsx`, soglia 0,01 €): Tutti · Con saldo
   (≠ 0) · Con saldo avere (> 0, da pagare) · Con saldo dare (< 0, pagato in anticipo) · Con note.
+- **Modalità Check (v4.53.0)** nell'estratto (interruttore, preferenza in `localStorage('tesoreria_estratto_check')`):
+  barrate le righe dall'apertura che si pareggiano, `pareggi(righe, certi)` in `tesoreria_estratto.py` (pura, solo
+  calcolo): 1) collegamenti certi (`collegamenti_certi()`: abbinamento con scadenze Passcom/rate XML, carta, contanti,
+  pagata a mano); 2) numero della fattura citato nella causale, anche a rate; 3) stesso importo, il più vicino;
+  4) somme fino a 4 righe tra le 10 più vicine (Ri.Ba. per più fatture, fattura in rate), le più vecchie. Ritenute e
+  non dovuto si barrano con la loro fattura. Spunta a mano salvata in `tesoreria_estratto_check` (piva, chiave,
+  barrata True/False; `PUT /fornitori/{piva}/check`, `null` = torna all'automatico). Riquadro «Da mettere a posto» =
+  righe non barrate e somma (= saldo se le barrature a mano sono in pari); «Nascondi le barrate». Al 06/12/2026: 114
+  fornitori su 184 tutti barrati; MARR no (più Ri.Ba. lo stesso giorno per decine di fatture: serve lo scadenzario).
 - Estratto di un fornitore: «←» torna all'elenco com'era (ricerca, filtro, ordinamento, sezioni aperte, posizione
   nella pagina: stato `vista` tenuto in `TabFornitori`), «Tutti i fornitori» lo riapre senza ricerca né filtri.
 - **Apertura** `app_config.tesoreria_estratti_apertura` (default 2026-01-01): prima solo consultazione; saldo di apertura =

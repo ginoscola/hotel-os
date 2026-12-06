@@ -720,6 +720,20 @@ class TesoreriaEstrattoChiusura(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
+class TesoreriaEstrattoCheck(Base):
+    """Modalità Check dell'estratto di un fornitore: riga barrata (`barrata` True) o tolta dal pareggio automatico
+    (False) a mano. `chiave` come le note ('F:{impronta}', 'M:{id}', 'S:{id}', 'A:{data}'…)."""
+    __tablename__ = "tesoreria_estratto_check"
+    __table_args__ = (UniqueConstraint("piva", "chiave", name="uq_tesoreria_estratto_check"),)
+
+    id         = Column(Integer, primary_key=True, autoincrement=True)
+    piva       = Column(String(30), nullable=False)
+    chiave     = Column(String(200), nullable=False)
+    barrata    = Column(Boolean, nullable=False)
+    utente_id  = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 
 # ── Estratti conto delle carte (PDF Amex, BCC, prepagata TASCA) ─────────────────
 
