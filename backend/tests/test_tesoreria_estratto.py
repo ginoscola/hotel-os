@@ -190,6 +190,14 @@ def test_rate_che_citano_la_fattura_prima_dell_apertura():
     corta = [Riga("f", date(2025, 11, 1), "fattura", "Fattura n. 7 del 01/11/2025", avere=D("90"), fattura_id=1),
              Riga("a", date(2026, 2, 1), "banca", "Bonifico – ft 7 e altre", dare=D("50"))]
     assert fatture_pagate_dopo(corta, ap) == []
+    # la numerazione riparte ogni anno: 'FT 112' del 2026 paga la ft 112 del 2026, non quella del 2025
+    stesso = [Riga("f", date(2025, 4, 22), "fattura", "Fattura n. 112 del 22/04/2025", avere=D("851.56"), fattura_id=1),
+              Riga("g", date(2026, 4, 2), "fattura", "Fattura n. 112 del 02/04/2026", avere=D("6100"), fattura_id=2),
+              Riga("a", date(2026, 4, 14), "banca", "Bonifico – saldo rata 1 di 2 FT 112", dare=D("3050"))]
+    assert fatture_pagate_dopo(stesso, ap) == []
+    # ...ma una rata pagata prima che esista la ft 112 del 2026 è ancora della ft 112 del 2025
+    stesso[2] = Riga("a", date(2026, 1, 20), "banca", "Bonifico – saldo FT 112", dare=D("851.56"))
+    assert [(f.fattura_id, d) for f, d in fatture_pagate_dopo(stesso, ap)] == [(1, D("851.56"))]
 
 
 AMZN = "SDD Core - Richiesta Incasso SEPA 43-26 AMZN Mktp IT 4YZB77IHGFR38B3P AMAZON PAYMENTS EUROPE S.C.A."

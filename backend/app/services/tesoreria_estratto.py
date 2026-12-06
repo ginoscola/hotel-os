@@ -313,11 +313,17 @@ TIPI_PAGAMENTO = ("banca", "manuale", "contanti", "carta")
 RE_CITA_FATTURA = re.compile(r"\b(?:FT|FATT)")       # causale che cita una fattura: solo lì si cerca il numero
 
 
+def _numero(descrizione: str) -> Optional[str]:
+    """Numero della fattura nella descrizione della riga ('Fattura n. 4/1 del …' → '4/1')."""
+    m = re.search(r"n\. (.+?) del \d", descrizione)
+    return m.group(1).strip().upper() if m else None
+
+
 def _re_numero(descrizione: str):
     """Regex che riconosce il numero della fattura citato in una causale ('FT 4/1', 'fattura n. 4-1'), o None se il
     numero è troppo corto per non confondersi (almeno 3 caratteri, separatori compresi)."""
-    m = re.search(r"n\. (.+?) del \d", descrizione)
-    return _regex_numero(m.group(1).strip().upper()) if m else None
+    numero = _numero(descrizione)
+    return _regex_numero(numero) if numero else None
 
 
 @lru_cache(maxsize=10_000)
@@ -349,11 +355,18 @@ def fatture_pagate_dopo(righe: list, apertura: date) -> list:
     # rate che citano il numero della fattura ('saldo ft 4/1', 'FT 4-1'): affitto Du Parc 2025 pagato in 5 bonifici.
     # Si cerca solo nei pagamenti che citano una fattura: di regola nessuno, e la ricerca non si prepara nemmeno
     citanti = [(p, p.descrizione.upper()) for p in pagamenti if RE_CITA_FATTURA.search(p.descrizione.upper())]
+    # la numerazione riparte ogni anno: 'saldo FT 112' di aprile 2026 è della ft 112 del 2026 (NEST), non di quella
+    # del 2025 con lo stesso numero. Vale la fattura dopo l'apertura con quel numero già emessa al giorno del pagamento
+    numeri_dopo = defaultdict(list)
+    for g in dopo:
+        numeri_dopo[_numero(g.descrizione)].append(g.data)
     for f in sorted(prima, key=lambda f: f.data) if citanti else []:
         cita = _re_numero(f.descrizione)
         if cita is None:
             continue
-        mie = [p for p, testo in citanti if p.chiave not in pagamenti_usati and cita.search(testo)]
+        piu_recenti = numeri_dopo.get(_numero(f.descrizione), [])
+        mie = [p for p, testo in citanti if p.chiave not in pagamenti_usati and cita.search(testo)
+               and not any(d <= p.data for d in piu_recenti)]
         if mie:
             pagato = min(sum((p.dare for p in mie), ZERO), dovuti[f.fattura_id])
             pagamenti_usati.update(p.chiave for p in mie)

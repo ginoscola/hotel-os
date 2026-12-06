@@ -252,7 +252,9 @@ Sklum, Metro.de…).
 - Estratto di un fornitore: «←» torna all'elenco com'era (ricerca, filtro, ordinamento, sezioni aperte, posizione
   nella pagina: stato `vista` tenuto in `TabFornitori`), «Tutti i fornitori» lo riapre senza ricerca né filtri.
 - **Apertura** `app_config.tesoreria_estratti_apertura` (default 2026-01-01): prima solo consultazione; saldo di apertura =
-  aperte in Passcom + fatture precedenti pagate dopo (anche rate che citano il numero). Contanti presunti (MP01 chiusa
+  aperte in Passcom + fatture precedenti pagate dopo (anche rate che citano il numero; la numerazione riparte
+  ogni anno: la citazione vale per la fattura dopo l'apertura con lo stesso numero già emessa al giorno del pagamento,
+  v4.52.1, NEST 'saldo FT 112' del 2026). Contanti presunti (MP01 chiusa
   in Passcom senza pagamento) solo prima dell'apertura. Flag "Considera chiuso l'anno precedente" per anno.
 - Assegnazione pagamenti: scelta a mano > abbinamento > IBAN > alias > nome (spareggio sulle parole identiche).
 - **Restituzioni a clienti** (caparre rese, conti errati, cauzioni, penali OTA: rimborsi di pagamenti anticipati, il
