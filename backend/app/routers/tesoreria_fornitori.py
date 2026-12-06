@@ -38,8 +38,9 @@ from app.routers.tesoreria_shared import cella_data, cella_importo, euro, puo_mo
 from app.services.tesoreria_abbinamento import forza_nome, normalizza_nome
 from app.services.tesoreria_estratto import (
     GIORNI_SENZA_BANCA, NOMI_ABI, REGOLE, Fornitore, Riga, aggiungi_apertura, aggiungi_chiusure, assegna_marketplace,
-    RE_ORDINE_AMAZON, RE_ORDINE_XML, REGOLE_CHECK, TIPI_INTEGRAZIONE, pareggi, assegna_movimenti, contanti_presunti, e_marketplace, e_rimborso,
-    estratto, nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, righe_fattura,
+    PREFISSO_SCONTRINO, RE_ORDINE_AMAZON, RE_ORDINE_XML, REGOLE_CHECK, TIPI_INTEGRAZIONE, pareggi, assegna_movimenti, contanti_presunti, e_marketplace, e_rimborso,
+    estratto, nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, riga_scontrino,
+    righe_fattura,
 )
 from app.services.tesoreria_fatture import PREFISSO_CHIAVE, impronta_da_chiave, omaggio_senza_rivalsa
 from app.utils.locale_it import formatta_euro_it
@@ -283,6 +284,8 @@ def righe_fornitore(dati: dict, piva: str) -> list:
         righe.append(Riga(f"S:{s.id}", s.data_operazione, "carta", descrizione_spesa(s, nome_conto),
                           dare=s.importo if s.importo > 0 else ZERO, avere=-s.importo if s.importo < 0 else ZERO,
                           regola=f"carta_{a.regola}"))
+        if a.scontrino:
+            righe.append(riga_scontrino(righe[-1]))
     righe.extend(riga_entrata(m, regola) for m, regola in dati["entrate"].get(piva, []))
     for c in dati["contanti"].get(piva, []):
         numeri = ", ".join(s.numero_documento or "" for s in c["scadenze"])
@@ -291,7 +294,9 @@ def righe_fornitore(dati: dict, piva: str) -> list:
                     + (f" – ft {numeri}" if numeri else "") + (f" – {c['nota']}" if c["nota"] else ""),
                     dare=c["importo"])
         totale = sum((s.importo for s in c["scadenze"]), ZERO)
-        if not c["scadenze"]:
+        if c.get("scontrino"):
+            righe.append(riga_scontrino(riga))
+        elif not c["scadenze"]:
             riga.note.append("Non collegato a fatture")
         elif abs(totale - c["importo"]) > Decimal("0.01"):
             riga.note.append(f"Fatture collegate per {formatta_euro_it(totale)}: differenza "
@@ -315,12 +320,14 @@ def righe_fornitore(dati: dict, piva: str) -> list:
     return righe
 
 
-def _riga_json(r: Riga, saldo: Decimal, note_manuali: dict, check: Optional[dict] = None) -> dict:
+def _riga_json(r: Riga, saldo: Decimal, note_manuali: dict, check: Optional[dict] = None,
+               con_scontrino: frozenset = frozenset()) -> dict:
     check = check or {}
     return {"check": check.get(r.chiave), "chiave": r.chiave, "data": r.data, "tipo": r.tipo, "descrizione": r.descrizione, "dare": euro(r.dare),
             "avere": euro(r.avere), "saldo": euro(saldo), "note": r.note, "nota_manuale": note_manuali.get(r.chiave),
             "fattura_id": r.fattura_id, "movimento_id": r.movimento_id, "prima_apertura": r.prima_apertura,
             "spesa_id": int(r.chiave[2:]) if r.chiave.startswith("S:") else None,       # spesa con carta
+            "con_scontrino": r.chiave in con_scontrino,       # pagamento documentato da scontrino
             "collegato_con": REGOLE.get(r.regola) if r.regola else None}
 
 
@@ -347,6 +354,7 @@ def _estratto_fornitore(db: Session, piva: str, anni: Optional[str]) -> dict:
     tutto = estratto(righe, [])
     est = estratto(righe, _anni(anni, tutto["anni_disponibili"]))
     check = stato_check(db, dati, piva, righe)
+    con_scontrino = frozenset(r.chiave[len(PREFISSO_SCONTRINO):] for r in righe if r.tipo == "scontrino")
     codice = next(iter(forn.codici), None)
     da_assegnare = [{"movimento_id": m, "data": dati["movimenti"][m].data, "importo": euro(-dati["movimenti"][m].importo),
                      "controparte": dati["movimenti"][m].controparte,
@@ -367,7 +375,7 @@ def _estratto_fornitore(db: Session, piva: str, anni: Optional[str]) -> dict:
                   "chiusura_possibile": b["anno"] > dati["apertura"].year, "chiusura_precedente": b["anno"] in dati["chiusure"].get(piva, set()),
                   "saldo_iniziale": euro(b["saldo_iniziale"]), "dare": euro(b["dare"]),
                   "avere": euro(b["avere"]), "saldo_finale": euro(b["saldo_finale"]),
-                  "righe": [_riga_json(r, s, dati["note"], check) for r, s in b["righe"]]} for b in est["anni"]],
+                  "righe": [_riga_json(r, s, dati["note"], check, con_scontrino) for r, s in b["righe"]]} for b in est["anni"]],
         "da_assegnare": sorted(da_assegnare, key=lambda x: x["data"], reverse=True),
         "possibili": possibili,
         "note_generali": _note_generali(tutto["saldo"], passcom),
@@ -398,7 +406,12 @@ def collegamenti_certi(db: Session, dati: dict, piva: str) -> dict:
     for impronta, spesa in dati["carte"]["fatture"].items():
         if impronta in id_di_impronta:
             certi[f"S:{spesa.id}"].add(id_di_impronta[impronta])
+    for s, a, _codice, _nome in dati["carte"]["per_piva"].get(piva, []):
+        if a.scontrino:
+            certi[f"S:{s.id}"].add(f"{PREFISSO_SCONTRINO}S:{s.id}")
     for c in dati["contanti"].get(piva, []):
+        if c.get("scontrino"):
+            certi[f"C:{c['cassa_id']}"].add(f"{PREFISSO_SCONTRINO}C:{c['cassa_id']}")
         certi[f"C:{c['cassa_id']}"] |= {fattura_di_chiave[s.chiave] for s in c["scadenze"] if s.chiave in fattura_di_chiave}
     for p in dati["pagate"].get(piva, []):
         if p.chiave in fattura_di_chiave:

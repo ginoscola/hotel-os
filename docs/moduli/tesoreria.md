@@ -297,6 +297,9 @@ Sklum, Metro.de…).
 - **Contanti = uscita della Cassa di Corrispettivi** (`cassa_movimenti` rettifica negativa, unico dato) collegata con
   `tesoreria_contanti`; "Pagata in contanti" la crea (serve permesso Cash Flow modificare **e** admin). Effetto: stato
   `pagata_manuale` "In contanti (Cassa)".
+- Uscita di contante al fornitore **senza fatture** documentata da scontrino: `tesoreria_contanti.scontrino` (`PUT
+  /contanti/{cassa_id}/scontrino {scontrino}`, 400 se collegata a fatture), stessa riga `scontrino` in Avere
+  nell'estratto; resta se si ricollega lo stesso fornitore senza fatture, cade collegando fatture.
 - **Assegni (v4.49.0)**: la banca non riporta il beneficiario (`13//00`, "Vs assegno n."). Assegni emessi dall'apertura
   senza fornitore → Fornitori → «Pagamenti da assegnare» (`tipo` assegno) con i fornitori proposti per importo
   (`proposte_per_importo()`: fattura, o nota di credito per le entrate, di pari importo entro 120 giorni; solo proposta,
@@ -358,6 +361,14 @@ Sklum, Metro.de…).
   Estratto: riga carta con «Non è suo» (`{da_assegnare: true}`, salvato come piva `''`: torna in lista e l'automatico
   non la riprende) e «Automatico» se scelta a mano. Admin → Cash Flow → «Nomi in carta» (`?s=tes-carte-nomi`): cambia
   fornitore o «Dimentica».
+- **Scontrino del fornitore (v4.54.0)**: spesa che resta del fornitore ma senza fattura elettronica (farmacia,
+  supermercato, piccoli negozi). `tesoreria_carte_spese_fornitore.scontrino` True/False a mano (`PUT
+  /carte/spese/{id}/scontrino {scontrino: true|false|null}`; se la spesa non ha scelta a mano la crea con il fornitore
+  attuale), NULL = come il nome in carta: `tesoreria_carte_nomi.scontrino` «di solito scontrino» (solo con un fornitore;
+  checkbox in Admin → Nomi in carta) vale quando non c'è una fattura di pari importo nella finestra. La spesa con
+  scontrino non paga fatture. Nell'estratto: riga `scontrino` in Avere di pari importo, chiave `SC:` + chiave del
+  pagamento (`riga_scontrino()`), collegamento certo nel Check; il pagamento non chiude fatture prima dell'apertura.
+  Pulsante «Scontrino»/«Annulla scontrino» sulla riga carta (Annulla = `false`, si aspetta la fattura anche col nome).
 
 ## Trappole note
 - Mai `toISOString()` per le date; campi data che salvano subito → `InputDataSalvata` (all'uscita), il backend rifiuta

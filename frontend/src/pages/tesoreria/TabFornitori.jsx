@@ -19,6 +19,7 @@ import UsciteContanti from './UsciteContanti.jsx'
 import VistaFattura from './VistaFattura.jsx'
 
 const TIPI_DOCUMENTO = ['fattura', 'nota_credito', 'non_dovuto']   // righe con il documento SDI da aprire
+const NON_COLLEGATO = 'Non collegato a fatture'                     // nota del backend sulle uscite di contante libere
 const LINK = { background: 'none', border: 0, padding: 0, font: 'inherit', color: colors.primary, cursor: 'pointer', textAlign: 'left' }
 
 const FILTRI = [
@@ -270,7 +271,7 @@ function SpuntaCheck({ r, puoModificare, onCheck }) {
   )
 }
 
-function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContanti, onVedi, check, nascondiBarrate, onCheck }) {
+function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContanti, onScontrino, onVedi, check, nascondiBarrate, onCheck }) {
   const righe = check && nascondiBarrate ? b.righe.filter(r => !r.check?.barrata) : b.righe
   const colonne = check ? 1 : 0
   return (
@@ -319,7 +320,15 @@ function TabellaAnno({ b, puoModificare, onNota, onTogli, onAutomatico, onContan
                 {r.spesa_id && r.collegato_con === 'carta: scelto a mano' && (
                   <Button size="sm" variant="ghost" onClick={() => onAutomatico(r)}>Automatico</Button>
                 )}
-                {r.tipo === 'contanti' && r.chiave.startsWith('C:') && <Button size="sm" variant="ghost" onClick={() => onContanti(r)}>Fatture…</Button>}
+                {(r.spesa_id && r.dare > 0) || (r.tipo === 'contanti' && r.chiave.startsWith('C:')
+                  && (r.con_scontrino || r.note.includes(NON_COLLEGATO))) ? (
+                    <Button size="sm" variant="ghost" onClick={() => onScontrino(r, !r.con_scontrino)}
+                      title={r.con_scontrino ? 'Torna ad aspettare la fattura elettronica'
+                        : 'Pagato con scontrino, nessuna fattura elettronica: una riga in Avere pareggia il pagamento'}>
+                      {r.con_scontrino ? 'Annulla scontrino' : 'Scontrino'}
+                    </Button>
+                  ) : null}
+                {r.tipo === 'contanti' && r.chiave.startsWith('C:') && !r.con_scontrino && <Button size="sm" variant="ghost" onClick={() => onContanti(r)}>Fatture…</Button>}
               </Td>
             )}
           </tr>
@@ -396,6 +405,10 @@ function Estratto({ piva, permessi, onIndietro, onTutti }) {
     chiusa ? `${anno}: il saldo degli anni precedenti è considerato chiuso` : `${anno}: torna il saldo degli anni precedenti`)
   const automatico = r => azione(() => api.delete(r.spesa_id ? `/tesoreria/carte/spese/${r.spesa_id}/fornitore`
     : `/tesoreria/fornitori/movimenti/${r.movimento_id}`), 'Torna all\'assegnazione automatica')
+  const scontrino = (r, si) => azione(() => (r.spesa_id
+    ? api.put(`/tesoreria/carte/spese/${r.spesa_id}/scontrino`, { scontrino: si })
+    : api.put(`/tesoreria/contanti/${r.chiave.slice(2)}/scontrino`, { scontrino: si })),
+  si ? 'Segnato come scontrino: nessuna fattura attesa' : 'Scontrino tolto: si aspetta la fattura')
   const salvaCheck = (r, barrata) => azione(() => api.put(`/tesoreria/fornitori/${encodeURIComponent(piva)}/check`,
     { chiave: r.chiave, barrata }))
 
@@ -504,7 +517,7 @@ function Estratto({ piva, permessi, onIndietro, onTutti }) {
             </label>
           )}>
             {b.righe.length === 0 && <p className="ui-text-muted" style={{ marginTop: 0 }}>Nessun movimento nell'anno.</p>}
-            <TabellaAnno b={b} puoModificare={puoModificare} onNota={setNota} onTogli={togli} onAutomatico={automatico} onVedi={setVedi}
+            <TabellaAnno b={b} puoModificare={puoModificare} onNota={setNota} onTogli={togli} onAutomatico={automatico} onScontrino={scontrino} onVedi={setVedi}
               onContanti={r => setContanti({ cassaId: Number(r.chiave.slice(2)), data: r.data, importo: r.dare })}
               check={check} nascondiBarrate={nascondiBarrate} onCheck={salvaCheck} />
           </Card>
@@ -515,7 +528,8 @@ function Estratto({ piva, permessi, onIndietro, onTutti }) {
         fatture precedenti pagate dopo; gli anni prima restano da consultare (in grigio) ma non contano.
         Ricostruito da fatture elettroniche e pagamenti (banca, contanti in Cassa, pagate a mano, carta), più i rimborsi
         ricevuti dal fornitore. Le fatture da pagare in contanti già chiuse in Passcom, senza uscita in Cassa, risultano
-        pagate in contanti (presunto). In giallo le righe con cose da verificare. «Non è suo» toglie un pagamento attribuito
+        pagate in contanti (presunto). «Scontrino» su una spesa con carta o un'uscita di contante senza fattura (farmacia,
+        supermercato, piccoli negozi) aggiunge il documento in Avere che la pareggia. In giallo le righe con cose da verificare. «Non è suo» toglie un pagamento attribuito
         a torto; «Nota» aggiunge un appunto alla riga.
       </p>
 

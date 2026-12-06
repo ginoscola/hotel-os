@@ -689,6 +689,8 @@ class TesoreriaContanti(Base):
     cassa_movimento_id = Column(Integer, ForeignKey("cassa_movimenti.id", ondelete="CASCADE"), nullable=False, unique=True)
     piva               = Column(String(30), nullable=False, index=True)
     fornitore          = Column(String(200), nullable=False)
+    # pagato con scontrino, nessuna fattura elettronica attesa: nell'estratto del fornitore il documento è lo scontrino
+    scontrino          = Column(Boolean, nullable=False, default=False, server_default="false")
     utente_id          = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at         = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -794,6 +796,8 @@ class TesoreriaCartaSpesaFornitore(Base):
     id         = Column(Integer, primary_key=True, autoincrement=True)
     spesa_id   = Column(Integer, ForeignKey("tesoreria_carte_spese.id", ondelete="CASCADE"), nullable=False, unique=True)
     piva       = Column(String(30), nullable=True, index=True)
+    # spesa documentata da scontrino (nessuna fattura): True/False scelto a mano, NULL = come il nome in carta
+    scontrino  = Column(Boolean, nullable=True)
     utente_id  = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -806,6 +810,9 @@ class TesoreriaCartaNome(Base):
     id         = Column(Integer, primary_key=True, autoincrement=True)
     nome       = Column(String(100), nullable=False, unique=True)
     piva       = Column(String(30), nullable=True)
+    # «di solito scontrino» (supermercati, piccoli negozi): spese al fornitore ma senza fattura, salvo una fattura di
+    # pari importo nella finestra
+    scontrino  = Column(Boolean, nullable=False, default=False, server_default="false")
     esempio    = Column(String(300), nullable=True)                     # descrizione originale di una spesa
     utente_id  = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

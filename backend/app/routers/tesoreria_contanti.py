@@ -53,7 +53,7 @@ def pagate_contanti(db: Session) -> dict:
 
 
 def contanti_per_fornitore(db: Session) -> dict:
-    """{piva: [{cassa_id, data, importo (positivo), nota, scadenze: [TesoreriaContantiScadenza]}]}."""
+    """{piva: [{cassa_id, data, importo (positivo), nota, scadenze: [TesoreriaContantiScadenza], scontrino}]}."""
     scad = {}
     for s in db.query(TesoreriaContantiScadenza):
         scad.setdefault(s.contanti_id, []).append(s)
@@ -62,7 +62,8 @@ def contanti_per_fornitore(db: Session) -> dict:
             .join(CassaMovimento, CassaMovimento.id == TesoreriaContanti.cassa_movimento_id) \
             .filter(CassaMovimento.tipo == "rettifica", CassaMovimento.importo < 0, CassaMovimento.is_test.is_(False)):
         out.setdefault(c.piva, []).append({"cassa_id": mov.id, "data": mov.data, "importo": -mov.importo,
-                                           "nota": mov.note, "scadenze": scad.get(c.id, [])})
+                                           "nota": mov.note, "scadenze": scad.get(c.id, []),
+                                           "scontrino": c.scontrino})
     return out
 
 
@@ -162,10 +163,13 @@ def _collega(db: Session, mov: CassaMovimento, piva: str, chiavi: list, ctx: dic
     occupate = [k for k in chiavi if disponibili[k]["altro_contante"]]
     if occupate:
         raise HTTPException(409, "Una o più fatture sono già collegate a un'altra uscita di contante")
+    # lo scontrino resta se si ricollega allo stesso fornitore senza fatture
+    scontrino = bool(esistente and esistente.scontrino and esistente.piva == piva and not chiavi)
     if esistente:
         db.delete(esistente)
         db.flush()
-    c = TesoreriaContanti(cassa_movimento_id=mov.id, piva=piva, fornitore=ctx["nomi"][piva], utente_id=utente_id)
+    c = TesoreriaContanti(cassa_movimento_id=mov.id, piva=piva, fornitore=ctx["nomi"][piva], utente_id=utente_id,
+                          scontrino=scontrino)
     db.add(c)
     db.flush()
     for k in chiavi:
@@ -280,6 +284,24 @@ def collega_uscita(cassa_id: int, body: dict = Body(...), db: Session = Depends(
     _collega(db, mov, body.get("piva") or "", body.get("chiavi") or [], _contesto(db), getattr(utente, "id", None))
     db.commit()
     return {"cassa_id": cassa_id}
+
+
+@router.put("/contanti/{cassa_id}/scontrino")
+def scontrino_uscita(cassa_id: int, body: dict = Body(...), db: Session = Depends(get_db),
+                     utente=Depends(puo_modificare)):
+    """Uscita di contante al fornitore documentata da scontrino (`{scontrino: true|false}`), nessuna fattura: nell'estratto
+    una riga in Avere la pareggia. Solo per uscite collegate a un fornitore e a nessuna fattura."""
+    if body.get("scontrino") not in (True, False):
+        raise HTTPException(400, "scontrino: true o false")
+    c = db.query(TesoreriaContanti).filter(TesoreriaContanti.cassa_movimento_id == cassa_id).first()
+    if c is None:
+        raise HTTPException(404, "Uscita non collegata a un fornitore")
+    if body["scontrino"] and db.query(TesoreriaContantiScadenza.id).filter(
+            TesoreriaContantiScadenza.contanti_id == c.id).first() is not None:
+        raise HTTPException(400, "L'uscita è collegata a fatture: scollegale prima")
+    c.scontrino, c.utente_id = body["scontrino"], getattr(utente, "id", None)
+    db.commit()
+    return {"cassa_id": cassa_id, "scontrino": c.scontrino}
 
 
 @router.delete("/contanti/{cassa_id}")

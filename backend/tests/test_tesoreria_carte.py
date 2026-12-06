@@ -338,6 +338,27 @@ def test_una_fattura_pagata_da_una_spesa_sola():
     assert a[1].fattura == "F1" and (a[2].piva, a[2].fattura) == (None, None)   # nome diverso: da assegnare
 
 
+def test_attribuzione_scontrino():
+    """Spesa del fornitore senza fattura: scontrino scelto a mano o dal nome «di solito scontrino» (salvo una fattura
+    di pari importo nella finestra); "ha la fattura" a mano batte il nome. Una spesa con scontrino non paga fatture."""
+    from app.services.tesoreria_carte_attribuzione import attribuisci
+    g = date(2026, 6, 17)
+    f = [_fc("F1", "111", "Parafarmacia Verdi", date(2026, 6, 18), "12.00"),
+         _fc("F2", "222", "Negozio Blu", date(2026, 6, 18), "40.00")]
+    spese = [_spesa(1, g, "PARAFARMACIA VERDI ITA", "23.58"),     # nome «di solito scontrino», nessuna fattura
+             _spesa(2, g, "PARAFARMACIA VERDI ITA", "12.00"),     # c'è la fattura di pari importo: la paga
+             _spesa(3, g, "PARAFARMACIA VERDI ITA", "9.90"),      # a mano: ha la fattura (che arriverà)
+             _spesa(4, g, "NEGOZIO BLU", "40.00")]                # a mano scontrino: non paga F2
+    nomi = {"PARAFARMACIA VERDI ITA": "111"}
+    a = attribuisci(spese, f, {}, {3: "111", 4: "222"}, nomi, {3: False, 4: True},
+                    frozenset({"PARAFARMACIA VERDI ITA"}))
+    assert (a[1].piva, a[1].scontrino, a[1].fattura) == ("111", True, None)
+    assert (a[2].scontrino, a[2].fattura) == (False, "F1")
+    assert (a[3].piva, a[3].scontrino) == ("111", False)
+    assert (a[4].piva, a[4].scontrino, a[4].fattura) == ("222", True, None)
+    assert not attribuisci(spese[:1], f, {}, {}, nomi)[1].scontrino        # senza «di solito scontrino»
+
+
 def test_tasca_piede_pagina_tagliato():
     e = leggi_estratto(TASCA.rstrip("\n") + " Totale Movimenti 408.60 EUR Lista Autorizzazioni NOTA: testo lungo\n")
     assert e.righe[-1].descrizione == "SUPERMERCATO"

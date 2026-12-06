@@ -72,7 +72,7 @@ class Riga:
     chiave: str                 # chiave della nota manuale
     data: date
     tipo: str                   # fattura | nota_credito | non_dovuto | banca | entrata | manuale | carta | contanti
-                                # | chiusura | apertura
+                                # | scontrino | chiusura | apertura
     descrizione: str
     dare: Decimal = ZERO
     avere: Decimal = ZERO
@@ -309,6 +309,15 @@ def aggiungi_chiusure(righe: list, anni_chiusi: set) -> None:
 
 
 TIPI_PAGAMENTO = ("banca", "manuale", "contanti", "carta")
+PREFISSO_SCONTRINO = "SC:"      # riga scontrino = "SC:" + chiave del pagamento che documenta ("SC:S:12", "SC:C:7")
+
+
+def riga_scontrino(pagamento: Riga) -> Riga:
+    """Documento di un pagamento senza fattura elettronica (scontrino di farmacia, supermercato, piccolo negozio): riga
+    in Avere di pari importo, così il pagamento non resta un credito verso il fornitore."""
+    return Riga(PREFISSO_SCONTRINO + pagamento.chiave, pagamento.data, "scontrino",
+                f"Scontrino del {pagamento.data.strftime('%d/%m/%Y')} (nessuna fattura elettronica)",
+                avere=pagamento.dare, dare=pagamento.avere)
 
 
 
@@ -359,8 +368,9 @@ def fatture_pagate_dopo(righe: list, apertura: date, stornate: Optional[set] = N
     usate, out, pagamenti_usati = set(), [], set()
     # anche le note di credito dopo l'apertura chiudono fatture di prima (fattura sbagliata di dicembre stornata a
     # gennaio): finiscono in `stornate` (fattura_id) per la descrizione
+    con_scontrino = {r.chiave[len(PREFISSO_SCONTRINO):] for r in righe if r.tipo == "scontrino"}
     pagamenti = sorted((r for r in righe if (r.tipo in TIPI_PAGAMENTO or r.tipo == "nota_credito")
-                        and r.data >= apertura), key=lambda r: r.data)
+                        and r.data >= apertura and r.chiave not in con_scontrino), key=lambda r: r.data)
     # rate che citano il numero della fattura ('saldo ft 4/1', 'FT 4-1'): affitto Du Parc 2025 pagato in 5 bonifici;
     # numeri lunghi anche senza 'FT' ('SDD INR1571868' di ALD, che fattura ogni mese lo stesso importo)
     citanti = [(p, p.descrizione.upper()) for p in pagamenti]
@@ -442,7 +452,7 @@ def nota_pagamento_senza_fattura(righe: list) -> None:
             r.note.append("Nessuna fattura di pari importo: acconto, proforma o più fatture pagate insieme?")
 
 
-ORDINE_TIPO = {"apertura": -1, "fattura": 0, "nota_credito": 1, "non_dovuto": 2, "carta": 3, "manuale": 4, "contanti": 5, "banca": 6,
+ORDINE_TIPO = {"apertura": -1, "fattura": 0, "scontrino": 0, "nota_credito": 1, "non_dovuto": 2, "carta": 3, "manuale": 4, "contanti": 5, "banca": 6,
                "entrata": 7, "chiusura": 8}
 
 
@@ -480,7 +490,8 @@ def pareggi(righe: list, certi: dict) -> dict:
     """{chiave riga: (gruppo, regola)} per le righe dall'apertura che si annullano tra loro (somma Avere = somma Dare):
     fatture (al netto di ritenute/omaggi/non dovuto, che si barrano con la loro fattura) e saldo di apertura da una
     parte, pagamenti e note di credito dall'altra (rimborsi e storni in Avere come le fatture). In ordine:
-    1) `collegato`: `certi` {chiave pagamento: {fattura_id}} (abbinamento, carta, contanti, pagata a mano);
+    1) `collegato`: `certi` {chiave pagamento: {fattura_id o chiave di un'altra riga}} (abbinamento, carta, contanti,
+       pagata a mano, scontrino);
     2) `numero`: pagamenti che citano il numero della fattura ('saldo FT 240', anche a rate);
     3) `importo`: stesso importo, dal più vicino nel tempo; 4) `somma`: più fatture in un pagamento o più pagamenti
     per una fattura, fino a MAX_COMBINAZIONE, scegliendo le righe più vecchie.
@@ -530,12 +541,15 @@ def pareggi(righe: list, certi: dict) -> dict:
     per_chiave = {v["chiavi"][0]: v for v in voci}
     # 1) collegamenti certi: pagamenti collegati alle stesse fatture formano un gruppo
     legami = defaultdict(set)
+    def documento(f):
+        return per_fattura.get(f) if isinstance(f, int) else per_chiave.get(f)
+
     for chiave, fatture in certi.items():
         if chiave in per_chiave:
-            legami[frozenset(f for f in fatture if f in per_fattura)].add(chiave)
+            legami[frozenset(f for f in fatture if documento(f) is not None)].add(chiave)
     for fatture, pagamenti in legami.items():
         if fatture:
-            chiudi([per_fattura[f] for f in fatture] + [per_chiave[p] for p in pagamenti], "collegato")
+            chiudi([documento(f) for f in fatture] + [per_chiave[p] for p in pagamenti], "collegato")
     # 2) numero della fattura citato nella causale (anche rate)
     pagamenti = [v for v in voci if v["valore"] < 0]
     for f in sorted((v for v in voci if v["riga"].tipo == "fattura" and v["valore"] > 0), key=lambda v: v["data"]):

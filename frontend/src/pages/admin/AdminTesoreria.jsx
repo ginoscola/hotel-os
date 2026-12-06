@@ -1009,6 +1009,14 @@ export function AdminTesoreriaNomiCarta() {
     } catch (e) { avvisi.errore(mostraErrore(e)) }
   }
 
+  async function cambiaScontrino(n, scontrino) {
+    try {
+      await api.put('/tesoreria/carte/nomi', { nome_carta: n.nome_carta, piva: n.piva, scontrino })
+      avvisi.successo(scontrino ? `«${n.nome_carta}»: di solito scontrino` : `«${n.nome_carta}»: di solito con fattura`)
+      carica()
+    } catch (e) { avvisi.errore(mostraErrore(e)) }
+  }
+
   async function dimentica(n) {
     if (!(await conferma({
       titolo: `Dimenticare il nome «${n.nome_carta}»?`,
@@ -1028,11 +1036,13 @@ export function AdminTesoreriaNomiCarta() {
       <p className="ui-text-muted" style={{ marginBottom: 8 }}>
         Il nome con cui un negozio compare negli estratti delle carte, senza numeri e codici, e il fornitore a cui vanno
         tutte le sue spese, anche quelle dei prossimi estratti. Si aggiungono da Cash Flow → Fornitori → «Spese con carta
-        da assegnare» con «Assegna e ricorda il nome».
+        da assegnare» con «Assegna e ricorda il nome». «Di solito scontrino» (supermercati, piccoli negozi): le spese
+        vanno al fornitore senza aspettare la fattura, salvo una fattura di pari importo; sulla singola spesa si cambia
+        dall'estratto del fornitore.
       </p>
       {dati.nomi.length === 0 ? <StatoVuoto>Nessun nome imparato.</StatoVuoto> : (
         <Table compact maxHeight="65vh">
-          <thead><tr><Th>Nome in carta</Th><Th num>Spese</Th><Th>Fornitore</Th><Th></Th></tr></thead>
+          <thead><tr><Th>Nome in carta</Th><Th num>Spese</Th><Th>Fornitore</Th><Th>Di solito scontrino</Th><Th></Th></tr></thead>
           <tbody>
             {dati.nomi.map(n => {
               const attuale = n.piva || 'scontrino'
@@ -1049,6 +1059,7 @@ export function AdminTesoreriaNomiCarta() {
                       {dati.fornitori.map(f => <option key={f.piva} value={f.piva}>{f.nome}</option>)}
                     </Select>
                   </Td>
+                  <Td center>{n.piva && <Checkbox checked={n.scontrino} onChange={x => cambiaScontrino(n, x)} />}</Td>
                   <Td style={{ whiteSpace: 'nowrap' }}>
                     {scelta !== attuale && <Button size="sm" onClick={() => salva(n)}>Salva</Button>}
                     <Button size="sm" variant="danger-soft" style={{ marginLeft: 4 }} onClick={() => dimentica(n)}>Dimentica</Button>

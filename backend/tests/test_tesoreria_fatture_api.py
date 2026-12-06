@@ -722,6 +722,16 @@ def test_pagamenti_in_contanti_collegati_alla_cassa(client, Sessione):
     assert _stati(client)["09"] == "pagata_manuale"
     e = client.get("/tesoreria/fornitori/03333333333/estratto", params={"anni": "2026"}).json()
     assert e["saldo"] == 0 and any(x["tipo"] == "contanti" and x["dare"] == 416 for x in e["anni"][0]["righe"])
+    # contanti con scontrino: solo per uscite senza fatture collegate
+    assert client.put(f"/tesoreria/contanti/{frutta['cassa_id']}/scontrino", json={"scontrino": True}).status_code == 400
+    assert client.put(f"/tesoreria/contanti/{uscite[0]['cassa_id']}/scontrino", json={"scontrino": True}).status_code == 404
+    assert client.put(f"/tesoreria/contanti/{uscite[0]['cassa_id']}", json={"piva": "03333333333", "chiavi": []}).status_code == 200
+    assert client.get("/tesoreria/fornitori/03333333333/estratto", params={"anni": "2026"}).json()["saldo"] == -50
+    assert client.put(f"/tesoreria/contanti/{uscite[0]['cassa_id']}/scontrino", json={"scontrino": True}).status_code == 200
+    e = client.get("/tesoreria/fornitori/03333333333/estratto", params={"anni": "2026"}).json()
+    assert e["saldo"] == 0 and any(x["tipo"] == "scontrino" and x["avere"] == 50 for x in e["anni"][0]["righe"])
+    assert client.put(f"/tesoreria/contanti/{uscite[0]['cassa_id']}", json={"piva": "03333333333", "chiavi": []}).status_code == 200
+    assert client.get("/tesoreria/fornitori/03333333333/estratto", params={"anni": "2026"}).json()["saldo"] == 0
 
     # da Tesoreria: pagata in contanti la scadenza Passcom → uscita creata in Cassa
     doc = client.get("/tesoreria/contanti/documenti", params={"piva": "01111111111", "data": "2026-08-10"}).json()
@@ -818,6 +828,25 @@ def test_spese_con_carta_pagano_fatture_e_scadenze(client, Sessione):
     righe = client.get("/tesoreria/fornitori/08888888888/estratto", params={"anni": "2026"}).json()["anni"][0]["righe"]
     carta = [r["spesa_id"] for r in righe if r["tipo"] == "carta"]
     assert len(carta) == 2 and negozio["id"] in carta          # SUPERMERCATO (per importo) e NEGOZIO (a mano)
+
+    # scontrino: la spesa resta del fornitore, una riga in Avere la pareggia (saldo a zero, barrate nel Check)
+    assert client.put(f"/tesoreria/carte/spese/{negozio['id']}/scontrino", json={"scontrino": True}).status_code == 200
+    e = client.get("/tesoreria/fornitori/08888888888/estratto", params={"anni": "2026"}).json()
+    sc = next(r for r in e["anni"][0]["righe"] if r["tipo"] == "scontrino")
+    spesa = next(r for r in e["anni"][0]["righe"] if r["spesa_id"] == negozio["id"])
+    assert (e["saldo"], sc["avere"], spesa["con_scontrino"]) == (0, 70, True)
+    assert sc["check"]["barrata"] and spesa["check"]["regola"] == "collegamento certo"
+    assert client.put(f"/tesoreria/carte/spese/{negozio['id']}/scontrino", json={"scontrino": None}).status_code == 200
+    assert client.get("/tesoreria/fornitori/08888888888/estratto", params={"anni": "2026"}).json()["saldo"] == -70
+    assert client.put(f"/tesoreria/carte/spese/{negozio['id']}/scontrino", json={"scontrino": "si"}).status_code == 400
+    assert client.put(f"/tesoreria/carte/spese/{bar['id']}/scontrino", json={"scontrino": True}).status_code == 400
+    # «di solito scontrino» sul nome in carta: anche le spese senza scelta a mano
+    assert client.put("/tesoreria/carte/nomi", json={"nome_carta": "NEGOZIO ABC", "piva": "08888888888",
+                                                     "scontrino": True}).json()["scontrino"] is True
+    assert client.delete(f"/tesoreria/carte/spese/{negozio['id']}/fornitore").status_code == 200
+    assert client.get("/tesoreria/fornitori/08888888888/estratto", params={"anni": "2026"}).json()["saldo"] == 0
+    assert client.put("/tesoreria/carte/nomi", json={"nome_carta": "BAR CENTRALE", "piva": None,
+                                                     "scontrino": True}).json()["scontrino"] is False
 
 
 def test_assegni_emessi_e_versati_assegnati_al_fornitore(client, Sessione):

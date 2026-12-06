@@ -73,9 +73,13 @@ def carte_attribuite(db: Session, fatture: list) -> dict:
     nomi_fornitori = {}
     for f in sorted(fatture, key=lambda f: f.data_documento):
         nomi_fornitori[_piva(f)] = f.cedente_denominazione
-    manuali = {m.spesa_id: m.piva for m in db.query(TesoreriaCartaSpesaFornitore)}
-    imparati = {n.nome: n.piva for n in db.query(TesoreriaCartaNome)}
-    attr = attribuisci(spese, fatture_candidate(fatture), nomi_fornitori, manuali, imparati)
+    righe_manuali = db.query(TesoreriaCartaSpesaFornitore).all()
+    manuali = {m.spesa_id: m.piva for m in righe_manuali}
+    scontrini = {m.spesa_id: m.scontrino for m in righe_manuali if m.scontrino is not None}
+    nomi = db.query(TesoreriaCartaNome).all()
+    imparati = {n.nome: n.piva for n in nomi}
+    attr = attribuisci(spese, fatture_candidate(fatture), nomi_fornitori, manuali, imparati, scontrini,
+                       frozenset(n.nome for n in nomi if n.scontrino and n.piva))
     righe, per_piva, pagate = [], defaultdict(list), {}
     for s in sorted(spese, key=lambda s: (s.data_operazione, s.id)):
         a = attr.get(s.id)
@@ -127,6 +131,7 @@ def _spesa_json(s, a, codice: str, nomi: dict, numeri: dict) -> dict:
             "piva": a.piva, "fornitore": nomi.get(a.piva) if a.piva else None,
             "regola": a.regola, "come": REGOLE_CARTA.get(a.regola) if a.regola else None,
             "scontrino": a.regola in ("manuale", "nome") and a.piva is None,
+            "scontrino_fornitore": a.scontrino,
             "fattura": numeri.get(a.fattura) if a.fattura else None}
 
 
@@ -226,6 +231,35 @@ def assegna_spesa(spesa_id: int, body: dict = Body(...), db: Session = Depends(g
     return {"spesa_id": spesa_id, "piva": _scegli(db, [spesa_id], body, utente)}
 
 
+@router.put("/carte/spese/{spesa_id}/scontrino")
+def scontrino_spesa(spesa_id: int, body: dict = Body(...), db: Session = Depends(get_db),
+                    utente=Depends(puo_modificare)):
+    """Spesa del fornitore documentata da scontrino (`{scontrino: true}`), nessuna fattura elettronica: nell'estratto
+    una riga in Avere la pareggia. `{scontrino: false}` = ha la fattura (anche con il nome «di solito scontrino");
+    `{scontrino: null}` = come il nome in carta. Il fornitore resta quello attuale (fissato sulla spesa)."""
+    valore = body.get("scontrino")
+    if valore not in (True, False, None):
+        raise HTTPException(400, "scontrino: true, false o null")
+    spesa = db.get(TesoreriaCartaSpesa, spesa_id)
+    if spesa is None:
+        raise HTTPException(404, "Spesa non trovata")
+    riga = db.query(TesoreriaCartaSpesaFornitore).filter_by(spesa_id=spesa_id).first()
+    if riga is None:
+        if valore is None:
+            return {"spesa_id": spesa_id, "scontrino": None}
+        fatture = _fatture(db)
+        attuale = next((a for s, a, _c, _n in carte_attribuite(db, fatture)["spese"] if s.id == spesa_id), None)
+        if attuale is None or not attuale.piva:
+            raise HTTPException(400, "La spesa non è attribuita a un fornitore")
+        riga = TesoreriaCartaSpesaFornitore(spesa_id=spesa_id, piva=attuale.piva)
+        db.add(riga)
+    elif not riga.piva and valore is not None:
+        raise HTTPException(400, "La spesa non è attribuita a un fornitore")
+    riga.scontrino, riga.utente_id = valore, getattr(utente, "id", None)
+    db.commit()
+    return {"spesa_id": spesa_id, "scontrino": valore}
+
+
 @router.delete("/carte/spese/{spesa_id}/fornitore")
 def togli_spesa(spesa_id: int, db: Session = Depends(get_db), _=Depends(puo_modificare)):
     """Torna all'attribuzione automatica."""
@@ -243,6 +277,7 @@ def nomi_imparati(db: Session = Depends(get_db), _=Depends(puo_vedere)):
     for (descrizione,) in db.query(TesoreriaCartaSpesa.descrizione).filter(TesoreriaCartaSpesa.tipo == "spesa"):
         quante[nome_carta(descrizione)] += 1
     return {"nomi": [{"nome_carta": n.nome, "piva": n.piva, "fornitore": nomi.get(n.piva) if n.piva else None,
+                      "scontrino": n.scontrino,
                       "esempio": n.esempio, "n_spese": quante.get(n.nome, 0)}
                      for n in db.query(TesoreriaCartaNome).order_by(TesoreriaCartaNome.nome)],
             "fornitori": _elenco_fornitori(nomi)}
@@ -251,7 +286,8 @@ def nomi_imparati(db: Session = Depends(get_db), _=Depends(puo_vedere)):
 @router.put("/carte/nomi")
 def impara_nome(body: dict = Body(...), db: Session = Depends(get_db), utente=Depends(puo_modificare)):
     """Tutte le spese con questo nome in carta (`{nome_carta, piva}`, piva null = scontrini) vanno a quel fornitore.
-    Si può passare `descrizione` (riga originale) invece di `nome_carta`."""
+    Si può passare `descrizione` (riga originale) invece di `nome_carta`. `scontrino: true` = «di solito scontrino»
+    (solo con un fornitore; omesso = resta com'era)."""
     nome = (body.get("nome_carta") or "").strip() or nome_carta(body.get("descrizione"))
     if not nome:
         raise HTTPException(400, "Nome in carta mancante")
@@ -261,9 +297,12 @@ def impara_nome(body: dict = Body(...), db: Session = Depends(get_db), utente=De
         riga = TesoreriaCartaNome(nome=nome[:100])
         db.add(riga)
     riga.piva, riga.utente_id = piva, getattr(utente, "id", None)
+    if "scontrino" in body:
+        riga.scontrino = bool(body["scontrino"])
+    riga.scontrino = bool(riga.scontrino) and piva is not None
     riga.esempio = (body.get("descrizione") or riga.esempio or "")[:300] or None
     db.commit()
-    return {"nome_carta": riga.nome, "piva": piva}
+    return {"nome_carta": riga.nome, "piva": piva, "scontrino": riga.scontrino}
 
 
 @router.delete("/carte/nomi")

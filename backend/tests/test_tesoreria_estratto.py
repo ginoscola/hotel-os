@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.services.tesoreria_estratto import (  # noqa: E402
     Fornitore, Riga, aggiungi_apertura, aggiungi_chiusure, fatture_pagate_dopo, assegna_movimenti, contanti_presunti, e_rimborso, estratto,
     nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, righe_fattura, causale_breve,
-    assegna_marketplace, e_marketplace, ordine_nel_movimento, pareggi,
+    assegna_marketplace, e_marketplace, ordine_nel_movimento, pareggi, riga_scontrino,
 )
 from app.services.tesoreria_carte_attribuzione import FatturaCandidata  # noqa: E402
 
@@ -322,3 +322,17 @@ def test_pareggi_modalita_check():
     assert regole["F6"] == regole["F6:nd"] == regole["M5"] == "importo"
     assert p["F3"][0] == p["M3"][0] != p["F5"][0]                    # stesso gruppo solo per righe che si pareggiano
     assert "F7" not in p and "vecchia" not in p
+
+
+def test_scontrino_pareggia_il_pagamento():
+    """Pagamento senza fattura documentato da scontrino: riga in Avere di pari importo collegata al pagamento (Check),
+    e il pagamento non chiude fatture prima dell'apertura di pari importo."""
+    spesa = Riga("S:7", date(2026, 6, 17), "carta", "Pagata con Carta – PARAFARMACIA", dare=D("23.58"))
+    sc = riga_scontrino(spesa)
+    assert (sc.chiave, sc.tipo, sc.avere, sc.dare) == ("SC:S:7", "scontrino", D("23.58"), D("0"))
+    altra = Riga("F1", date(2026, 6, 1), "fattura", "Fattura n. 9 del 01/06/2026", avere=D("23.58"), fattura_id=1)
+    p = pareggi([altra, spesa, sc], certi={"S:7": {"SC:S:7"}})
+    assert p["S:7"] == (p["SC:S:7"][0], "collegato") and "F1" not in p
+    vecchia = Riga("F0", date(2025, 12, 20), "fattura", "Fattura n. 5 del 20/12/2025", avere=D("23.58"), fattura_id=2)
+    assert fatture_pagate_dopo([vecchia, spesa, sc], date(2026, 1, 1)) == []
+    assert len(fatture_pagate_dopo([vecchia, spesa], date(2026, 1, 1))) == 1

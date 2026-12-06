@@ -12,6 +12,9 @@ Regole, in quest'ordine (la prima che trova un fornitore vince):
 Senza fornitore la spesa resta "da assegnare". Con il fornitore scelto (regole 1, 2, 4) la fattura pagata è quella di
 pari importo dello stesso fornitore nella stessa finestra, se ce n'è una sola.
 Costi della carta (bollo, quote, commissioni) e ricariche non si attribuiscono mai.
+**Scontrino**: spesa del fornitore senza fattura elettronica (farmacia, supermercato, piccoli negozi): scelto a mano
+sulla spesa (True/False) o, se non scelto, dal nome in carta «di solito scontrino» quando non c'è una fattura di pari
+importo dello stesso fornitore nella finestra. Una spesa con scontrino non paga fatture.
 """
 
 import re
@@ -61,6 +64,7 @@ class Attribuzione:
     piva: Optional[str]         # None = nessun fornitore (scontrino) o da assegnare (regola None)
     regola: Optional[str]       # manuale | nome | importo | nome_fornitore | None (da assegnare)
     fattura: Optional[str] = None   # impronta della fattura pagata
+    scontrino: bool = False         # documentata da scontrino: nessuna fattura
 
 
 def _nella_finestra(spesa_data: date, fattura_data: date) -> bool:
@@ -71,12 +75,15 @@ def _tondo(importo: Decimal) -> bool:
     return importo % TONDO == 0
 
 
-def attribuisci(spese: list, fatture: list, nomi_fornitori: dict, manuali: dict, nomi_imparati: dict) -> dict:
+def attribuisci(spese: list, fatture: list, nomi_fornitori: dict, manuali: dict, nomi_imparati: dict,
+                scontrini: Optional[dict] = None, nomi_scontrino: frozenset = frozenset()) -> dict:
     """{spesa.id: Attribuzione} per le spese di tipo 'spesa' con importo positivo (gli storni seguono la regola del
     nome o la scelta a mano, mai l'importo).
     `spese`: oggetti con id, data_operazione, descrizione, importo, tipo. `fatture`: FatturaCandidata.
     `nomi_fornitori`: {piva: ragione sociale}. `manuali`: {spesa_id: piva o None}. `nomi_imparati`: {nome_carta: piva o
-    None}. Una fattura è pagata da una spesa sola: la prima in ordine di data."""
+    None}. Una fattura è pagata da una spesa sola: la prima in ordine di data.
+    `scontrini`: {spesa_id: True/False} scelti a mano; `nomi_scontrino`: nomi in carta «di solito scontrino»."""
+    scontrini = scontrini or {}
     per_importo = defaultdict(list)
     for f in fatture:
         for i in f.importi:
@@ -112,8 +119,13 @@ def attribuisci(spese: list, fatture: list, nomi_fornitori: dict, manuali: dict,
             if a is None:
                 simili = [p for p, n in nomi_fornitori.items() if forza_nome(n, nome) == 2]
                 a = Attribuzione(simili[0], "nome_fornitore") if len(simili) == 1 else Attribuzione(None, None)
-        if a.fattura is None:
+        if a.piva and s.importo > 0 and scontrini.get(s.id) is True:
+            a.scontrino, a.fattura = True, None
+        elif a.fattura is None:
             a.fattura = fattura_di(s, a.piva)
+            if a.fattura is None and a.piva and s.importo > 0 and scontrini.get(s.id) is None \
+                    and nome in nomi_scontrino:
+                a.scontrino = True
         if a.fattura:
             usate.add(a.fattura)
         out[s.id] = a
