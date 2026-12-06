@@ -64,14 +64,18 @@ function PagamentiDaAssegnare({ puoModificare, onCambio }) {
       <tbody>
         {dati.righe.map(r => {
           const assegno = r.tipo === 'assegno'
+          const amazon = r.tipo === 'amazon'
+          const libero = assegno || amazon      // nessun nome utile in banca: proposte per importo + tutti i fornitori
           const proposti = new Set(r.fornitori.map(f => f.piva))
           return (
           <tr key={r.movimento_id}>
             <Td style={{ whiteSpace: 'nowrap' }}>{formatData(r.data)}</Td>
             <Td num>{formatEuro(r.importo)}</Td>
             <Td title={r.descrizione}>
-              {assegno ? <>Assegno <span className="ui-text-muted">· la banca non riporta il beneficiario</span></> : r.controparte}
-              {assegno && r.fornitori.length > 0 && (
+              {assegno ? <>Assegno <span className="ui-text-muted">· la banca non riporta il beneficiario</span></>
+                : amazon ? <>Acquisto Amazon <span className="ui-text-muted">· venditore esterno da scegliere</span></>
+                  : r.controparte}
+              {libero && r.fornitori.length > 0 && (
                 <div className="ui-text-muted" style={{ fontSize: 12 }}>
                   Stesso importo: {r.fornitori.map(f => `${f.nome} (${f.motivo})`).join(' · ')}
                 </div>
@@ -82,16 +86,16 @@ function PagamentiDaAssegnare({ puoModificare, onCambio }) {
                 onChange={e => setScelte(s => ({ ...s, [r.movimento_id]: e.target.value }))}>
                 <option value="">— scegli —</option>
                 {r.fornitori.length > 0 && (
-                  <optgroup label={assegno ? 'Fattura di pari importo' : 'Nome simile'}>
+                  <optgroup label={libero ? 'Fattura di pari importo' : 'Nome simile'}>
                     {r.fornitori.map(f => <option key={f.piva} value={f.piva}>{f.nome}</option>)}
                   </optgroup>
                 )}
-                {assegno && (
+                {libero && (
                   <optgroup label="Tutti i fornitori">
                     {dati.fornitori.filter(f => !proposti.has(f.piva)).map(f => <option key={f.piva} value={f.piva}>{f.nome}</option>)}
                   </optgroup>
                 )}
-                <option value="nessuno">{assegno ? 'Nessun fornitore' : 'Nessuno di questi'}</option>
+                <option value="nessuno">{libero ? 'Nessun fornitore' : 'Nessuno di questi'}</option>
               </Select>
             </Td>
             <Td>{puoModificare && <Button size="sm" disabled={!scelte[r.movimento_id]} onClick={() => assegna(r)}>Assegna</Button>}</Td>
@@ -127,7 +131,7 @@ function Elenco({ dati, onApri, permessi, onCambio }) {
   return (
     <>
       <SezioneApribile titolo={`Pagamenti da assegnare (${formatN(dati.n_da_assegnare)})`}
-        nota="pagamenti in banca con un nome simile a più fornitori e assegni emessi senza fornitore"
+        nota="pagamenti in banca con un nome simile a più fornitori, assegni emessi senza fornitore e acquisti Amazon senza venditore"
         aperta={aperte.assegnare} onToggle={() => setAperte(a => ({ ...a, assegnare: !a.assegnare }))}>
         <PagamentiDaAssegnare puoModificare={permessi.puo_modificare} onCambio={onCambio} />
       </SezioneApribile>

@@ -248,6 +248,15 @@ Sklum, Metro.de…).
 - Assegnazione pagamenti: scelta a mano > abbinamento > IBAN > alias > nome (spareggio sulle parole identiche).
   Esclusi giroconti, tassa di soggiorno, F24, stipendi, mutuo (`CATEGORIE_NON_FORNITORI`). Movimento tolto a mano =
   riga in `tesoreria_movimenti_fornitore` con piva NULL (es. riaddebito Du Parc, movimento 5252).
+- **Acquisti Amazon da venditori esterni (v4.51.0)**: addebiti SDD di Amazon Payments ("AMZN Mktp", `e_marketplace()`)
+  mai assegnati per nome (andavano a DM EUROPE per "EUROPE"); scelta a mano e abbinamento restano prima.
+  `assegna_marketplace()`: al venditore con una fattura di pari importo e data da −3 a +10 giorni (integrazioni estere
+  TD16–19: imponibile e data della fattura originale, via `fatture_candidate()`); più fatture dello stesso venditore →
+  la più vicina; ogni fattura paga un addebito. Candidate solo integrazioni estere e fatture con un numero d'ordine
+  Amazon nell'XML (`RE_ORDINE_AMAZON`), escluse Amazon stessa e le fatture pagate con carta. Gli altri, dall'apertura,
+  vanno in «Pagamenti da assegnare» (`tipo` amazon, fatture di pari importo entro 60 gg proposte). Il codice dopo
+  "AMZN Mktp IT" è un riferimento di pagamento, non il numero d'ordine (che c'è solo nelle fatture dei venditori
+  italiani). Al 06/12/2026: 48 addebiti su 102 abbinati, 13 da assegnare nel 2026.
 - **Contanti = uscita della Cassa di Corrispettivi** (`cassa_movimenti` rettifica negativa, unico dato) collegata con
   `tesoreria_contanti`; "Pagata in contanti" la crea (serve permesso Cash Flow modificare **e** admin). Effetto: stato
   `pagata_manuale` "In contanti (Cassa)".

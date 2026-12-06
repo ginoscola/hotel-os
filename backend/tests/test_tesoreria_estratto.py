@@ -10,7 +10,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app.services.tesoreria_estratto import (  # noqa: E402
     Fornitore, Riga, aggiungi_apertura, aggiungi_chiusure, fatture_pagate_dopo, assegna_movimenti, contanti_presunti, e_rimborso, estratto,
     nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, righe_fattura, causale_breve,
+    assegna_marketplace, e_marketplace,
 )
+from app.services.tesoreria_carte_attribuzione import FatturaCandidata  # noqa: E402
 
 D = Decimal
 
@@ -183,3 +185,42 @@ def test_rate_che_citano_la_fattura_prima_dell_apertura():
     corta = [Riga("f", date(2025, 11, 1), "fattura", "Fattura n. 7 del 01/11/2025", avere=D("90"), fattura_id=1),
              Riga("a", date(2026, 2, 1), "banca", "Bonifico – ft 7 e altre", dare=D("50"))]
     assert fatture_pagate_dopo(corta, ap) == []
+
+
+AMZN = "SDD Core - Richiesta Incasso SEPA 43-26 AMZN Mktp IT 4YZB77IHGFR38B3P AMAZON PAYMENTS EUROPE S.C.A."
+
+
+def test_marketplace_mai_per_nome():
+    """Gli addebiti di Amazon Payments non vanno al fornitore con il nome più simile ('EUROPE')."""
+    fornitori = [Fornitore("09", "Europa Forniture Srl"), Fornitore("10", "Amazon Europe Spa")]
+    m = mov(1, "AMAZON PAYMENTS EUROPE S.C.A.", testo=AMZN, abi="31//22")
+    assert e_marketplace(m) and not e_marketplace(mov(2, "Pesce Fresco Srl"))
+    assert assegna_movimenti(fornitori, [m], manuali={}, da_abbinamenti={}) == ({}, {})
+    # la scelta a mano vale sempre
+    assert assegna_movimenti(fornitori, [m], manuali={1: "09"}, da_abbinamenti={})[0] == {1: ("09", "manuale")}
+
+
+def test_assegna_marketplace_per_importo_e_data():
+    def cand(impronta, piva, giorno, importo):
+        return FatturaCandidata(impronta, piva, f"Venditore {piva}", giorno, frozenset({D(importo)}), impronta)
+    candidate = [
+        cand("A", "11", date(2026, 5, 26), "28.68"),     # integrazione estera: data della fattura originale
+        cand("B", "12", date(2026, 7, 20), "28.40"),     # stesso venditore, due fatture uguali
+        cand("C", "12", date(2026, 7, 20), "28.40"),
+        cand("D", "13", date(2026, 7, 24), "20.80"),     # due venditori con lo stesso importo: ambiguo
+        cand("E", "14", date(2026, 7, 25), "20.80"),
+        cand("F", "15", date(2026, 6, 20), "99.00"),     # troppo lontana per l'automatico, proposta
+    ]
+    movimenti = [
+        mov(1, "AMAZON PAYMENTS EUROPE", testo=AMZN, importo="-28.68", giorno=date(2026, 5, 28)),
+        mov(2, "AMAZON PAYMENTS EUROPE", testo=AMZN, importo="-28.40", giorno=date(2026, 7, 21)),
+        mov(3, "AMAZON PAYMENTS EUROPE", testo=AMZN, importo="-28.40", giorno=date(2026, 7, 21)),
+        mov(4, "AMAZON PAYMENTS EUROPE", testo=AMZN, importo="-20.80", giorno=date(2026, 7, 28)),
+        mov(5, "AMAZON PAYMENTS EUROPE", testo=AMZN, importo="-99.00", giorno=date(2026, 7, 28)),
+        mov(6, "AMAZON PAYMENTS EUROPE", testo=AMZN, importo="-28.40", giorno=date(2026, 7, 22)),   # fatture già usate
+    ]
+    assegnati, liberi = assegna_marketplace(movimenti, candidate)
+    assert assegnati == {1: ("11", "marketplace"), 2: ("12", "marketplace"), 3: ("12", "marketplace")}
+    assert [c.piva for c in liberi[4]] == ["14", "13"]           # dalla più vicina
+    assert [c.piva for c in liberi[5]] == ["15"]
+    assert liberi[6] == []

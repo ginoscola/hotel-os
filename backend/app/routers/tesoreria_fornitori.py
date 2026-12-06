@@ -5,7 +5,8 @@
 - Endpoint: `GET /fornitori` (elenco con saldi), `GET /fornitori/{piva}/estratto?anni=2025,2026`,
   `GET /fornitori/{piva}/estratto/export?formato=`, `PUT /fornitori/{piva}/codice-conto`, `PUT /fornitori/note`,
   `GET|PUT|DELETE /fornitori/movimenti/{id}` (fornitore di un movimento: attuale e proposte per importo, scelta a mano),
-  `GET /fornitori/da-assegnare` (pagamenti con nome simile a più fornitori e assegni emessi senza fornitore).
+  `GET /fornitori/da-assegnare` (pagamenti con nome simile a più fornitori, assegni emessi senza fornitore, addebiti
+  Amazon di venditori esterni senza fattura di pari importo).
 """
 
 from collections import defaultdict
@@ -26,7 +27,7 @@ from app.models.tesoreria import (
     TesoreriaMovimentoFornitore, TesoreriaPagataManuale,
 )
 from app.routers.corrispettivi_documenti import _risposta_tabella
-from app.routers.tesoreria_carte_fornitori import coperta, data_spesa, descrizione_spesa
+from app.routers.tesoreria_carte_fornitori import coperta, data_spesa, descrizione_spesa, fatture_candidate
 from app.routers.tesoreria_abbinamenti import MovimentoUscita, _uscite_pagamento, fornitori_carta
 from app.routers.tesoreria_contanti import contanti_per_fornitore
 from app.routers.tesoreria_fatture_stato import _contesto as contesto_fatture
@@ -35,7 +36,8 @@ from app.routers.tesoreria_scadenzario_report import stato_scadenze
 from app.routers.tesoreria_shared import cella_data, cella_importo, euro, puo_modificare, puo_vedere
 from app.services.tesoreria_abbinamento import forza_nome, normalizza_nome
 from app.services.tesoreria_estratto import (
-    GIORNI_SENZA_BANCA, NOMI_ABI, REGOLE, Fornitore, Riga, aggiungi_apertura, aggiungi_chiusure, assegna_movimenti, contanti_presunti, e_rimborso,
+    GIORNI_SENZA_BANCA, NOMI_ABI, REGOLE, Fornitore, Riga, aggiungi_apertura, aggiungi_chiusure, assegna_marketplace,
+    RE_ORDINE_AMAZON, TIPI_INTEGRAZIONE, assegna_movimenti, contanti_presunti, e_marketplace, e_rimborso,
     estratto, nota_pagamento_senza_fattura, possibili_pagamenti, riga_entrata, riga_movimento, righe_fattura,
 )
 from app.services.tesoreria_fatture import PREFISSO_CHIAVE, impronta_da_chiave, omaggio_senza_rivalsa
@@ -147,6 +149,18 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
                                               causale_abi=m.causale_abi, controparte=m.controparte,
                                               testo=f"{m.causale or ''} {m.descrizione}")
     assegnati, ambigui = assegna_movimenti(list(fornitori.values()), list(movimenti.values()), manuali, da_abbinamenti)
+    # acquisti Amazon da venditori esterni: al venditore per importo e data. Candidate solo le fatture con un numero
+    # d'ordine Amazon nell'XML (venditori italiani) e le integrazioni estere; escluse Amazon stessa e le fatture già
+    # pagate con una spesa delle carte (senza filtro proponeva ALD e Aruba per pari importo)
+    con_ordine = {i for (i,) in db.query(TesoreriaFattura.impronta).filter(TesoreriaFattura.xml.op("~")(RE_ORDINE_AMAZON))}
+    tutte = [r["fattura"] for righe in fatture_di.values() for r in righe]
+    estere = {f.impronta for f in tutte if f.tipo_documento in TIPI_INTEGRAZIONE}
+    candidate = [c for c in fatture_candidate(tutte)
+                 if (c.impronta in con_ordine or c.impronta in estere)
+                 and c.impronta not in ctx["carte"]["fatture"] and "AMAZON" not in (c.nome or "").upper()]
+    da_amazon, amazon_liberi = assegna_marketplace(
+        [m for m in movimenti.values() if m.id not in assegnati and m.id not in manuali and e_marketplace(m)], candidate)
+    assegnati.update(da_amazon)
 
     # soldi che tornano dal fornitore: solo rimborsi riconosciuti dalla causale (o scelti a mano), mai per nome debole
     entrate = [MovimentoUscita(id=m.id, data=m.data_contabile, importo=m.importo, causale_abi=m.causale_abi,
@@ -187,6 +201,8 @@ def dati_fornitori(db: Session, oggi: Optional[date] = None) -> dict:
             "assegnati": assegnati, "ambigui": ambigui, "manuali": manuali, "pagate": pagate, "carta": carta,
             "note": note, "data_fotografia": sf["data_fotografia"], "contanti": contanti, "entrate": entrate_di,
             "chiusure": chiusure, "apertura": apertura, "carte": ctx["carte"],
+            # addebiti Amazon senza fattura del venditore (o con più venditori possibili): {movimento_id: [candidate]}
+            "amazon_liberi": amazon_liberi,
             # assegni senza beneficiario e senza fornitore: possibili pagamenti delle fatture "presunte in contanti"
             "assegni_liberi": [m for m in movimenti.values() if NOMI_ABI.get(m.causale_abi) == "Assegno"
                                and m.id not in assegnati and m.id not in ambigui]}
@@ -384,7 +400,8 @@ def elenco_fornitori(db: Session = Depends(get_db), _=Depends(puo_vedere)):
             "n_da_assegnare": sum(1 for pive in dati["ambigui"].values() if piva in pive),
         })
     out.sort(key=lambda x: x["nome"].lower())
-    return {"fornitori": out, "n_da_assegnare": len(dati["ambigui"]) + len(assegni_da_assegnare(dati)),
+    return {"fornitori": out, "n_da_assegnare": len(dati["ambigui"]) + len(assegni_da_assegnare(dati))
+            + len(amazon_da_assegnare(dati)),
             "n_carte_da_assegnare": sum(1 for _s, a, _c, _n in dati["carte"]["spese"] if a.regola is None)}
 
 
@@ -426,10 +443,28 @@ def assegni_da_assegnare(dati: dict) -> list:
     return [m for m in dati["assegni_liberi"] if m.data >= dati["apertura"] and m.id not in dati["manuali"]]
 
 
+def amazon_da_assegnare(dati: dict) -> list:
+    """Addebiti Amazon di venditori esterni dall'apertura degli estratti senza venditore: [(movimento, proposte)]."""
+    out = []
+    for mov_id, candidate in dati["amazon_liberi"].items():
+        m = dati["movimenti"][mov_id]
+        if m.data < dati["apertura"]:
+            continue
+        proposte, visti = [], set()
+        for c in candidate:
+            if c.piva in dati["fornitori"] and c.piva not in visti:
+                visti.add(c.piva)
+                proposte.append({"piva": c.piva, "nome": dati["fornitori"][c.piva].nome,
+                                 "motivo": f"Fattura {c.numero} del {c.data.strftime('%d/%m/%Y')}"})
+        out.append((m, proposte))
+    return out
+
+
 @router.get("/fornitori/da-assegnare")
 def pagamenti_da_assegnare(db: Session = Depends(get_db), _=Depends(puo_vedere)):
-    """Da scegliere a mano: pagamenti in banca con un nome simile a più fornitori (`tipo` ambiguo) e assegni emessi
-    senza fornitore (`tipo` assegno, con i fornitori proposti per importo). `fornitori`: tutti, per la tendina."""
+    """Da scegliere a mano: pagamenti in banca con un nome simile a più fornitori (`tipo` ambiguo), assegni emessi
+    senza fornitore (`tipo` assegno) e addebiti Amazon senza venditore (`tipo` amazon), questi due con i fornitori
+    proposti per importo. `fornitori`: tutti, per la tendina."""
     dati = dati_fornitori(db)
 
     def riga(m, tipo, candidati):
@@ -439,6 +474,7 @@ def pagamenti_da_assegnare(db: Session = Depends(get_db), _=Depends(puo_vedere))
                                                   for p in pive])
            for m, pive in dati["ambigui"].items()]
     out += [riga(m, "assegno", proposte_per_importo(dati, m.importo, m.data)) for m in assegni_da_assegnare(dati)]
+    out += [riga(m, "amazon", proposte) for m, proposte in amazon_da_assegnare(dati)]
     return {"righe": sorted(out, key=lambda x: x["data"], reverse=True), "fornitori": elenco_per_scelta(dati)}
 
 
@@ -465,7 +501,8 @@ def fornitore_del_movimento(movimento_id: int, db: Session = Depends(get_db), _=
                     if piva and piva in dati["fornitori"] else None),
         "manuale": manuale, "nessuno": manuale and dati["manuali"][movimento_id] is None,
         "ambiguo_tra": [{"piva": p, "nome": dati["fornitori"][p].nome} for p in dati["ambigui"].get(movimento_id, [])],
-        "proposte": proposte_per_importo(dati, mov.importo, mov.data_contabile),
+        "proposte": (next((pr for m, pr in amazon_da_assegnare(dati) if m.id == movimento_id), None)
+                     or proposte_per_importo(dati, mov.importo, mov.data_contabile)),
         "fornitori": elenco_per_scelta(dati),
     }
 
