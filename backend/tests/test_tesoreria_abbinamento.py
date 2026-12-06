@@ -42,6 +42,15 @@ def test_forza_nome():
     assert forza_nome("CASTELLANA GIANNI", "GIANNI GIANMARCO") == 0
     assert forza_nome("GIANNI GIANMARCO", "castellana gianni") == 0
     assert forza_nome("SKY ITALIA S.R.L.", "ALD AUTOMOTIVE ITALIA SRL") == 0
+    # ogni parola conta una volta: STEFANO due volte nel fornitore non fa due parole in comune con STEFAN
+    assert forza_nome("G - HASHTAG STEFANO DI STEFANO PICINNI", "ROSSI ANDREI STEFAN, VERDI MARIA") == 0
+    assert forza_nome("HOTEL MARCONI SAS DI BIANCHI MARCO", "roberto bruno marconi") == 0
+    # una sola parola generica in comune non basta ('HP' troppo corta, resta ITALY)...
+    assert forza_nome("HP Italy S.r.l.", "ETS associazione culturale UCM Italy") == 0
+    # ...salvo una sigla corta uguale o tutto il nome in banca dentro quello del fornitore
+    assert forza_nome("DM EUROPE S.R.L.", "DM EUROPE SRL CATTOLICA") == 2
+    assert forza_nome("DS Service S.r.l.s.", "DS SERVICE S.R.L.S.") == 2
+    assert forza_nome("HOTEL INTERNATIONAL DI ROSSI & C. SNC", "HOTEL INTERNATIONAL S.N.") == 2
 
 
 def test_numero_fattura():

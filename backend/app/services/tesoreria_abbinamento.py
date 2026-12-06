@@ -154,25 +154,39 @@ def _uguali(a: str, b: str) -> bool:
     return min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a))
 
 
+# parole che da sole non dicono chi è il fornitore: 'ETS … UCM Italy' finiva su HP Italy ('HP' troppo corta, resta ITALY)
+PAROLE_GENERICHE = frozenset({
+    "ITALIA", "ITALY", "ITALIANA", "ITALIANO", "EUROPA", "EUROPE", "GROUP", "GRUPPO", "SERVICE", "SERVICES", "SERVIZI",
+    "SERVIZIO", "INTERNATIONAL", "SOLUTIONS", "SYSTEM", "SYSTEMS", "HOTEL", "COMPANY", "TRADE", "TRADING",
+})
+
+
 def forza_nome(fornitore: str, controparte: Optional[str], alias: set = frozenset()) -> int:
     """2 = stesso fornitore (alias imparato, oppure tutte le parole o almeno due in comune);
     1 = una parola di almeno 4 lettere in comune **e** tutte le parole del nome in banca presenti nel nome del
     fornitore (es. 'GLAM' per 'GLAM Società Consortile', 'corif' per 'CORIF Impianti'); 0 = nessuna somiglianza.
+    Ogni parola conta una volta sola da entrambe le parti: 'G - HASHTAG STEFANO DI STEFANO' prendeva la caparra resa a
+    'GAGIUC ANDREI STEFAN' (STEFANO due volte = due parole in comune). Se l'unica parola in comune è generica (`PAROLE_GENERICHE`)
+    serve anche una sigla corta uguale ('DM EUROPE SRL CATTOLICA') o tutto il nome in banca nel nome del fornitore.
     Fino al 05/11/2026 bastava una parola qualsiasi: 'CASTELLANA GIANNI' e 'GIANNI GIANMARCO' si scambiavano i
-    pagamenti nel dettaglio fornitore (così anche ITALIA, SERVICE, SERVIZI, MARCO: 40 fornitori su 76). Nessun
-    abbinamento con la banca è cambiato con la regola nuova."""
+    pagamenti nel dettaglio fornitore (così anche ITALIA, SERVICE, SERVIZI, MARCO: 40 fornitori su 76)."""
     if not controparte:
         return 0
     if normalizza_nome(controparte) in alias:
         return 2
-    pf = [p for p in parole(fornitore) if len(p) >= 3]
-    pc = parole(controparte)
+    pf = list(dict.fromkeys(p for p in parole(fornitore) if len(p) >= 3))
+    pc = list(dict.fromkeys(parole(controparte)))
     if not pf or not pc:
         return 0
     comuni = [p for p in pf if any(_uguali(p, c) for c in pc)]
-    if len(comuni) >= 2 or (comuni and len(comuni) == len(pf)):
+    usate = [c for c in pc if any(_uguali(p, c) for p in comuni)]          # parole della banca che hanno trovato
+    tutta_la_banca = all(any(_uguali(c, p) for p in pf) for c in pc)
+    sigle = {p for p in parole(fornitore) if len(p) < 3} & set(pc)          # 'DM' di DM EUROPE, 'HP' di HP Italy
+    if len(comuni) == 1 and comuni[0] in PAROLE_GENERICHE and not sigle and not tutta_la_banca:
+        return 0
+    if (len(comuni) >= 2 and len(usate) >= 2) or (comuni and len(comuni) == len(pf)):
         return 2
-    if any(len(p) >= 4 for p in comuni) and all(any(_uguali(c, p) for p in pf) for c in pc):
+    if any(len(p) >= 4 for p in comuni) and tutta_la_banca:
         return 1
     return 0
 

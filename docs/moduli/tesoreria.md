@@ -139,6 +139,10 @@ Sklum, Metro.de…).
   assegno `13//00` (sempre proposto). La modalità di Passcom è indicativa: altri canali −30/+45 gg, sempre proposti.
   **Importi 1:1 al centesimo**; ±0,01 solo sulle somme. Automatico solo con modalità indicata + nome forte + un solo
   candidato. `forza_nome()` 2/1/0: 1 richiede che **tutte** le parole del nome in banca siano nel nome del fornitore.
+  Ogni parola conta una volta da entrambe le parti (v4.51.3: 'STEFANO DI STEFANO' prendeva la caparra resa a un
+  'STEFAN'); se l'unica parola in comune è generica (`PAROLE_GENERICHE`: ITALIA/ITALY, EUROPE, SERVICE, HOTEL…)
+  serve anche una sigla corta uguale ('DM' di DM EUROPE) o tutto il nome in banca nel fornitore (ETS … UCM Italy ≠ HP
+  Italy). Cambiati solo 6 pagamenti degli estratti, nessun abbinamento né spesa con carta.
   `parole()`: maiuscolo, senza accenti, sigle unite, forme societarie tolte (`_chiudi_sigla()`), memorizzata.
   Alias imparati alla conferma (`tesoreria_fornitori_banca`), P.IVA ↔ codice Passcom (`tesoreria_fornitori_piva`).
   Pagate a mano persistono per chiave tra le fotografie; coppie scartate non riproposte.
