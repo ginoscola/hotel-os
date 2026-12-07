@@ -1,5 +1,6 @@
 // Import degli ZIP di fatture ricevute scaricati dal portale AdE (Fase 5): istruzioni fisse per la richiesta,
-// anteprima con conferma, storico con ZIP originale ed eliminazione. Usato in "Import e saldi".
+// anteprima con conferma, storico con ZIP originale ed eliminazione. Usato in "Import e saldi". Accetta anche una
+// fattura singola .xml/.xml.p7m (il backend la mette in uno ZIP), v4.50.1.
 import { useCallback, useEffect, useState } from 'react'
 import api from '../../api/client.js'
 import { colors } from '../../styles/tokens.js'
@@ -36,6 +37,8 @@ function Istruzioni() {
         <li>Dopo 1–5 giorni, in Richieste, scaricare lo ZIP e caricarlo qui <b>così com'è</b>, senza decomprimerlo
           (nome suggerito <code>AAAA-MM.zip</code>). Il file <code>…_fileInput.xml</code> accanto è il modulo: non serve.</li>
         <li>Uno ZIP che si sovrappone a uno già caricato va bene: le fatture già presenti vengono saltate.</li>
+        <li>Una fattura che nello ZIP manca (es. parcelle intestate al solo codice fiscale) si carica da sola: XML o
+          .xml.p7m scaricato dal gestionale (GoProfit, PassGo).</li>
       </ol>
     </SezioneApribile>
   )
@@ -145,9 +148,9 @@ export default function ImportFatture({ permessi, onCambio }) {
       <Istruzioni />
       {permessi.puo_importare && (
         <div style={{ marginBottom: 12 }}>
-          <DropZone accept=".zip" icona="🧾" onFile={setFile}
+          <DropZone accept=".zip,.xml,.p7m" icona="🧾" onFile={setFile}
             titolo="Trascina qui lo ZIP delle fatture ricevute o clicca per sceglierlo"
-            sottotitolo="Scaricato dal portale Fatture e Corrispettivi, così com'è (file .zip)." />
+            sottotitolo="Lo ZIP del portale Fatture e Corrispettivi così com'è, oppure una singola fattura .xml / .xml.p7m." />
         </div>
       )}
       {!storico ? <Loading /> : storico.length === 0 ? <StatoVuoto>Nessuno ZIP caricato.</StatoVuoto> : (

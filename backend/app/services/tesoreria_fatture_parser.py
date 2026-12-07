@@ -280,7 +280,9 @@ def parse_fattura_xml(contenuto: bytes) -> dict:
         "cedente_piva": _testo(anag, "IdFiscaleIVA", "IdCodice"),
         "cedente_cf": _testo(anag, "CodiceFiscale"),
         "cedente_denominazione": (denominazione or "?")[:200],
-        "cessionario_piva": _testo(cess, "IdFiscaleIVA", "IdCodice") if cess is not None else None,
+        # cliente: partita IVA, o il solo codice fiscale (= P.IVA per una società: es. parcelle dei notai, v4.50.1)
+        "cessionario_piva": (_testo(cess, "IdFiscaleIVA", "IdCodice") or _testo(cess, "CodiceFiscale"))
+        if cess is not None else None,
         "tipo_documento": tipo,
         "numero": numero[:40],
         "data_documento": data_doc,
@@ -340,6 +342,18 @@ def _voci_zip(contenuto: bytes, prefisso: str, profondita: int, errori: list):
             yield from _voci_zip(dati, nome + "/", profondita + 1, errori)
         else:
             yield nome, dati
+
+
+def come_zip(contenuto: bytes, nome: str) -> tuple:
+    """(contenuto, nome) da importare: una fattura singola (.xml / .xml.p7m, es. scaricata dal gestionale) diventa uno
+    ZIP con quel solo file, così lettura, archivio e vista del documento restano quelli degli ZIP del portale AdE."""
+    if zipfile.is_zipfile(io.BytesIO(contenuto)) or not _e_fattura(nome or ""):
+        return contenuto, nome
+    nome_fattura = (nome or "fattura.xml").rsplit("/", 1)[-1]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(nome_fattura, contenuto)
+    return buf.getvalue(), nome_fattura + ".zip"
 
 
 def _e_fattura(nome: str) -> bool:

@@ -17,7 +17,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.services.tesoreria_fatture_parser import (  # noqa: E402
-    ErroreImportTesoreria, parse_fattura_xml, parse_zip_fatture,
+    ErroreImportTesoreria, come_zip, parse_fattura_xml, parse_zip_fatture,
 )
 
 DIR = os.path.join(os.path.dirname(__file__), "fixtures", "tesoreria", "fatture")
@@ -186,3 +186,30 @@ def test_lotto_di_piu_fatture_non_gestito():
 def test_parse_fattura_xml_importi_decimali():
     d = parse_fattura_xml(_file("differita.xml"))
     assert isinstance(d["totale"], Decimal) and isinstance(d["riepiloghi"][0].imponibile, Decimal)
+
+
+SOLO_CF = (b"<CessionarioCommittente><DatiAnagrafici><CodiceFiscale>04569190400</CodiceFiscale><Anagrafica>"
+           b"<Denominazione>KM Di Mare S.r.l.</Denominazione></Anagrafica></DatiAnagrafici></CessionarioCommittente>")
+
+
+def _parcella_solo_cf() -> bytes:
+    """Parcella intestata al solo codice fiscale dell'azienda (senza IdFiscaleIVA), come quelle dei notai."""
+    xml = _file("parcella.xml")
+    inizio, fine = xml.index(b"<CessionarioCommittente>"), xml.index(b"</CessionarioCommittente>")
+    return xml[:inizio] + SOLO_CF + xml[fine + len(b"</CessionarioCommittente>"):]
+
+
+def test_cliente_con_il_solo_codice_fiscale():
+    assert parse_fattura_xml(_parcella_solo_cf())["cessionario_piva"] == "04569190400"
+    r = parse_zip_fatture(_zip({"IT09876543210_x.xml": _parcella_solo_cf()}))
+    assert [f.numero for f in r.fatture] == ["7"]
+
+
+def test_fattura_singola_diventa_zip():
+    contenuto, nome = come_zip(_parcella_solo_cf(), "IT09876543210_x.xml")
+    assert nome == "IT09876543210_x.xml.zip"
+    r = parse_zip_fatture(contenuto)
+    assert [(f.nome_file, f.numero, f.id_sdi) for f in r.fatture] == [("IT09876543210_x.xml", "7", None)]
+    zip_ade = _zip({"a.xml": _file("parcella.xml")})
+    assert come_zip(zip_ade, "trimestre.zip") == (zip_ade, "trimestre.zip")       # gli ZIP restano come sono
+    assert come_zip(b"testo", "leggimi.txt") == (b"testo", "leggimi.txt")           # altro: errore dello ZIP

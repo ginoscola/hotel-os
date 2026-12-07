@@ -924,3 +924,18 @@ def test_pagamenti_possibili_che_non_sono_del_fornitore(client, Sessione):
     with Sessione() as db:
         m = db.get(TesoreriaMovimento, ids[0])
         assert (m.categoria_id, m.categoria_manuale) == (rest_id, True)
+
+
+def test_import_fattura_singola_intestata_al_codice_fiscale(client):
+    """Fattura .xml caricata da sola (non nello ZIP dell'AdE), cliente con il solo codice fiscale (v4.50.1)."""
+    xml = fattura_xml("05555555555", "Notaio Bianchi", "26", "2026-01-26", "1220.00").replace(
+        f"<IdFiscaleIVA><IdPaese>IT</IdPaese><IdCodice>{KM}</IdCodice></IdFiscaleIVA>".encode(),
+        f"<CodiceFiscale>{KM}</CodiceFiscale>".encode())
+    a, k = _importa(client, xml, "IT05555555555_n.xml")
+    assert (a["nome_file"], a["n_nuove"], k["n_nuove"]) == ("IT05555555555_n.xml.zip", 1, 1)
+    f = client.get("/tesoreria/fatture", params={"q": "bianchi"}).json()["fatture"][0]
+    assert client.get(f"/tesoreria/fatture/{f['id']}/documento").status_code == 200
+    # la stessa fattura arrivata poi in uno ZIP del portale: riconosciuta (P.IVA + numero + data), non doppia
+    a2 = client.post("/tesoreria/fatture/anteprima",
+                     files={"file": ("t.zip", zip_fatture([("77", date(2026, 1, 27), xml)]), "application/zip")}).json()
+    assert a2["n_nuove"] == 0 and a2["n_doppie_documento"] == 1

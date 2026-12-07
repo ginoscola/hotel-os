@@ -1,6 +1,7 @@
 """Tesoreria — fatture elettroniche ricevute (Fase 5, blocco B): import degli ZIP del portale AdE e consultazione.
 
-- POST /fatture/anteprima: lettura dello ZIP (`parse_zip_fatture`), fatture nuove / già presenti (per `idfile`, e per
+- POST /fatture/anteprima: lettura dello ZIP (`parse_zip_fatture`; una fattura singola .xml/.xml.p7m diventa uno ZIP,
+  `come_zip()`), fatture nuove / già presenti (per `idfile`, e per
   partita IVA + numero + data se l'idfile manca o è diverso), errori per file, periodo di ricezione. Lo ZIP e il
   risultato della lettura restano in area temporanea con un token (24h): la conferma non rilegge lo ZIP (fino a 15 s).
 - POST /fatture/conferma: inserisce le nuove con righe IVA e rate, ZIP originale in {dir}/fatture/{anno}/, poi
@@ -45,7 +46,7 @@ from app.models.tesoreria import (
     TesoreriaAbbinamento, TesoreriaAbbinamentoScadenza, TesoreriaIntervento, TesoreriaInterventoScadenza,
 )
 from app.services.tesoreria_fatture import NOMI_MODALITA, PREFISSO_CHIAVE, assegnabile_a_spesa
-from app.services.tesoreria_fatture_parser import parse_zip_fatture
+from app.services.tesoreria_fatture_parser import come_zip, parse_zip_fatture
 from app.services.tesoreria_fatture_vista import allegati, documento_leggibile, tipo_mime, trova_nel_zip
 from app.services.tesoreria_parser import ErroreImportTesoreria
 
@@ -105,6 +106,7 @@ async def anteprima(file: UploadFile = File(...), db: Session = Depends(get_db),
     contenuto = await file.read()
     if not contenuto:
         raise HTTPException(400, "File vuoto")
+    contenuto, nome_file = come_zip(contenuto, file.filename)     # anche una fattura singola .xml / .xml.p7m
     try:
         lettura = parse_zip_fatture(contenuto)
     except ErroreImportTesoreria as e:
@@ -121,10 +123,10 @@ async def anteprima(file: UploadFile = File(...), db: Session = Depends(get_db),
     (d / "file.zip").write_bytes(contenuto)
     with open(d / "lettura.pkl", "wb") as fh:            # scritto e riletto solo dal server
         pickle.dump(lettura, fh)
-    (d / "meta.json").write_text(json.dumps({"nome_file": nome_sicuro(file.filename), "sha256": sha, "tipo": "fatture"}))
+    (d / "meta.json").write_text(json.dumps({"nome_file": nome_sicuro(nome_file), "sha256": sha, "tipo": "fatture"}))
     date_doc = [f.data_documento for f in lettura.fatture]
     return {
-        "token": token, "nome_file": file.filename, "n_file": lettura.n_file,
+        "token": token, "nome_file": nome_file, "n_file": lettura.n_file,
         "n_fatture": len(lettura.fatture), "n_nuove": len(nuove), "n_gia_presenti": len(presenti),
         "n_doppie_documento": len(doppie), "n_errori": len(lettura.errori),
         "errori": [{"file": e.file, "motivo": e.motivo} for e in lettura.errori[:MAX_ERRORI_ANTEPRIMA]],

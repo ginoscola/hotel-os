@@ -157,6 +157,11 @@ Sklum, Metro.de…).
 - Fonte: ZIP dal portale AdE "Fatture e Corrispettivi" (istruzioni fisse nella sezione di upload): richiesta Puntuale,
   **Ricevute**, tipo Tutte, **data di ricezione** (mai emissione), un mese intero dopo la sua fine (massimo un
   trimestre per richiesta; limite di richieste al giorno). Storico caricato 01/01/2025 → 29/10/2026 (8 ZIP, 4.707).
+- **Fatture fuori dagli ZIP AdE** (v4.55.4): le parcelle intestate al **solo codice fiscale** dell'azienda (senza
+  `IdFiscaleIVA` del cliente, es. notaio Dario Nardi 2026) non arrivano nello ZIP del portale. Si caricano una per una
+  (.xml / .xml.p7m dal gestionale GoProfit/PassGo) nella stessa DropZone: `come_zip()` le mette in uno ZIP, niente
+  metaDato (impronta per hash, nessuna data di ricezione); se poi arrivano anche in uno ZIP AdE la doppia è riconosciuta
+  per P.IVA + numero + data. Cliente = `IdFiscaleIVA/IdCodice` oppure `CodiceFiscale`.
 - Lettore `parse_zip_fatture()`: `.p7m` con `openssl cms -verify -noverify -nosigs -inform DER` (anche base64), ZIP
   annidati, BOM, file con prefisso `{idfile}_`; errori per file senza bloccare; rifiuto di fatture emesse dall'azienda
   o intestate ad altri. **Dedup per `idfile` SDI**, mai filtrare per data (i confini tra richieste si sovrappongono).
