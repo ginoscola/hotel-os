@@ -19,9 +19,13 @@ from starlette.testclient import TestClient
 from app.auth import crea_token_accesso, hash_password
 from app.database import Base, get_db
 from app.main import app
+from app.models.produzione import ProdOccupazioneConsumo  # noqa: F401 — per Base.metadata
 from app.models.revenue import ApiKey, User  # noqa: F401 — per Base.metadata
 
 from tests._db import TEST_DB_URL  # noqa: E402
+
+
+ANNO_FINTO = 2091   # anno sintetico per i valori di Occupazione e Consumo scritti nei test
 
 
 @pytest.fixture(scope="module")
@@ -53,6 +57,7 @@ def client(test_engine):
 def pulisci(test_engine):
     def svuota():
         with test_engine.connect() as conn:
+            conn.execute(text("DELETE FROM prod_occupazione_consumi WHERE anno = :a"), {"a": ANNO_FINTO})
             conn.execute(text("DELETE FROM api_keys"))
             conn.execute(text("DELETE FROM users"))
             conn.commit()
@@ -188,3 +193,79 @@ def test_scadenziario_negato_al_viewer_con_login(client, test_engine):
     h = {"Authorization": f"Bearer {crea_token_accesso('test-viewer', 'viewer')}"}
     assert client.get("/attivita", headers=h).status_code == 403
     assert client.get("/attivita/riepilogo", headers=h).status_code == 403
+
+
+def _utenza(voce="utenze_kwh", valore=1234.5, struttura="CLB"):
+    return {"struttura_code": struttura, "anno": ANNO_FINTO, "mese": 3, "voce_code": voce, "valore": valore}
+
+
+def _valore_salvato(engine, voce="utenze_kwh"):
+    with engine.connect() as conn:
+        return conn.execute(text("SELECT valore, modificato_da FROM prod_occupazione_consumi "
+                                 "WHERE anno = :a AND voce_code = :v"), {"a": ANNO_FINTO, "v": voce}).first()
+
+
+def test_chiave_senza_scritture_non_scrive_le_utenze(client, chiave):
+    assert chiave["scritture"] == []
+    r = client.put("/produzione/occupazione-consumi", json=_utenza(), headers=_h(chiave["chiave"]))
+    assert r.status_code == 403 and "sola lettura" in r.json()["detail"]
+
+
+def test_scrittura_utenze_concessa_alla_chiave(client, test_engine, admin_headers, chiave, agente_id):
+    r = client.put(f"/admin/chiavi-api/{chiave['id']}/scritture", json={"scritture": ["produzione_utenze"]},
+                   headers=admin_headers)
+    assert r.status_code == 200 and r.json()["scritture"] == ["produzione_utenze"]
+    h = _h(chiave["chiave"])
+    for voce in ("utenze_kwh", "utenze_acqua_m3", "utenze_gas_smc"):
+        assert client.put("/produzione/occupazione-consumi", json=_utenza(voce), headers=h).status_code == 200
+    riga = _valore_salvato(test_engine)
+    assert float(riga.valore) == 1234.5 and riga.modificato_da == agente_id
+    # valore null: l'agente può cancellare un proprio inserimento
+    assert client.put("/produzione/occupazione-consumi", json=_utenza(valore=None), headers=h).status_code == 200
+    assert _valore_salvato(test_engine) is None
+    # le altre voci, le altre scritture e l'area admin restano chiuse
+    r = client.put("/produzione/occupazione-consumi", json=_utenza("camere_occupate", 10), headers=h)
+    assert r.status_code == 403 and "utenze" in r.json()["detail"]
+    assert client.post("/admin/chiavi-api", json={"user_id": agente_id, "nome": "x"}, headers=h).status_code == 403
+    assert client.post("/attivita/fatto", json={"codice": "x", "scadenze": []}, headers=h).status_code == 403
+    assert client.get("/admin/utenti", headers=h).status_code == 403
+    # le validazioni valgono anche per l'agente
+    assert client.put("/produzione/occupazione-consumi", json=_utenza(valore=-1), headers=h).status_code == 400
+
+
+def test_scrittura_revocabile_e_solo_per_quella_chiave(client, admin_headers, chiave, agente_id):
+    altra = client.post("/admin/chiavi-api", json={"user_id": agente_id, "nome": "Bot contabile",
+                                                   "scritture": ["produzione_utenze"]}, headers=admin_headers).json()
+    assert altra["scritture"] == ["produzione_utenze"]
+    assert client.put("/produzione/occupazione-consumi", json=_utenza(), headers=_h(altra["chiave"])).status_code == 200
+    assert client.put("/produzione/occupazione-consumi", json=_utenza(), headers=_h(chiave["chiave"])).status_code == 403
+    client.put(f"/admin/chiavi-api/{altra['id']}/scritture", json={"scritture": []}, headers=admin_headers)
+    assert client.put("/produzione/occupazione-consumi", json=_utenza(), headers=_h(altra["chiave"])).status_code == 403
+
+
+def test_scritture_sconosciute_rifiutate(client, admin_headers, chiave, agente_id):
+    r = client.put(f"/admin/chiavi-api/{chiave['id']}/scritture", json={"scritture": ["tutto"]}, headers=admin_headers)
+    assert r.status_code == 400
+    r = client.post("/admin/chiavi-api", json={"user_id": agente_id, "nome": "x", "scritture": ["tutto"]},
+                    headers=admin_headers)
+    assert r.status_code == 400
+    elenco = client.get("/admin/chiavi-api/scritture", headers=admin_headers).json()
+    assert [s["codice"] for s in elenco] == ["produzione_utenze"]
+
+
+def test_admin_con_login_scrive_tutte_le_voci_viewer_no(client, test_engine, admin_headers):
+    assert client.put("/produzione/occupazione-consumi", json=_utenza("camere_occupate", 10),
+                      headers=admin_headers).status_code == 200
+    _crea_utente(test_engine, "test-viewer", "viewer")
+    viewer = {"Authorization": f"Bearer {crea_token_accesso('test-viewer', 'viewer')}"}
+    assert client.put("/produzione/occupazione-consumi", json=_utenza(), headers=viewer).status_code == 403
+
+
+def test_scritture_agenti_puntano_a_endpoint_esistenti():
+    """Ogni scrittura concedibile deve indicare una route vera (un refactor che sposta la funzione la romperebbe)."""
+    import importlib
+    from app.auth import SCRITTURE_AGENTI
+    for _, coppie in SCRITTURE_AGENTI.values():
+        for _, endpoint in coppie:
+            modulo, funzione = endpoint.rsplit(".", 1)
+            assert callable(getattr(importlib.import_module(modulo), funzione))

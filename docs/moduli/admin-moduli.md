@@ -85,7 +85,8 @@ Gli agenti AI (bot Grok con più ruoli: revenue manager, receptionist, contabile
 dati via API invece di usare l'interfaccia da un "PC virtuale" (lento e costoso in token).
 - Tabella `api_keys` (modello `ApiKey` in `revenue.py`): utente collegato, nome, prefisso visibile, **solo
   hash SHA-256** della chiave (in chiaro mostrata una volta alla creazione), `attiva`, `scade_il` (ultimo
-  giorno valido, NULL = senza scadenza), `ultimo_uso` (aggiornato al più ogni 5 minuti).
+  giorno valido, NULL = senza scadenza), `ultimo_uso` (aggiornato al più ogni 5 minuti), `scritture`
+  (codici delle scritture concesse, vuoto = sola lettura).
 - Autenticazione: header `X-API-Key: hos_…` in alternativa al Bearer JWT (`_leggi_utente_da_token` in
   `auth.py`). La chiave vale come il suo utente → valgono ruolo e override per utente dei moduli.
 - **Sempre sola lettura**: con una chiave ogni metodo diverso da GET/HEAD/OPTIONS → 403, qualunque permesso
@@ -93,10 +94,21 @@ dati via API invece di usare l'interfaccia da un "PC virtuale" (lento e costoso 
   utente admin. Quindi anche i dati esposti solo da endpoint admin (es. costo del lavoro in Home) restano fuori.
   Eccezione: `richiedi_admin_o_agente` (admin con login oppure qualsiasi chiave API) sulle letture dello
   scadenziario Attività (`GET /attivita`, `/riepilogo`, `/export`, v4.55.3); vale per tutte le chiavi attive.
-- Endpoint (admin): `GET|POST /admin/chiavi-api`, `POST /admin/chiavi-api/{id}/revoca` (non si riattiva).
+- **Scritture concesse alla singola chiave (v4.56.0)**: `SCRITTURE_AGENTI` in `auth.py` = codice → (descrizione,
+  {(metodo, "modulo.funzione" dell'endpoint)}); si concedono in Admin → Agenti AI (casella alla creazione o nella
+  colonna Scritture). Una chiave scrive solo sulle route della scrittura concessa (identificate dalla funzione,
+  perché nei sotto-router la route conosce solo il percorso relativo); l'endpoint usa
+  `richiedi_admin_o_scrittura_agente(codice)` (admin con login oppure chiave con quel codice; con cache, così i test
+  la sostituiscono) e può restringere ancora. Oggi solo `produzione_utenze`: `PUT /produzione/occupazione-consumi`,
+  con la chiave solo le voci `utenze_kwh`, `utenze_acqua_m3`, `utenze_gas_smc` (altre voci → 403); `modificato_da` =
+  utente della chiave. Per dare una scrittura a un solo agente serve una chiave sua. Nuova scrittura: codice in
+  `SCRITTURE_AGENTI` + dipendenza sull'endpoint + test (il test verifica che la funzione indicata esista).
+- Endpoint (admin): `GET|POST /admin/chiavi-api`, `GET /admin/chiavi-api/scritture` (elenco concedibile),
+  `PUT /admin/chiavi-api/{id}/scritture`, `POST /admin/chiavi-api/{id}/revoca` (non si riattiva).
 - Utente in uso: `agente-ai` (viewer, password casuale mai usata, override Cash Flow = vede; Dipendenti
   visibile come per tutti i viewer: scelta dell'utente, 27/11/2026, la usa il bot contabile). Una sola chiave
-  condivisa dagli agenti Grok; la chiave la usa solo il titolare.
+  condivisa dagli agenti Grok («Grok Bot», sola lettura); la chiave la usa solo il titolare. Per il bot Contabilità
+  una chiave dedicata con la scrittura `produzione_utenze` (richiesta del 07/12/2026).
 - Per l'agente: indirizzo pubblico `VITE_API_URL`, elenco endpoint in `/openapi.json`.
 - Fase B: `GET /agenti/revenue/settimanale` (v4.39.0, dettagli in `revenue.md`); altri agenti da fare. Fase C: server
   MCP per Grok/Claude sugli stessi strumenti.

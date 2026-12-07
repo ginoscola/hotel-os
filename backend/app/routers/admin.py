@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.auth import genera_chiave_api, hash_password, richiedi_admin
+from app.auth import SCRITTURE_AGENTI, genera_chiave_api, hash_password, richiedi_admin
 from app.database import get_db
 from pydantic import BaseModel, Field
 from app.models.revenue import ApiKey, DailyRevenue, ImportSession, Module, ModulePermission, User, UserModulePermission
@@ -221,6 +221,11 @@ class ChiaveApiCreate(BaseModel):
     user_id: int
     nome: str = Field(..., min_length=1, max_length=100)
     scade_il: Optional[date] = None
+    scritture: list[str] = []
+
+
+class ChiaveApiScritture(BaseModel):
+    scritture: list[str]
 
 
 class ChiaveApiRead(BaseModel):
@@ -233,14 +238,29 @@ class ChiaveApiRead(BaseModel):
     scade_il: Optional[date] = None
     created_at: Optional[datetime] = None
     ultimo_uso: Optional[datetime] = None
+    scritture: list[str] = []
+
+
+def _verifica_scritture(codici: list[str]) -> list[str]:
+    sconosciute = [c for c in codici if c not in SCRITTURE_AGENTI]
+    if sconosciute:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Scrittura non prevista per gli agenti: {', '.join(sconosciute)}")
+    return sorted(set(codici))
 
 
 def _chiave_read(k: ApiKey) -> dict:
     return {
         "id": k.id, "user_id": k.user_id, "username": k.user.username, "nome": k.nome,
         "prefisso": k.prefisso, "attiva": k.attiva, "scade_il": k.scade_il,
-        "created_at": k.created_at, "ultimo_uso": k.ultimo_uso,
+        "created_at": k.created_at, "ultimo_uso": k.ultimo_uso, "scritture": list(k.scritture or []),
     }
+
+
+@router.get("/chiavi-api/scritture")
+def scritture_chiavi_api():
+    """Scritture che si possono concedere a una chiave (di default ogni chiave è in sola lettura)."""
+    return [{"codice": c, "descrizione": d} for c, (d, _) in SCRITTURE_AGENTI.items()]
 
 
 @router.get("/chiavi-api", response_model=list[ChiaveApiRead])
@@ -262,11 +282,23 @@ def crea_chiave_api(dati: ChiaveApiCreate, db: Session = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La data di scadenza è già passata")
     chiave, prefisso, hash_ = genera_chiave_api()
     record = ApiKey(user_id=utente.id, nome=dati.nome.strip(), prefisso=prefisso, hash_chiave=hash_,
-                    scade_il=dati.scade_il)
+                    scade_il=dati.scade_il, scritture=_verifica_scritture(dati.scritture))
     db.add(record)
     db.commit()
     db.refresh(record)
     return {**_chiave_read(record), "chiave": chiave}
+
+
+@router.put("/chiavi-api/{chiave_id}/scritture", response_model=ChiaveApiRead)
+def imposta_scritture_chiave_api(chiave_id: int, dati: ChiaveApiScritture, db: Session = Depends(get_db)):
+    """Scritture concesse alla chiave (lista vuota = sola lettura). Vale da subito."""
+    record = db.query(ApiKey).filter(ApiKey.id == chiave_id).first()
+    if not record:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chiave non trovata")
+    record.scritture = _verifica_scritture(dati.scritture)
+    db.commit()
+    db.refresh(record)
+    return _chiave_read(record)
 
 
 @router.post("/chiavi-api/{chiave_id}/revoca", response_model=ChiaveApiRead)

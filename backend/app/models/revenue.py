@@ -1,6 +1,7 @@
 """Modelli SQLAlchemy per hotel, stagioni, dati di revenue giornalieri e sessioni di import."""
 
 from sqlalchemy import Boolean, Column, Integer, String, Float, Date, ForeignKey, UniqueConstraint, Text, JSON, DateTime, Numeric
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
 from app.database import Base
@@ -100,8 +101,9 @@ class User(Base):
 class ApiKey(Base):
     """Chiave API per agenti AI (es. bot Grok): sostituisce il login e vale come il suo utente.
 
-    Sempre in sola lettura (solo GET) e mai valida sugli endpoint admin, qualunque sia il ruolo
-    dell'utente (vedi `app/auth.py`). Della chiave si salva solo l'hash SHA-256: in chiaro si
+    In sola lettura (solo GET) e mai valida sugli endpoint admin, qualunque sia il ruolo
+    dell'utente (vedi `app/auth.py`); uniche eccezioni le scritture elencate in `scritture`
+    (codici di `SCRITTURE_AGENTI` in `app/auth.py`, scelti in Admin per la singola chiave). Della chiave si salva solo l'hash SHA-256: in chiaro si
     vede una volta sola, alla creazione.
     """
 
@@ -116,6 +118,7 @@ class ApiKey(Base):
     scade_il = Column(Date, nullable=True)                 # ultimo giorno di validità; NULL = senza scadenza
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     ultimo_uso = Column(DateTime(timezone=True), nullable=True)
+    scritture = Column(ARRAY(String(50)), nullable=False, default=list, server_default='{}')
 
     user = relationship("User")
 

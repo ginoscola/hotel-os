@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import api, { API_URL } from '../../api/client.js'
 import { copiaTesto, formatData, mostraErrore, oggiIso } from '../../utils/format.js'
 import {
-  Badge, Button, Card, Field, Input, Loading, Messaggio, Modal, PageHeader, Select, StatoVuoto, Table, Td, Th,
+  Badge, Button, Card, Checkbox, Field, Input, Loading, Messaggio, Modal, PageHeader, Select, StatoVuoto, Table, Td, Th,
   useAvvisi, useConferma,
 } from '../../components/ui'
 import { colors } from '../../styles/tokens.js'
@@ -31,7 +31,8 @@ export default function AdminChiaviApi() {
   const [utenti, setUtenti] = useState([])
   const [loading, setLoading] = useState(true)
   const [errore, setErrore] = useState(null)
-  const [form, setForm] = useState({ user_id: '', nome: '', scade_il: '' })
+  const [scrittureDisponibili, setScrittureDisponibili] = useState([])   // [{codice, descrizione}]
+  const [form, setForm] = useState({ user_id: '', nome: '', scade_il: '', scritture: [] })
   const [salvando, setSalvando] = useState(false)
   const [nuova, setNuova] = useState(null)   // chiave appena creata: in chiaro solo qui
   const avvisi = useAvvisi()
@@ -55,17 +56,44 @@ export default function AdminChiaviApi() {
     api.get('/admin/utenti')
       .then(r => setUtenti(r.data.filter(u => u.ruolo !== 'admin' && u.attivo)))
       .catch(() => { /* lista di supporto: l'errore lo segnala già il caricamento delle chiavi */ })
+    api.get('/admin/chiavi-api/scritture')
+      .then(r => setScrittureDisponibili(r.data))
+      .catch(() => { /* lista di supporto: senza, le chiavi restano in sola lettura */ })
   }, [carica])
+
+  const descrizione = codice => scrittureDisponibili.find(s => s.codice === codice)?.descrizione || codice
+
+  function alterna(lista, codice, attiva) {
+    return attiva ? [...new Set([...lista, codice])] : lista.filter(c => c !== codice)
+  }
+
+  async function impostaScrittura(k, codice, attiva) {
+    if (attiva) {
+      const ok = await conferma({
+        titolo: 'Concedere la scrittura?',
+        messaggio: `"${k.nome}" (${k.prefisso}…) potrà: ${descrizione(codice)}. Tutto il resto resta in sola lettura.`,
+        confermaLabel: 'Concedi',
+      })
+      if (!ok) return
+    }
+    try {
+      await api.put(`/admin/chiavi-api/${k.id}/scritture`, { scritture: alterna(k.scritture, codice, attiva) })
+      avvisi.successo(attiva ? 'Scrittura concessa' : 'Scrittura tolta: la chiave torna in sola lettura per questa voce')
+      carica()
+    } catch (e) {
+      avvisi.errore(mostraErrore(e))
+    }
+  }
 
   async function crea(e) {
     e.preventDefault()
     setSalvando(true)
     try {
       const { data } = await api.post('/admin/chiavi-api', {
-        user_id: Number(form.user_id), nome: form.nome, scade_il: form.scade_il || null,
+        user_id: Number(form.user_id), nome: form.nome, scade_il: form.scade_il || null, scritture: form.scritture,
       })
       setNuova(data)
-      setForm({ user_id: '', nome: '', scade_il: '' })
+      setForm({ user_id: '', nome: '', scade_il: '', scritture: [] })
       carica()
     } catch (e) {
       avvisi.errore(mostraErrore(e))
@@ -144,9 +172,19 @@ export default function AdminChiaviApi() {
                 onChange={e => setForm(f => ({ ...f, scade_il: e.target.value }))} style={pieno} />
             </Field>
           </div>
+          {scrittureDisponibili.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+              {scrittureDisponibili.map(s => (
+                <Checkbox key={s.codice} label={`Può scrivere: ${s.descrizione}`}
+                  checked={form.scritture.includes(s.codice)}
+                  onChange={v => setForm(f => ({ ...f, scritture: alterna(f.scritture, s.codice, v) }))} />
+              ))}
+            </div>
+          )}
           <p className="ui-text-muted" style={{ marginTop: 0 }}>
-            La chiave vale come l&apos;utente scelto (vede i moduli abilitati in Utenti → Permessi), ma è sempre in
-            sola lettura e non apre mai l&apos;area Admin. Gli utenti admin non sono selezionabili.
+            La chiave vale come l&apos;utente scelto (vede i moduli abilitati in Utenti → Permessi), ma è in sola
+            lettura, salvo le scritture spuntate qui sopra, e non apre mai l&apos;area Admin. Gli utenti admin non sono
+            selezionabili. Per dare una scrittura a un solo agente, crea per lui una chiave dedicata.
           </p>
           <Button type="submit" disabled={salvando}>{salvando ? 'Creazione…' : 'Crea chiave'}</Button>
         </form>
@@ -158,7 +196,7 @@ export default function AdminChiaviApi() {
           <Table>
             <thead>
               <tr>
-                <Th>Nome</Th><Th>Utente</Th><Th>Chiave</Th><Th>Creata</Th><Th>Ultimo uso</Th><Th>Scadenza</Th><Th>Stato</Th><Th />
+                <Th>Nome</Th><Th>Utente</Th><Th>Chiave</Th><Th>Creata</Th><Th>Ultimo uso</Th><Th>Scadenza</Th><Th>Stato</Th><Th>Scritture</Th><Th />
               </tr>
             </thead>
             <tbody>
@@ -173,6 +211,14 @@ export default function AdminChiaviApi() {
                     <Td>{formatDataOra(k.ultimo_uso)}</Td>
                     <Td>{k.scade_il ? formatData(k.scade_il) : 'nessuna'}</Td>
                     <Td><Badge tono={s.tono}>{s.label}</Badge></Td>
+                    <Td>
+                      {k.attiva
+                        ? scrittureDisponibili.map(sd => (
+                          <Checkbox key={sd.codice} label={sd.descrizione} checked={k.scritture.includes(sd.codice)}
+                            onChange={v => impostaScrittura(k, sd.codice, v)} style={{ fontSize: 'var(--fs-sm)' }} />
+                        ))
+                        : null}
+                    </Td>
                     <Td>{k.attiva && <Button size="sm" variant="danger" onClick={() => revoca(k)}>Revoca</Button>}</Td>
                   </tr>
                 )
@@ -190,7 +236,8 @@ export default function AdminChiaviApi() {
           </p>
           <pre style={stilePre}>{`curl -H "X-API-Key: hos_..." ${URL_PUBBLICO}/hotels/`}</pre>
           <p className="ui-text-muted" style={{ margin: 0 }}>
-            Solo richieste GET: ogni scrittura riceve 403. Chiave revocata, scaduta o utente disattivato → 401.
+            Solo richieste GET: ogni scrittura riceve 403, salvo quelle concesse alla chiave (colonna Scritture).
+            Chiave revocata, scaduta o utente disattivato → 401.
           </p>
         </div>
       </Card>

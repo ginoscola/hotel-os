@@ -20,6 +20,7 @@ calcolo; valore=null nel PUT la cancella e ripristina il valore automatico.
 Endpoint:
   GET /produzione/occupazione-consumi?struttura=&anno=
   PUT /produzione/occupazione-consumi   (admin) {struttura_code, anno, mese, voce_code, valore|null}
+      anche con chiave API che ha la scrittura "produzione_utenze", ma solo sulle voci utenze_*
 """
 import calendar
 from collections import defaultdict
@@ -27,12 +28,12 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import extract, func
 from sqlalchemy.orm import Session
 
-from app.auth import richiedi_admin, richiedi_utente_attivo
+from app.auth import richiedi_admin_o_scrittura_agente, richiedi_utente_attivo
 from app.database import get_db
 from app.models.prenotazioni import PrenotazioneCancellata
 from app.models.produzione import ProdOccupazioneConsumo
@@ -60,6 +61,7 @@ _VOCI_UTENZE = [
     ('utenze_acqua_m3', 'Utenze', 'Metri Cubi - Acqua', None),
     ('utenze_gas_smc', 'Utenze', 'Standard Metro Cubo - Gas', None),
 ]
+VOCI_UTENZE_AGENTI = {v[0] for v in _VOCI_UTENZE}   # le sole voci scrivibili con la chiave API di un agente
 
 
 def voci_struttura(struttura: str) -> list[tuple]:
@@ -187,8 +189,12 @@ class ValoreInput(BaseModel):
 
 
 @router.put("/occupazione-consumi")
-def put_occupazione_consumi(body: ValoreInput, db: Session = Depends(get_db), utente=Depends(richiedi_admin)):
+def put_occupazione_consumi(body: ValoreInput, request: Request, db: Session = Depends(get_db),
+                            utente=Depends(richiedi_admin_o_scrittura_agente('produzione_utenze'))):
     _verifica_struttura(body.struttura_code)
+    if getattr(request.state, 'via_chiave_api', False) and body.voce_code not in VOCI_UTENZE_AGENTI:
+        raise HTTPException(403, "Con la chiave API si possono scrivere solo le utenze: "
+                                 + ", ".join(sorted(VOCI_UTENZE_AGENTI)))
     if not 1 <= body.mese <= 12:
         raise HTTPException(400, "Mese non valido")
     if body.voce_code not in {v[0] for v in voci_struttura(body.struttura_code)}:

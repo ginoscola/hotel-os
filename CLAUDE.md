@@ -61,7 +61,7 @@ Ruoli `admin` / `viewer`. JWT HS256 (PyJWT), 8h, token in `localStorage('auth_to
 **disattivato** (mai riattivarlo senza cambiare la password; gli admin sono nominativi).
 - Lettura `richiedi_utente_attivo`; scrittura (upload, budget, admin/*) `richiedi_admin`; login senza auth (5/15min per IP).
 - Permessi per modulo: `richiedi_permesso(code, 'vedere'|'modificare'|'importare')` (`app/permessi.py`, oggi Cash Flow).
-- Agenti AI: header `X-API-Key`, sempre sola lettura, mai valida su `richiedi_admin` (sì su `richiedi_admin_o_agente`, letture Attività; `admin-moduli.md`).
+- Agenti AI: header `X-API-Key`, sola lettura salvo le scritture concesse alla singola chiave (`SCRITTURE_AGENTI`, oggi utenze di Produzione), mai valida su `richiedi_admin` (sì su `richiedi_admin_o_agente`, letture Attività; `admin-moduli.md`).
 - `api/client.js` allega il Bearer, 401 → `/login?sessione_scaduta=1`.
 
 ## Moduli (dettagli in `admin-moduli.md`)

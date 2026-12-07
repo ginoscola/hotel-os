@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from starlette.testclient import TestClient
 
-from app.auth import richiedi_admin, richiedi_utente_attivo
+from app.auth import richiedi_admin, richiedi_admin_o_scrittura_agente, richiedi_utente_attivo
 from app.database import Base, get_db
 from app.main import app
 from app import models as _models  # noqa: F401  registra tutte le relationship
@@ -44,6 +44,7 @@ def client(test_engine):
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[richiedi_utente_attivo] = lambda: utente_finto
     app.dependency_overrides[richiedi_admin] = lambda: utente_finto
+    app.dependency_overrides[richiedi_admin_o_scrittura_agente('produzione_utenze')] = lambda: utente_finto
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
