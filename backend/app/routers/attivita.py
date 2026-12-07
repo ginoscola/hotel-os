@@ -30,7 +30,7 @@ from reportlab.platypus import Flowable, Paragraph, SimpleDocTemplate, Spacer, T
 from sqlalchemy import Date, cast
 from sqlalchemy.orm import Session
 
-from app.auth import richiedi_admin
+from app.auth import richiedi_admin, richiedi_admin_o_agente
 from app.database import get_db
 from app.models.analisi_ricavi import AnalisiRicaviImport
 from app.models.attivita import AttivitaFatta
@@ -248,7 +248,7 @@ def _json(v: dict) -> dict:
 
 @router.get("")
 def lista(anno: Optional[int] = Query(None), mese: Optional[int] = Query(None, ge=1, le=12),
-          db: Session = Depends(get_db), _=Depends(richiedi_admin)):
+          db: Session = Depends(get_db), _=Depends(richiedi_admin_o_agente)):
     oggi = date.today()
     anno, mese = anno or oggi.year, mese or oggi.month
     sett, ritardi = _con_ritardi(db, (anno, mese), oggi)
@@ -264,7 +264,7 @@ def lista(anno: Optional[int] = Query(None), mese: Optional[int] = Query(None, g
 
 
 @router.get("/riepilogo")
-def riepilogo_home(db: Session = Depends(get_db), _=Depends(richiedi_admin)):
+def riepilogo_home(db: Session = Depends(get_db), _=Depends(richiedi_admin_o_agente)):
     oggi = date.today()
     corrente, ritardi = _con_ritardi(db, (oggi.year, oggi.month), oggi)
     entro = oggi + timedelta(days=7)
@@ -440,7 +440,7 @@ def _fuori_mese(voci: list, anno: int, mese: int) -> list:
 
 @router.get("/export")
 def esporta(anno: Optional[int] = Query(None), mese: Optional[int] = Query(None, ge=1, le=12),
-            db: Session = Depends(get_db), _=Depends(richiedi_admin)):
+            db: Session = Depends(get_db), _=Depends(richiedi_admin_o_agente)):
     oggi = date.today()
     anno, mese = anno or oggi.year, mese or oggi.month
     corrente = (oggi.year, oggi.month)

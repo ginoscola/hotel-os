@@ -168,3 +168,23 @@ def test_scadenza_nel_passato_rifiutata(client, admin_headers, agente_id):
 def test_gestione_chiavi_solo_admin(client, test_engine, agente_id):
     viewer = {"Authorization": f"Bearer {crea_token_accesso('test-agente', 'viewer')}"}
     assert client.get("/admin/chiavi-api", headers=viewer).status_code == 403
+
+
+def test_chiave_legge_scadenziario_attivita(client, test_engine, chiave):
+    h = _h(chiave["chiave"])
+    r = client.get("/attivita", params={"anno": 2026, "mese": 7}, headers=h)
+    assert r.status_code == 200, r.text
+    assert "settimane" in r.json()
+    assert client.get("/attivita/riepilogo", headers=h).status_code == 200
+    assert client.get("/attivita/export", params={"anno": 2026, "mese": 7}, headers=h).status_code == 200
+    # configurazione e spunte restano solo admin
+    assert client.get("/attivita/catalogo", headers=h).status_code == 403
+    assert client.get("/attivita/impostazioni", headers=h).status_code == 403
+    assert client.post("/attivita/fatto", json={"codice": "x", "scadenze": []}, headers=h).status_code == 403
+
+
+def test_scadenziario_negato_al_viewer_con_login(client, test_engine):
+    _crea_utente(test_engine, "test-viewer", "viewer")
+    h = {"Authorization": f"Bearer {crea_token_accesso('test-viewer', 'viewer')}"}
+    assert client.get("/attivita", headers=h).status_code == 403
+    assert client.get("/attivita/riepilogo", headers=h).status_code == 403

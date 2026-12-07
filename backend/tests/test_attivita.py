@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from starlette.testclient import TestClient
 
-from app.auth import richiedi_admin, richiedi_utente_attivo
+from app.auth import richiedi_admin, richiedi_admin_o_agente, richiedi_utente_attivo
 from app.database import Base, get_db
 from app.main import app
 from app.models.corrispettivi import RtChiusura
@@ -126,6 +126,7 @@ def client(Sessione):
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[richiedi_utente_attivo] = lambda: utente
     app.dependency_overrides[richiedi_admin] = lambda: utente
+    app.dependency_overrides[richiedi_admin_o_agente] = lambda: utente
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()

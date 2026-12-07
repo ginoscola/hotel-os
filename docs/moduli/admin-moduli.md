@@ -91,6 +91,8 @@ dati via API invece di usare l'interfaccia da un "PC virtuale" (lento e costoso 
 - **Sempre sola lettura**: con una chiave ogni metodo diverso da GET/HEAD/OPTIONS → 403, qualunque permesso
   abbia l'utente. **Mai valida sugli endpoint admin** (`richiedi_admin` la rifiuta) e non si può creare per un
   utente admin. Quindi anche i dati esposti solo da endpoint admin (es. costo del lavoro in Home) restano fuori.
+  Eccezione: `richiedi_admin_o_agente` (admin con login oppure qualsiasi chiave API) sulle letture dello
+  scadenziario Attività (`GET /attivita`, `/riepilogo`, `/export`, v4.55.3); vale per tutte le chiavi attive.
 - Endpoint (admin): `GET|POST /admin/chiavi-api`, `POST /admin/chiavi-api/{id}/revoca` (non si riattiva).
 - Utente in uso: `agente-ai` (viewer, password casuale mai usata, override Cash Flow = vede; Dipendenti
   visibile come per tutti i viewer: scelta dell'utente, 27/11/2026, la usa il bot contabile). Una sola chiave

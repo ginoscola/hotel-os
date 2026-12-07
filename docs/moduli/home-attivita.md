@@ -103,8 +103,9 @@ per gli admin, `pages/home/RiquadroAttivita.jsx` ("N attività in ritardo · M e
 - Attività `automatica=False` (ZIP fatture AdE, coda caparre, TARI, dichiarazioni, advertising, interventi,
   compensi): solo spunta a mano. La spunta (`attivita_fatte`, migrazione `att001_2026`, UNIQUE codice+scadenza) vale
   anche sulle automatiche, per una scadenza senza file.
-- Endpoint (prefix `/attivita`, tutti `richiedi_admin`): `GET ?anno=&mese=`, `GET /riepilogo`, `GET /export` (pdf),
-  `POST /fatto {codice, scadenze, fatto}`, `GET /catalogo`, `PUT /parametri/{codice}` (`giorno`/`mese`/`mesi`/
+- Endpoint (prefix `/attivita`): le letture `GET ?anno=&mese=`, `GET /riepilogo`, `GET /export` (pdf) con
+  `richiedi_admin_o_agente` (admin con login o chiave API degli agenti AI, v4.55.3; un viewer con login → 403);
+  tutti gli altri `richiedi_admin`: `POST /fatto {codice, scadenze, fatto}`, `GET /catalogo`, `PUT /parametri/{codice}` (`giorno`/`mese`/`mesi`/
   `attiva`, `{ripristina: true}`), `GET|PUT /impostazioni {ritardi_dal}`. Modifiche salvate in `app_config['attivita_parametri']` (solo gli override).
   Admin `?s=attivita` → `pages/admin/AdminAttivita.jsx`.
 - **Ritardi senza scadenza** (v4.40.0, 02/12/2026): fino a v4.39 i ritardi erano cercati solo nel mese prima e in

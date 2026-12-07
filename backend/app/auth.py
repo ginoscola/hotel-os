@@ -156,3 +156,14 @@ def richiedi_admin(request: Request, user: User = Depends(_leggi_utente_da_token
             detail='Accesso riservato agli amministratori',
         )
     return user
+
+
+def richiedi_admin_o_agente(request: Request, user: User = Depends(_leggi_utente_da_token)) -> User:
+    """Admin con login oppure agente AI con chiave API (sempre in sola lettura): per letture riservate agli
+    admin che servono anche agli agenti (scadenziario Attività). Un viewer con login riceve 403."""
+    if user.ruolo == 'admin' or getattr(request.state, 'via_chiave_api', False):
+        return user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail='Accesso riservato agli amministratori',
+    )
