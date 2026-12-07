@@ -226,6 +226,23 @@ def test_rate_che_citano_la_fattura_prima_dell_apertura():
     assert [(f.fattura_id, d) for f, d in fatture_pagate_dopo(stesso, ap)] == [(1, D("851.56"))]
 
 
+
+def test_fattura_con_sezionale_citata_col_solo_progressivo():
+    """'3/1321' del 2025 pagata nel 2026 con 'Saldo Ft 1321': entra nell'apertura anche se una fattura del 2026 ha lo
+    stesso importo (il ripiego per importo la dava a quella); il progressivo senza 'FT' non basta."""
+    ap = date(2026, 1, 1)
+    righe = [Riga("f", date(2025, 12, 30), "fattura", "Fattura n. 3/1321 del 30/12/2025", avere=D("1159"), fattura_id=1),
+             Riga("v", date(2025, 3, 28), "fattura", "Fattura n. 3/383 del 28/03/2025", avere=D("61"), fattura_id=2),
+             Riga("g", date(2026, 1, 27), "fattura", "Fattura n. 3/54 del 27/01/2026", avere=D("1159"), fattura_id=3),
+             Riga("a", date(2026, 3, 13), "banca", "Bonifico – Saldo Ft 1321", dare=D("1159")),
+             Riga("b", date(2026, 3, 13), "banca", "Bonifico – saldo FT 383", dare=D("61")),
+             Riga("c", date(2026, 4, 9), "banca", "Bonifico – Saldo FT 3/54 del 27-01-26", dare=D("1159"))]
+    assert sorted((f.fattura_id, d) for f, d in fatture_pagate_dopo(righe, ap)) == [(1, D("1159")), (2, D("61"))]
+    senza_ft = [Riga("f", date(2025, 12, 30), "fattura", "Fattura n. 3/1321 del 30/12/2025", avere=D("50"), fattura_id=1),
+                Riga("a", date(2026, 3, 13), "banca", "Bonifico – ordine 1321", dare=D("20"))]
+    assert fatture_pagate_dopo(senza_ft, ap) == []
+
+
 AMZN = "SDD Core - Richiesta Incasso SEPA 43-26 AMZN Mktp IT 4YZB77IHGFR38B3P AMAZON PAYMENTS EUROPE S.C.A."
 
 

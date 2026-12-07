@@ -338,15 +338,23 @@ def _re_numero(descrizione: str):
 @lru_cache(maxsize=10_000)
 def _regex_numero(numero: str):
     """Numero corto ('4/1', '112'): solo dopo 'FT'/'FATT'. Numero lungo e distintivo (≥ 6 caratteri con cifre, es.
-    'INR1571868'): anche da solo, come negli addebiti SDD di ALD ('SDD INR1571868') che non scrivono 'FT'."""
+    'INR1571868'): anche da solo, come negli addebiti SDD di ALD ('SDD INR1571868') che non scrivono 'FT'.
+    Con il sezionale ('3/1321') vale anche il solo progressivo dopo 'FT'/'FATT' ('Saldo Ft 1321')."""
     if len(numero) < 3:
         return None
     parti = [re.escape(p) for p in re.split(r"[/\-\s]+", numero) if p]
     corpo = r"\s*[/\-]\s*".join(parti)
     prefisso = r"(?:FT|FATT\w*)\.?\s*(?:N\.?\s*)?"
     if len("".join(parti)) >= 6 and any(c.isdigit() for c in numero):
-        return re.compile(r"(?<![\w/])(?:" + prefisso + r")?" + corpo + r"(?![\w/])")
-    return re.compile(r"\b" + prefisso + corpo + r"(?![\w/])")
+        intero = r"(?<![\w/])(?:" + prefisso + r")?" + corpo + r"(?![\w/])"
+    else:
+        intero = r"\b" + prefisso + corpo + r"(?![\w/])"
+    # sezionale davanti al progressivo ('3/1321'): la causale cita spesso il solo progressivo, 'Saldo Ft 1321'
+    # (HOTELPERFORMANCE, v4.56.1); il progressivo da solo vale solo dopo 'FT'/'FATT'
+    sezionale = re.fullmatch(r"(\d{1,2})\s*/\s*(\d{3,})", numero)
+    if sezionale:
+        intero += r"|\b" + prefisso + re.escape(sezionale.group(2)) + r"(?![\w/])"
+    return re.compile(intero)
 
 
 def _dovuti(righe: list) -> dict:

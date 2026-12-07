@@ -272,6 +272,8 @@ Sklum, Metro.de…).
   v4.52.1, NEST 'saldo FT 112' del 2026).
   Numero citato: corto solo dopo 'FT'/'FATT'; lungo e distintivo (≥ 6 caratteri con cifre) anche da solo (v4.53.1:
   ALD 'SDD INR1571868', importo uguale ogni mese → il ripiego per importo non bastava). Vale anche per la modalità Check.
+  Numero con sezionale ('3/1321'): vale anche il solo progressivo dopo 'FT'/'FATT' ('Saldo Ft 1321', v4.56.1:
+  HOTELPERFORMANCE, la ft 3/54 del 2026 di pari importo prendeva il pagamento della 3/1321 del 2025).
   Anche una **nota di credito dopo l'apertura** chiude una fattura di prima di pari importo ("stornata dopo con nota di
   credito", v4.53.2: Caffè Pascucci, fattura sbagliata del 31/12/2025 stornata il 31/01/2026). Una fattura (TD01/TD24)
   con **importo negativo** è una nota di credito: in Dare, "emessa come fattura con importo negativo" (11 al 06/12/2026). Contanti presunti (MP01 chiusa
