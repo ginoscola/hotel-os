@@ -1,13 +1,16 @@
-"""Cash Flow — PDF delle fatture originali dei fornitori esteri (Google, Meta, Canva, OpenAI…) abbinati alle
-autofatture dello studio (TD17/TD18/TD19, v4.57.0). Funzioni pure: testo con pdfplumber, nessun servizio esterno.
+"""Cash Flow — PDF delle fatture originali dei fornitori esteri (Google, Meta, Canva, OpenAI, venditori Amazon…)
+abbinati alle autofatture dello studio (TD16–TD19, v4.57.0; TD16 dalla v4.57.1: lo studio la usa anche per Meta,
+Maisons du Monde e i venditori Amazon). Funzioni pure: testo con pdfplumber, nessun servizio esterno.
 
 L'autofattura cita la fattura estera in `DatiFattureCollegate` (salvate in `fatture_collegate`): numero **abbreviato**
 (lo studio scrive solo le ultime cifre: Google 5738066300 → "66300", Canva 05043-26748047 → "48047", OpenAI
-"D9641757 0033" → "7-0033"; per Meta sono le ultime cifre dell'ID transazione) e data della fattura estera.
+"D9641757 0031" → "70031" (spazio tolto), venditori Amazon IT60006GNB0OHI → "6GNB0OHI" (lettere comprese); per Meta
+sono le ultime cifre dell'ID transazione) e data della fattura estera.
 
 Abbinamento (`abbina()`):
-1. la data della fattura collegata è tra le date scritte nel PDF **e** l'ultimo gruppo di cifre del numero collegato
-   (almeno 3) è la parte finale di un numero del PDF;
+1. la data della fattura collegata è tra le date scritte nel PDF **e** l'ultimo gruppo alfanumerico del numero
+   collegato (almeno 3 caratteri, almeno una cifra) è la parte finale di un codice del PDF (codici = gruppi di lettere
+   e cifre, più i gruppi di cifre separati da uno spazio o un trattino riuniti);
 2. in mancanza, solo per numeri collegati di almeno 5 cifre: numero come sopra **e** imponibile dell'autofattura tra
    gli importi del PDF (la data scritta dallo studio può essere sbagliata);
 3. più candidate: restano quelle con l'imponibile tra gli importi del PDF; se non è una sola, niente abbinamento.
@@ -21,9 +24,10 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Iterable, Optional
 
-TIPI_ESTERI = ("TD17", "TD18", "TD19")
+TIPI_ESTERI = ("TD16", "TD17", "TD18", "TD19")
 MAX_PAGINE = 10
 MAX_PROFONDITA_ZIP = 2
+SEPARATORI = r"[ \t\xa0\u2009\u202f\x00-]"      # tra due gruppi di cifre (OpenAI ha un carattere nullo)
 
 MESI = {
     "gen": 1, "gennaio": 1, "feb": 2, "febbraio": 2, "mar": 3, "marzo": 3, "apr": 4, "aprile": 4, "mag": 5,
@@ -45,7 +49,7 @@ RE_IMPORTO_EN = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})(?![\d.
 @dataclass
 class LetturaPdf:
     date: set = field(default_factory=set)
-    cifre: list = field(default_factory=list)        # gruppi di cifre del testo
+    cifre: list = field(default_factory=list)        # codici del testo (maiuscolo), v. docstring del modulo
     importi: set = field(default_factory=set)        # Decimal
 
 
@@ -90,7 +94,9 @@ def leggi_testo(testo: str) -> LetturaPdf:
     for mese, g, a in RE_DATA_MGA.findall(testo):
         out.date.add(_data(int(a), MESI[mese.lower()], int(g)))
     out.date.discard(None)
-    out.cifre = re.findall(r"\d+", testo)
+    maiuscolo = testo.upper()
+    out.cifre = re.findall(r"[A-Z0-9]+", maiuscolo) + [
+        re.sub(SEPARATORI, "", g) for g in re.findall(rf"\d+(?:{SEPARATORI}\d+)+", maiuscolo)]
     for intero, dec in RE_IMPORTO_IT.findall(testo):
         out.importi.add(Decimal(intero.replace(".", "") + "." + dec))
     for intero, dec in RE_IMPORTO_EN.findall(testo):
@@ -103,9 +109,12 @@ def leggi_pdf(contenuto: bytes) -> LetturaPdf:
 
 
 def coda_numero(numero: Optional[str]) -> Optional[str]:
-    """Ultimo gruppo di cifre del numero citato dallo studio ("7-0033" → "0033"); None se meno di 3 cifre."""
-    gruppi = re.findall(r"\d+", numero or "")
-    return gruppi[-1] if gruppi and len(gruppi[-1]) >= 3 else None
+    """Ultimo gruppo alfanumerico del numero citato dallo studio ("7-0033" → "0033", "6gnb0ohi" → "6GNB0OHI");
+    None se meno di 3 caratteri o senza cifre."""
+    gruppi = re.findall(r"[A-Z0-9]+", (numero or "").upper())
+    if not gruppi or len(gruppi[-1]) < 3 or not re.search(r"\d", gruppi[-1]):
+        return None
+    return gruppi[-1]
 
 
 def _data_iso(v) -> Optional[date]:

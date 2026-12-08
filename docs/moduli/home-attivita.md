@@ -100,6 +100,8 @@ per gli admin, `pages/home/RiquadroAttivita.jsx` ("N attività in ritardo · M e
   da definire con l'utente) e `dati_fiscali` (annuale, 31/1: tributi fissi, orizzonte, crediti esauriti), con
   dichiarazione IVA, Redditi e TARI già presenti. L'import delle quietanze F24 è stato valutato e scartato
   dall'utente (09/11/2026) come troppo complesso rispetto al residuo mensile dal gestionale.
+- `pdf_esteri` (v4.57.1, mensile, il 15, dopo lo ZIP AdE del 5): PDF delle fatture estere dal Drive; fatta se nel
+  mese è stato caricato almeno un PDF (`tesoreria_fatture_pdf.created_at`).
 - Attività `automatica=False` (ZIP fatture AdE, coda caparre, TARI, dichiarazioni, advertising, interventi,
   compensi): solo spunta a mano. La spunta (`attivita_fatte`, migrazione `att001_2026`, UNIQUE codice+scadenza) vale
   anche sulle automatiche, per una scadenza senza file.

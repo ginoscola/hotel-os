@@ -1,4 +1,4 @@
-"""Cash Flow — PDF delle fatture originali dei fornitori esteri allegati alle autofatture TD17–19 (v4.57.0).
+"""Cash Flow — PDF delle fatture originali dei fornitori esteri allegati alle autofatture TD16–19 (v4.57.0).
 
 - POST /fatture/pdf-esteri: uno o più PDF, o ZIP di PDF (cartella scaricata da Drive). Ogni PDF è abbinato da solo
   (`services/tesoreria_fatture_pdf.abbina()`), già presente (stessa impronta sha256) o resta da abbinare: questi restano
@@ -154,7 +154,7 @@ async def allega(fattura_id: int, file: UploadFile = File(...), db: Session = De
     if not f:
         raise HTTPException(404, "Fattura non trovata")
     if f.tipo_documento not in TIPI_ESTERI:
-        raise HTTPException(400, "Il PDF del fornitore estero si allega solo alle autofatture TD17, TD18, TD19")
+        raise HTTPException(400, "Il PDF del fornitore estero si allega solo alle autofatture TD16–TD19")
     dati = await file.read()
     if dati[:5] != b"%PDF-":
         raise HTTPException(400, "Il file non è un PDF")

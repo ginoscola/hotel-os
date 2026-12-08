@@ -969,6 +969,19 @@ def test_lettura_date_numeri_importi_del_pdf():
     assert Decimal("1234.56") in t.importi and Decimal("20.00") in t.importi
     assert "5700012345" in t.cifre
     assert coda_numero("7-0033") == "0033" and coda_numero("12345") == "12345" and coda_numero("A-12") is None
+    assert coda_numero("6gnb0ohi") == "6GNB0OHI" and coda_numero("ABCDE") is None
+
+
+def test_numeri_spezzati_e_con_lettere():
+    """Casi visti nei PDF veri: OpenAI separa le due parti del numero con un carattere nullo e lo studio le scrive
+    unite ("D9641757\x000031" → "70031"); i venditori Amazon hanno numeri con lettere (IT60006GNB0OHI → "6GNB0OHI")."""
+    from app.services.tesoreria_fatture_pdf import abbina, leggi_testo
+    af = lambda n, d, imp="17.30": SimpleNamespace(fatture_collegate=[{"numero": n, "data": d}], imponibile=Decimal(imp))  # noqa: E731
+    openai, amazon, altra = af("70031", "2026-08-10"), af("6GNB0OHI", "2026-05-26", "28.68"), af("70032", "2026-09-10")
+    t = leggi_testo("Invoice number D9641757\x000031\nDate of issue August 10, 2026\n$20.00")
+    assert abbina([openai, amazon, altra], t)[0] is openai
+    t = leggi_testo("Data di fatturazione 26 maggio 2026\nNumero fattura IT60006GNB0OHI\nTotale € 28,68")
+    assert abbina([openai, amazon, altra], t)[0] is amazon
 
 
 def test_pdf_esteri_abbinati_alle_autofatture(client):
@@ -981,7 +994,7 @@ def test_pdf_esteri_abbinati_alle_autofatture(client):
         # data sbagliata nell'autofattura: abbinata per numero lungo + imponibile
         ("3", date(anno, 11, 12), fattura_xml("IE222", "Social Ltd", "10/3", f"{anno}-11-12", "354.84", tipo="TD17",
                                               paese="IE", collegata=("30038", f"{anno}-10-01"))),
-        ("4", date(anno, 11, 12), fattura_xml("US333", "Chat Llc", "10/4", f"{anno}-11-12", "21.79", tipo="TD17",
+        ("4", date(anno, 11, 12), fattura_xml("US333", "Chat Llc", "10/4", f"{anno}-11-12", "21.79", tipo="TD16",
                                               paese="US", collegata=("7-0033", f"{anno}-10-10"))),
     ]))
     ids = {f["numero"]: f["id"] for f in client.get("/tesoreria/fatture").json()["fatture"]}

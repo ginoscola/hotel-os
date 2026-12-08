@@ -27,7 +27,7 @@ const STATI = {
 const TIPI = { TD01: 'Fattura', TD02: 'Acconto', TD04: 'Nota di credito', TD06: 'Parcella', TD24: 'Differita',
   TD16: 'Autofattura', TD17: 'Autofattura servizi esteri', TD18: 'Autofattura beni UE', TD19: 'Autofattura beni' }
 const STATI_AZIONI = ['da_registrare', 'da_confermare']
-const TIPI_ESTERI = ['TD17', 'TD18', 'TD19']     // autofatture a cui si allega il PDF del fornitore estero
+const TIPI_ESTERI = ['TD16', 'TD17', 'TD18', 'TD19']     // autofatture a cui si allega il PDF del fornitore estero
 
 function BadgeStato({ stato }) {
   const [nome, tono] = STATI[stato] || [stato, 'neutral']

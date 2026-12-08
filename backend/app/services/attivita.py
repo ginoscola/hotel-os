@@ -90,6 +90,12 @@ CATALOGO = [
              link="/tesoreria?tab=import",
              nota="Portale Fatture e Corrispettivi: Ricevute, data di ricezione, mese intero. Fatta se è caricato "
                   "uno ZIP che arriva a fine mese (Import e saldi)."),
+    Attivita("pdf_esteri", "PDF delle fatture estere (Google, Meta…) dal Drive", "Cash Flow", "mensile", giorno=15,
+             link="/tesoreria?tab=import",
+             nota="Dopo lo ZIP delle fatture AdE (le autofatture dello studio devono essere già caricate). Dal Drive "
+                  "scaricare i PDF delle fatture estere del mese (o la cartella intera come ZIP: quelli già caricati "
+                  "vengono saltati) e trascinarli in Cash Flow → Import e saldi → «PDF delle fatture estere»; quelli "
+                  "non abbinati si scelgono a mano nella tabella sotto. Fatta se nel mese è stato caricato almeno un PDF."),
     Attivita("cedolini", "Cedolini del mese prima", "Dipendenti", "mensile", giorno=10, link="/dipendenti?tab=import",
              nota="Servono anche al Cash Flow per gli stipendi del 10."),
     Attivita("coperti", "Coperti Mare Mosso e scontrini Buona Onda", "USALI", "mensile", giorno=10,

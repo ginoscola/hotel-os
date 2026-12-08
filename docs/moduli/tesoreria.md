@@ -27,7 +27,7 @@ questo file, da consultare solo per requisiti non ancora sviluppati.
 | 4 | A caparre ✅ v4.20–4.21 · B stipendi netti ✅ v4.22 · **C tempi di pagamento, D verifica previsioni: in attesa di dati** | ⏳ |
 | 5 | Fatture XML passive (ZIP AdE), debiti da registrare, stima IVA | ✅ v4.24 |
 | — | Documenti fiscali PDF (v4.41–4.42), estratti conto fornitori + contanti (v4.43–4.45), assegni (v4.49) | ✅ |
-| — | PDF delle fatture estere allegati alle autofatture TD17–19 (v4.57.0) | ✅ |
+| — | PDF delle fatture estere allegati alle autofatture TD16–19 (v4.57.0–4.57.1) | ✅ |
 | — | Estratti conto carte (Amex, BCC, TASCA): passo 1 lettura+import ✅ v4.46.0 · passo 2 attribuzione ai fornitori ✅ v4.47.0 · passo 3 schermate ✅ v4.48.0 | ✅ |
 
 **Carte — stato (05/12/2026)**: completato (v4.46–4.48). I 24 PDF 2026 sono importati (manca l'Amex del 06/01/2026;
@@ -182,15 +182,20 @@ Sklum, Metro.de…).
   versato, gli altri a credito. Sottostima ~9% degli acquisti con IVA fuori dallo SDI → tende a sovrastimare il dovuto.
 - Attività ricorrente `fatture_ade` automatica (import fino a fine mese −3 gg).
 - **PDF delle fatture estere** (v4.57.0, `tesoreria_fatture_pdf`): per gli acquisti esteri lo SDI ha solo l'autofattura
-  dello studio (TD17/18/19, senza allegati). Il PDF originale (Google, Meta, Canva, OpenAI…, su Drive) si carica in
+  dello studio (TD16–19, senza allegati; **TD16 compresa**: lo studio la usa anche per Meta, Maisons du Monde e i
+  venditori Amazon). Il PDF originale (Google, Meta, Canva, OpenAI…, su Drive) si carica in
   "Import e saldi" (PDF singoli o ZIP della cartella di Drive, anche misti; non-PDF ignorati, doppioni per sha256) o
   dalla scheda dell'autofattura («Allega PDF»). Abbinamento `abbina()` (`services/tesoreria_fatture_pdf.py`) sulle
   `fatture_collegate` dell'autofattura, dove lo studio scrive solo le **ultime cifre** (Google 5738066300 → "66300",
-  Meta = fine dell'ID transazione): data collegata tra le date del PDF + ultimo gruppo di cifre (≥ 3) in coda a un
-  numero del PDF; oppure numero ≥ 5 cifre + imponibile tra gli importi del PDF. Più candidate → vince l'unica con
+  Meta = fine dell'ID transazione, OpenAI "D9641757 0031" → "70031" con un **carattere nullo** al posto dello spazio
+  nel PDF, venditori Amazon IT60006GNB0OHI → "6GNB0OHI" con lettere): data collegata tra le date del PDF + ultimo
+  gruppo alfanumerico (≥ 3, con una cifra) in coda a un codice del PDF (gruppi di cifre separati da spazio/nullo/
+  trattino anche riuniti); oppure numero ≥ 5 cifre + imponibile tra gli importi del PDF. Più candidate → vince l'unica con
   l'imponibile, se no a mano. Mai solo per importo (OpenAI in dollari). Un'autofattura che ha già un PDF non è
   candidata in automatico. I non abbinati restano 24 h in `_anteprima/pdf_{token}` per la scelta a mano. In
   «Vedi fattura» il PDF estero è la vista predefinita. Eliminare l'import ZIP AdE cancella anche i PDF collegati (righe).
+  Attività mensile `pdf_esteri` il 15. Primo carico 2026 (08/12/2026): 121 abbinati + 12 dopo la v4.57.1; i nomi dei
+  file su Drive a volte hanno anno o giorno/mese sbagliati (Booking scrive 2026-03-07 per il 3 luglio): non usarli.
 
 ## Previsione (Fasi 3–4)
 - **Impegni** (`tesoreria_impegni`, `codice` stabile): generando di nuovo si aggiornano solo stima e base, mai

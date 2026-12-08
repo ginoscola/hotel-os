@@ -1,4 +1,4 @@
-// PDF delle fatture originali dei fornitori esteri (Google, Meta, Canva, OpenAI…) allegati alle autofatture TD17–19
+// PDF delle fatture originali dei fornitori esteri (Google, Meta, Canva, OpenAI…) allegati alle autofatture TD16–19
 // dello studio (v4.57.0). Si caricano PDF singoli o lo ZIP di una cartella scaricata da Drive: il backend abbina da
 // solo per data e numero citati nell'autofattura; quelli rimasti si abbinano a mano qui sotto. Usato in "Import e saldi".
 import { useEffect, useRef, useState } from 'react'
@@ -146,7 +146,7 @@ export default function ImportPdfEsteri({ permessi, onCambio }) {
   return (
     <Card title="PDF delle fatture estere (Google, Meta…)">
       <p className="ui-text-muted" style={{ marginTop: 0 }}>
-        Per gli acquisti dall'estero lo SDI riceve solo l'autofattura dello studio (TD17, TD18, TD19). Il PDF originale
+        Per gli acquisti dall'estero lo SDI riceve solo l'autofattura dello studio (TD16–TD19). Il PDF originale
         del fornitore si carica qui: viene allegato all'autofattura che ne cita numero e data, e si vede in «Vedi fattura»
         come il PDF delle fatture italiane. Si può caricare la cartella intera (in Drive: tasto destro → Scarica → ZIP):
         i PDF già caricati e i documenti che non sono fatture estere vengono saltati.
