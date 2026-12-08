@@ -64,7 +64,7 @@ CATALOGO = [
              mesi=(3, 4, 5, 6, 7, 8, 9), parti=("DPH", "CLB", "INT"), link="/import",
              nota="Due file per hotel; fatta se c'è la snapshot della settimana per ogni hotel."),
     Attivita("banca", "Estratti conto della banca (XML)", "Cash Flow", "settimanale", giorno=0,
-             link="/tesoreria?tab=import", nota="Import e saldi → conto principale e POS."),
+             link="/tesoreria?tab=import&sez=banca", nota="Import e saldi → conto principale e POS."),
     Attivita("cassa", "Versamenti contanti in Cassa", "Corrispettivi", "settimanale", giorno=0, mesi=ESTATE,
              link="/corrispettivi?tab=cassa", nota="Tab Cassa: fatta se c'è un versamento nella settimana."),
     # ── Ogni mese ──
@@ -76,7 +76,7 @@ CATALOGO = [
              parti=("disdetta", "non_disdetta"), link="/forecast?tab=importa-cancellazioni", nota="Forecast → Importa Welcome, due file."),
     Attivita("previsione", "Salva previsione di cassa", "Cash Flow", "mensile", giorno=5, link="/tesoreria?tab=previsione",
              nota="Si salva da sola al primo estratto conto che arriva a fine mese prima; altrimenti Previsione → Salva previsione."),
-    Attivita("passcom", "Scadenzario fornitori Passcom", "Cash Flow", "mensile", giorno=5, link="/tesoreria?tab=import",
+    Attivita("passcom", "Scadenzario fornitori Passcom", "Cash Flow", "mensile", giorno=5, link="/tesoreria?tab=import&sez=passcom",
              nota="Dove: Passcom → stampa «Scadenzario fornitori» (modulo SCADDOC), con le selezioni memorizzate. "
                   "Filtri: «Stato rata» VUOTO (= solo rate da pagare; con «P» esce il file delle pagate, che HotelOS "
                   "rifiuta). Le date di scadenza Da/A non contano: Passcom mostra comunque solo l'anno contabile "
@@ -87,11 +87,11 @@ CATALOGO = [
                   "quando lo studio apre il nuovo anno contabile, può servire scaricarlo per entrambi gli anni: "
                   "chiedere a Claude. Fatta se nel mese è stato caricato uno scadenzario."),
     Attivita("fatture_ade", "ZIP fatture ricevute dall'AdE (mese prima)", "Cash Flow", "mensile", giorno=5,
-             link="/tesoreria?tab=import",
+             link="/tesoreria?tab=import&sez=fatture",
              nota="Portale Fatture e Corrispettivi: Ricevute, data di ricezione, mese intero. Fatta se è caricato "
                   "uno ZIP che arriva a fine mese (Import e saldi)."),
     Attivita("pdf_esteri", "PDF delle fatture estere (Google, Meta…) dal Drive", "Cash Flow", "mensile", giorno=15,
-             link="/tesoreria?tab=import",
+             link="/tesoreria?tab=import&sez=fatture",
              nota="Dopo lo ZIP delle fatture AdE (le autofatture dello studio devono essere già caricate). Dal Drive "
                   "scaricare i PDF delle fatture estere del mese (o la cartella intera come ZIP: quelli già caricati "
                   "vengono saltati) e trascinarli in Cash Flow → Import e saldi → «PDF delle fatture estere»; quelli "
@@ -101,7 +101,7 @@ CATALOGO = [
     Attivita("coperti", "Coperti Mare Mosso e scontrini Buona Onda", "USALI", "mensile", giorno=10,
              mesi=DOPO_ESTATE, parti=("MMS", "BON"), link="/usali?tab=fnb", nota="Food & Beverage → Coperti."),
     Attivita("amex", "Estratto American Express (PDF, chiusura il 6)", "Cash Flow", "mensile", giorno=10,
-             link="/tesoreria?tab=import", nota=_NOTA_CARTA.format(cosa="dell'estratto conto Amex del mese")),
+             link="/tesoreria?tab=import&sez=carte", nota=_NOTA_CARTA.format(cosa="dell'estratto conto Amex del mese")),
     Attivita("utenze", "Utenze: kWh, acqua, gas", "Statistiche Produzione", "mensile", giorno=15,
              link="/statistiche-produzione?tab=prod-occupazione", nota="Occupazione e Consumo, dati del mese prima."),
     Attivita("caparre", "Completa la coda delle caparre", "Cash Flow", "mensile", giorno=15, mesi=INVERNO,
@@ -132,14 +132,14 @@ CATALOGO = [
                   "Import, una coppia xlsx + csv per struttura: ogni import sostituisce i mesi già caricati di "
                   "quella struttura. Fatta quando nel mese c'è un import per ognuna delle quattro strutture."),
     Attivita("tasca", "Lista movimenti prepagata TASCA (PDF)", "Cash Flow", "mensile", giorno=28,
-             link="/tesoreria?tab=import",
+             link="/tesoreria?tab=import&sez=carte",
              nota="Se nel mese la prepagata è stata usata: «Cash Flow → Import e saldi → Estratti conto delle carte "
                   "(PDF)», trascinare il PDF della lista movimenti (dall'ultimo caricato a oggi) e confermare: il saldo "
                   "si scrive da solo (la «Disponibilità» del giorno in cui è stata scaricata). Poi «Fornitori → Spese "
                   "con carta da assegnare». Nei mesi senza spese basta il saldo a mano nella stessa pagina. Fatta con "
                   "il PDF o con il saldo del mese."),
     Attivita("bcc", "Estratto carta BCC (PDF, chiusura il 28)", "Cash Flow", "mensile", giorno=31,
-             link="/tesoreria?tab=import", nota=_NOTA_CARTA.format(cosa="dell'estratto conto della Carta BCC del mese")),
+             link="/tesoreria?tab=import&sez=carte", nota=_NOTA_CARTA.format(cosa="dell'estratto conto della Carta BCC del mese")),
     # ── Ogni anno ──
     Attivita("dati_fiscali", "Controllo annuale dei Dati fiscali {anno}", "Cash Flow", "annuale", giorno=31, mese=1,
              automatica=False, link="/admin?s=tes-fiscale",

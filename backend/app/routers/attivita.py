@@ -38,7 +38,7 @@ from app.models.corrispettivi import CassaMovimento, CorrispettiviDocumento, Cor
 from app.models.prenotazioni import PrenotazioneCancellataImport
 from app.models.produzione import ProdImport, ProdOccupazioneConsumo
 from app.models.revenue import AppConfig, BudgetEntry, Hotel, HotelSeason, ImportSession, PayrollImport
-from app.models.tesoreria import (TesoreriaCartaImport, TesoreriaConto, TesoreriaFatturaPdf, TesoreriaFattureImport, TesoreriaImpegno, TesoreriaImport, TesoreriaPrevisioneSalvata,
+from app.models.tesoreria import (TesoreriaCartaImport, TesoreriaConto, TesoreriaFattura, TesoreriaFatturaPdf, TesoreriaFattureImport, TesoreriaImpegno, TesoreriaImport, TesoreriaPrevisioneSalvata,
                                   TesoreriaSaldo, TesoreriaScadImport)
 from app.models.usali import UsaliFnbCoperti
 from app.models.usali_contabile import UsaliImport
@@ -138,8 +138,11 @@ def _evidenze(db: Session, da: date, a: date) -> dict:
     ev["fatture_ade"] = {"": _mese_dopo({(r.year, r.month) for (r,) in db.query(TesoreriaFattureImport.ricezione_a)
                                          .filter(TesoreriaFattureImport.ricezione_a.isnot(None))
                                          if r >= _fine_mese(r) - timedelta(days=3)})}
-    ev["pdf_esteri"] = {"": _date(db.query(_creato(TesoreriaFatturaPdf.created_at)).filter(
-        tra(_creato(TesoreriaFatturaPdf.created_at))))}
+    # PDF esteri: giorno del caricamento, e data delle autofatture che hanno il PDF (un mese già sistemato conta fatto)
+    ev["pdf_esteri"] = {"": sorted(set(_date(db.query(_creato(TesoreriaFatturaPdf.created_at)).filter(
+        tra(_creato(TesoreriaFatturaPdf.created_at))))) | set(_date(db.query(TesoreriaFattura.data_documento).join(
+            TesoreriaFatturaPdf, TesoreriaFatturaPdf.fattura_id == TesoreriaFattura.id).filter(
+            tra(TesoreriaFattura.data_documento)))))}
     # Credito IVA: date in cui è stato salvato in Dati fiscali (residuo preso dal gestionale)
     ev["credito_iva"] = {"": sorted(d for d in (date.fromisoformat(x) for x in leggi_parametri_fiscali(db)
                                                   ["credito_iva_aggiornamenti"]) if da <= d <= a)}

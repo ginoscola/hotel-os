@@ -69,6 +69,17 @@ Sklum, Metro.de…).
   appena aggiunto (es. `sincronizza_piani()`).
 - Test: `tests/test_tesoreria_*.py`, fixture finte in `tests/fixtures/tesoreria/`.
 
+## Scheda "Import e saldi" (`?tab=import`, v4.58.0)
+- Quattro sezioni per fonte (`SegmentedControl`, `localStorage('tesoreria_import_sez')`, `?sez=` dai link delle
+  Attività, tolto dopo l'uso): **Banca** (estratti XML CBI + storico), **Carte** (estratti PDF + saldi carte e
+  prepagate), **Fatture** (ZIP AdE + PDF esteri), **Passcom** (scadenzario fornitori).
+- In cima la **riga di stato** (`GET /tesoreria/import-stato`, `tesoreria_import_stato.py`): per banca, amex, bcc,
+  tasca, fatture_ade, pdf_esteri, passcom lo stato dell'attività ricorrente (da `routers/attivita._con_ritardi`, mai
+  ricalcolato) e l'ultimo dato caricato; clic = apre la sezione. Attività spenta in Admin = voce assente.
+- Storici ridotti agli ultimi 5 (carte 6, saldi 8) con «Mostra tutti» (`useRidotto()` in `helpers.jsx`); istruzioni
+  AdE aperte solo finché non c'è uno ZIP (poi vale la scelta salvata).
+- Nuovo import nella scheda → sezione giusta, voce in `VOCI` di `tesoreria_import_stato.py`, link `&sez=` in `CATALOGO`.
+
 ## Conti, estratti conto, classificazione (Fase 1)
 - Conti: principale 095081, POS 217746 (fido 130.000 €, scadenza 30/09/2027), carte AMEX e BCC, prepagata TASCA, conti
   `cassa`. Nessuna cancellazione, solo `attivo`. IBAN obbligatorio se `ha_import`.

@@ -1,20 +1,36 @@
-// Import degli estratti conto (XML CBI), dello scadenzario fornitori Passcom e degli ZIP di fatture ricevute con anteprima e conferma,
-// storico degli import con file originali, e saldi inseriti a mano per carte di credito e prepagate.
+// "Import e saldi" del Cash Flow (v4.58.0): riga di stato degli import in cima (dalle Attività ricorrenti) e quattro
+// sezioni per fonte del dato — Banca (estratti XML CBI), Carte (estratti PDF + saldi), Fatture (ZIP AdE + PDF esteri),
+// Passcom (scadenzario fornitori). Sezione da `?sez=` (link delle Attività) o dall'ultima usata (localStorage).
+// Gli storici mostrano gli ultimi caricamenti con «Mostra tutti» (`useRidotto`).
 import { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import api from '../../api/client.js'
 import { colors } from '../../styles/tokens.js'
 import { formatData, formatEuro, formatN, mostraErrore } from '../../utils/format.js'
 import {
-  Badge, Button, Card, DropZone, Field, Input, KpiTile, Loading, Messaggio, Modal, Select, StatoVuoto, Table, Td, Th,
-  useAvvisi, useConferma,
+  Badge, Button, Card, DropZone, Field, Input, KpiTile, Loading, Messaggio, Modal, SegmentedControl, Select, StatoVuoto,
+  Table, Td, Th, useAvvisi, useConferma,
 } from '../../components/ui'
 import { scarica } from '../usaliContabile/helpers.jsx'
-import { BadgeCategoria, ETICHETTE_TIPO_CONTO, Importo, oggiISO } from './helpers.jsx'
+import { BadgeCategoria, ETICHETTE_TIPO_CONTO, Importo, oggiISO, useRidotto } from './helpers.jsx'
 import ImportCarte from './ImportCarte.jsx'
 import ImportFatture from './ImportFatture.jsx'
 import ImportPdfEsteri from './ImportPdfEsteri.jsx'
 
 const TIMEOUT_IMPORT = 120000
+const LS_SEZIONE = 'tesoreria_import_sez'
+const SEZIONI = [
+  { value: 'banca', label: 'Banca' },
+  { value: 'carte', label: 'Carte' },
+  { value: 'fatture', label: 'Fatture' },
+  { value: 'passcom', label: 'Passcom' },
+]
+const sezioneValida = s => SEZIONI.some(x => x.value === s)
+const STATI = {
+  in_ritardo: { tono: 'err', testo: 'in ritardo' },
+  da_fare: { tono: 'warn', testo: 'da fare' },
+  fatta: { tono: 'ok', testo: 'fatto' },
+}
 
 function ModaleAnteprima({ file, onChiudi, onImportato }) {
   const [anteprima, setAnteprima] = useState(null)
@@ -218,6 +234,7 @@ function ImportScadenzario({ permessi, onCambio }) {
   const [file, setFile] = useState(null)
   const avvisi = useAvvisi()
   const conferma = useConferma()
+  const ridotto = useRidotto(storico)
 
   const carica = useCallback(async () => {
     try { setStorico((await api.get('/tesoreria/scadenzario/import')).data) } catch (e) { avvisi.errore(mostraErrore(e)) }
@@ -247,10 +264,10 @@ function ImportScadenzario({ permessi, onCambio }) {
         </div>
       )}
       {!storico ? <Loading /> : storico.length === 0 ? <StatoVuoto>Nessuno scadenzario caricato.</StatoVuoto> : (
-        <Table compact maxHeight="35vh">
+        <Table compact>
           <thead><tr><Th>Fotografia del</Th><Th>Anno cont.</Th><Th>File</Th><Th num>Scadenze</Th><Th num>Totale</Th><Th>Caricato</Th><Th></Th></tr></thead>
           <tbody>
-            {storico.map(i => (
+            {ridotto.visibili.map(i => (
               <tr key={i.id}>
                 <Td>{formatData(i.data_fotografia)}</Td><Td>{i.anno_contabile ?? '—'}</Td>
                 <Td>{i.nome_file}{i.note ? <span className="ui-text-muted"> — {i.note}</span> : null}</Td>
@@ -270,6 +287,7 @@ function ImportScadenzario({ permessi, onCambio }) {
           </tbody>
         </Table>
       )}
+      {ridotto.piede}
       {file && <ModaleScadenzario file={file} onChiudi={() => setFile(null)}
         onImportato={() => { setFile(null); carica(); onCambio() }} />}
     </Card>
@@ -282,6 +300,7 @@ function SaldiManuali({ conti, puoModificare, onCambio }) {
   const [nuovo, setNuovo] = useState({ conto_id: '', data: oggiISO(), saldo: '', note: '' })
   const avvisi = useAvvisi()
   const conferma = useConferma()
+  const ridotto = useRidotto(saldi, 8)
 
   const carica = useCallback(async () => {
     try {
@@ -336,10 +355,10 @@ function SaldiManuali({ conti, puoModificare, onCambio }) {
         </div>
       )}
       {!saldi ? <Loading /> : saldi.length === 0 ? <StatoVuoto>Nessun saldo.</StatoVuoto> : (
-        <Table compact maxHeight="40vh">
+        <Table compact>
           <thead><tr><Th>Conto</Th><Th>Tipo</Th><Th>Data</Th><Th num>Saldo</Th><Th>Origine</Th><Th>Note</Th><Th></Th></tr></thead>
           <tbody>
-            {saldi.map(s => {
+            {ridotto.visibili.map(s => {
               const c = conti.find(x => x.id === s.conto_id)
               return (
                 <tr key={s.id}>
@@ -356,15 +375,70 @@ function SaldiManuali({ conti, puoModificare, onCambio }) {
           </tbody>
         </Table>
       )}
+      {ridotto.piede}
     </Card>
+  )
+}
+
+/** Riga di stato: per ogni import ricorrente lo stato dell'attività e l'ultimo dato; clic = apre la sua sezione. */
+function RigaStato({ versione, onApri }) {
+  const [voci, setVoci] = useState(null)
+  useEffect(() => {
+    api.get('/tesoreria/import-stato').then(r => setVoci(r.data))
+      .catch(() => setVoci([]))      // riquadro di supporto: senza, la pagina resta usabile
+  }, [versione])
+  if (!voci?.length) return null
+  return (
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      {voci.map(v => {
+        const st = STATI[v.stato] || STATI.da_fare
+        return (
+          <button key={v.codice} type="button" className="ui-card" onClick={() => onApri(v.sezione)}
+            title={`${v.stato === 'fatta' ? 'Fatto' : `Scadenza ${formatData(v.scadenza)}`} — apri la sezione ${SEZIONI.find(s => s.value === v.sezione)?.label}`}
+            style={{ padding: '6px 10px', cursor: 'pointer', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 2, minWidth: 140 }}>
+            <span style={{ display: 'flex', gap: 6, alignItems: 'center', fontWeight: 600 }}>
+              {v.titolo} <Badge tono={st.tono}>{st.testo}</Badge>
+            </span>
+            <span className="ui-text-muted" style={{ fontSize: 'var(--fs-xs)' }}>
+              {v.ultimo ? `${v.ultimo_testo} ${formatData(v.ultimo)}` : 'mai caricato'}
+              {v.stato !== 'fatta' && ` · entro il ${formatData(v.scadenza)}`}
+            </span>
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
 export default function TabImport({ conti, permessi, onCambio }) {
   const [storico, setStorico] = useState(null)
   const [file, setFile] = useState(null)
+  const [params, setParams] = useSearchParams()
+  const [sezione, setSezione] = useState(() => {
+    const daUrl = new URLSearchParams(window.location.search).get('sez')
+    if (sezioneValida(daUrl)) return daUrl
+    try {
+      const salvata = localStorage.getItem(LS_SEZIONE)
+      return sezioneValida(salvata) ? salvata : 'banca'
+    } catch { return 'banca' }     // preferenza non leggibile: prima sezione
+  })
+  const [versione, setVersione] = useState(0)
   const avvisi = useAvvisi()
   const conferma = useConferma()
+  const ridotto = useRidotto(storico)
+
+  const cambiaSezione = s => {
+    setSezione(s)
+    try { localStorage.setItem(LS_SEZIONE, s) } catch { /* preferenza non salvata */ }
+  }
+  // `?sez=` dai link delle Attività: apre la sezione anche a pagina già aperta, poi si toglie dall'indirizzo
+  const richiesta = params.get('sez')
+  useEffect(() => {
+    if (!richiesta) return
+    if (sezioneValida(richiesta)) cambiaSezione(richiesta)
+    setParams(p => { p.delete('sez'); return p }, { replace: true })
+  }, [richiesta]) // eslint-disable-line react-hooks/exhaustive-deps -- solo quando cambia il parametro
+  const cambiato = () => { setVersione(v => v + 1); onCambio() }
 
   const carica = useCallback(async () => {
     try { setStorico((await api.get('/tesoreria/import')).data) } catch (e) { avvisi.errore(mostraErrore(e)) }
@@ -381,7 +455,7 @@ export default function TabImport({ conti, permessi, onCambio }) {
       const r = (await api.post('/tesoreria/import/riprocessa', null, { timeout: TIMEOUT_IMPORT })).data
       avvisi.successo(`Riletti ${r.n_riletti} movimenti: ${r.n_aggiornati} aggiornati, ` +
         `${r.ricalcolo.n_cambiati} con categoria cambiata`)
-      onCambio()
+      cambiato()
     } catch (e) { avvisi.errore(mostraErrore(e)) }
   }
 
@@ -395,73 +469,81 @@ export default function TabImport({ conti, permessi, onCambio }) {
     try {
       const r = await api.delete(`/tesoreria/import/${i.id}`, { params: { conferma: true } })
       avvisi.successo(`Import eliminato: ${r.data.movimenti_eliminati} movimenti, ${r.data.saldi_eliminati} saldi`)
-      carica(); onCambio()
+      carica(); cambiato()
     } catch (e) { avvisi.errore(mostraErrore(e)) }
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {permessi.puo_importare && (
-        <Card title="Importa estratto conto">
-          <DropZone accept=".xml" icona="🏦" onFile={setFile}
-            titolo="Trascina qui l'estratto conto XML (formato CBI) o clicca per sceglierlo"
-            sottotitolo="Il conto si riconosce dall'IBAN. I movimenti già caricati vengono saltati: si possono ricaricare periodi sovrapposti." />
-        </Card>
-      )}
+      <RigaStato versione={versione} onApri={cambiaSezione} />
+      <SegmentedControl options={SEZIONI} value={sezione} onChange={cambiaSezione} />
 
-      <Card title="Import caricati" actions={permessi.puo_importare && storico?.length > 0 && (
-        <Button size="sm" variant="secondary" onClick={rileggi}>Rileggi i file originali</Button>
-      )}>
-        {!storico ? <Loading /> : storico.length === 0 ? <StatoVuoto>Nessun import.</StatoVuoto> : (
-          <Table compact maxHeight="50vh">
-            <thead>
-              <tr>
-                <Th>Caricato</Th><Th>Conto</Th><Th>File</Th><Th>Periodo</Th>
-                <Th num>Nuovi</Th><Th num>Già presenti</Th><Th>Utente</Th><Th></Th>
-              </tr>
-            </thead>
-            <tbody>
-              {storico.map(i => (
-                <tr key={i.id}>
-                  <Td style={{ whiteSpace: 'nowrap' }}>{formatData(i.created_at?.slice(0, 10))}</Td>
-                  <Td>{i.conto_nome}</Td>
-                  <Td>
-                    {i.nome_file}
-                    {i.avvisi.length > 0 && <> <Badge tono="warn" title={i.avvisi.join('\n')}>avvisi</Badge></>}
-                  </Td>
-                  <Td style={{ whiteSpace: 'nowrap' }}>{formatData(i.data_da)} – {formatData(i.data_a)}</Td>
-                  <Td num>{i.n_nuovi}</Td>
-                  <Td num style={{ color: colors.textMuted }}>{i.n_gia_presenti}</Td>
-                  <Td muted>{i.utente || '—'}</Td>
-                  <Td style={{ whiteSpace: 'nowrap' }}>
-                    {i.ha_file && (
-                      <Button size="sm" variant="ghost"
-                        onClick={() => scarica(`/tesoreria/import/${i.id}/file`, {}, i.nome_file).catch(e => avvisi.errore(mostraErrore(e)))}>
-                        Scarica
-                      </Button>
-                    )}
-                    {permessi.puo_importare && <Button size="sm" variant="danger-soft" onClick={() => elimina(i)}>Elimina</Button>}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+      {sezione === 'banca' && <>
+        {permessi.puo_importare && (
+          <Card title="Importa estratto conto">
+            <DropZone accept=".xml" icona="🏦" onFile={setFile}
+              titolo="Trascina qui l'estratto conto XML (formato CBI) o clicca per sceglierlo"
+              sottotitolo="Il conto si riconosce dall'IBAN. I movimenti già caricati vengono saltati: si possono ricaricare periodi sovrapposti." />
+          </Card>
         )}
-      </Card>
 
-      <ImportCarte permessi={permessi} onCambio={onCambio} />
+        <Card title="Import caricati" actions={permessi.puo_importare && storico?.length > 0 && (
+          <Button size="sm" variant="secondary" onClick={rileggi}>Rileggi i file originali</Button>
+        )}>
+          {!storico ? <Loading /> : storico.length === 0 ? <StatoVuoto>Nessun import.</StatoVuoto> : (
+            <Table compact>
+              <thead>
+                <tr>
+                  <Th>Caricato</Th><Th>Conto</Th><Th>File</Th><Th>Periodo</Th>
+                  <Th num>Nuovi</Th><Th num>Già presenti</Th><Th>Utente</Th><Th></Th>
+                </tr>
+              </thead>
+              <tbody>
+                {ridotto.visibili.map(i => (
+                  <tr key={i.id}>
+                    <Td style={{ whiteSpace: 'nowrap' }}>{formatData(i.created_at?.slice(0, 10))}</Td>
+                    <Td>{i.conto_nome}</Td>
+                    <Td>
+                      {i.nome_file}
+                      {i.avvisi.length > 0 && <> <Badge tono="warn" title={i.avvisi.join('\n')}>avvisi</Badge></>}
+                    </Td>
+                    <Td style={{ whiteSpace: 'nowrap' }}>{formatData(i.data_da)} – {formatData(i.data_a)}</Td>
+                    <Td num>{i.n_nuovi}</Td>
+                    <Td num style={{ color: colors.textMuted }}>{i.n_gia_presenti}</Td>
+                    <Td muted>{i.utente || '—'}</Td>
+                    <Td style={{ whiteSpace: 'nowrap' }}>
+                      {i.ha_file && (
+                        <Button size="sm" variant="ghost"
+                          onClick={() => scarica(`/tesoreria/import/${i.id}/file`, {}, i.nome_file).catch(e => avvisi.errore(mostraErrore(e)))}>
+                          Scarica
+                        </Button>
+                      )}
+                      {permessi.puo_importare && <Button size="sm" variant="danger-soft" onClick={() => elimina(i)}>Elimina</Button>}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+          {ridotto.piede}
+        </Card>
+      </>}
 
-      <ImportScadenzario permessi={permessi} onCambio={onCambio} />
+      {sezione === 'carte' && <>
+        <ImportCarte permessi={permessi} onCambio={cambiato} />
+        <SaldiManuali conti={conti} puoModificare={permessi.puo_modificare} onCambio={cambiato} />
+      </>}
 
-      <ImportFatture permessi={permessi} onCambio={onCambio} />
+      {sezione === 'fatture' && <>
+        <ImportFatture permessi={permessi} onCambio={cambiato} />
+        <ImportPdfEsteri permessi={permessi} onCambio={cambiato} />
+      </>}
 
-      <ImportPdfEsteri permessi={permessi} onCambio={onCambio} />
-
-      <SaldiManuali conti={conti} puoModificare={permessi.puo_modificare} onCambio={onCambio} />
+      {sezione === 'passcom' && <ImportScadenzario permessi={permessi} onCambio={cambiato} />}
 
       {file && (
         <ModaleAnteprima file={file} onChiudi={() => setFile(null)}
-          onImportato={() => { setFile(null); carica(); onCambio() }} />
+          onImportato={() => { setFile(null); carica(); cambiato() }} />
       )}
     </div>
   )

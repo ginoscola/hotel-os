@@ -1069,3 +1069,17 @@ def test_pdf_estero_ambiguo_o_allegato_a_mano(client):
                        files={"file": ("a.pdf", singolo, "application/pdf")}).status_code == 409
     utente_corrente["u"] = VIEWER
     assert client.post("/tesoreria/fatture/pdf-esteri", files=[("files", ("x.pdf", singolo, "application/pdf"))]).status_code == 403
+
+
+def test_riga_di_stato_degli_import(client):
+    """Import e saldi (v4.58.0): una voce per import ricorrente, con la sezione della pagina e l'ultimo dato."""
+    anno = OGGI.year - 1
+    _importa(client, zip_fatture([("1", date(anno, 3, 5), fattura_xml("IE1", "Ads Ltd", "3/1", f"{anno}-03-05", "12.20",
+                                                                     tipo="TD17", paese="IE", collegata=("12345", f"{anno}-02-28")))]))
+    r = client.get("/tesoreria/import-stato")
+    assert r.status_code == 200, r.text
+    voci = {v["codice"]: v for v in r.json()}
+    assert {"banca", "fatture_ade", "pdf_esteri", "passcom"} <= set(voci)
+    assert voci["fatture_ade"]["sezione"] == "fatture" and voci["fatture_ade"]["ultimo"] == f"{anno}-03-05"
+    assert voci["banca"]["ultimo"] is None and voci["banca"]["sezione"] == "banca"
+    assert all(v["stato"] in ("in_ritardo", "da_fare", "fatta") for v in voci.values())

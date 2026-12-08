@@ -59,6 +59,22 @@ export function periodoAnno(tipo, quale) {
   return [intervalloAnno(anno, tipo)[0], oggiISO()]
 }
 
+/** Storico ridotto agli ultimi `n` elementi con «Mostra tutti (N)» / «Mostra solo gli ultimi n» (Import e saldi).
+ *  Uso: `const r = useRidotto(storico)` → `r.visibili.map(…)` nella tabella e `{r.piede}` sotto. */
+export function useRidotto(lista, n = 5) {
+  const [tutti, setTutti] = useState(false)
+  const totale = lista?.length || 0
+  const visibili = !lista ? [] : tutti ? lista : lista.slice(0, n)
+  const piede = totale > n ? (
+    <div style={{ marginTop: 6 }}>
+      <Button size="sm" variant="ghost" onClick={() => setTutti(t => !t)}>
+        {tutti ? `Mostra solo gli ultimi ${n}` : `Mostra tutti (${totale})`}
+      </Button>
+    </div>
+  ) : null
+  return { visibili, piede }
+}
+
 /** Importo in euro, rosso se negativo. */
 export function Importo({ v, forte }) {
   if (v == null) return <span style={{ color: colors.textSubtle }}>—</span>

@@ -10,13 +10,18 @@ import {
   Td, Th, useAvvisi, useConferma,
 } from '../../components/ui'
 import { scarica } from '../usaliContabile/helpers.jsx'
+import { useRidotto } from './helpers.jsx'
 
 const TIMEOUT_ZIP = 300000          // ZIP di un trimestre d'estate: fino a 15 s di lettura più l'upload
 const LS_ISTRUZIONI = 'tesoreria_istruzioni_ade'
 
-function Istruzioni() {
+// Aperte la prima volta (nessuno ZIP caricato); poi chiuse, salvo scelta salvata
+function Istruzioni({ primoUso }) {
   const [aperta, setAperta] = useState(() => {
-    try { return localStorage.getItem(LS_ISTRUZIONI) !== 'chiuse' } catch { return true }
+    try {
+      const salvata = localStorage.getItem(LS_ISTRUZIONI)
+      return salvata ? salvata === 'aperte' : primoUso
+    } catch { return primoUso }
   })
   const cambia = () => {
     setAperta(a => {
@@ -124,6 +129,7 @@ export default function ImportFatture({ permessi, onCambio }) {
   const [file, setFile] = useState(null)
   const avvisi = useAvvisi()
   const conferma = useConferma()
+  const ridotto = useRidotto(storico)
 
   const carica = useCallback(async () => {
     try { setStorico((await api.get('/tesoreria/fatture/import')).data) } catch (e) { avvisi.errore(mostraErrore(e)) }
@@ -145,7 +151,7 @@ export default function ImportFatture({ permessi, onCambio }) {
 
   return (
     <Card title="Fatture ricevute (ZIP dell'Agenzia delle Entrate)">
-      <Istruzioni />
+      {storico && <Istruzioni primoUso={storico.length === 0} />}
       {permessi.puo_importare && (
         <div style={{ marginBottom: 12 }}>
           <DropZone accept=".zip,.xml,.p7m" icona="🧾" onFile={setFile}
@@ -154,10 +160,10 @@ export default function ImportFatture({ permessi, onCambio }) {
         </div>
       )}
       {!storico ? <Loading /> : storico.length === 0 ? <StatoVuoto>Nessuno ZIP caricato.</StatoVuoto> : (
-        <Table compact maxHeight="35vh">
+        <Table compact>
           <thead><tr><Th>File</Th><Th>Ricevute</Th><Th num>Nuove</Th><Th num>Già presenti</Th><Th num>Errori</Th><Th>Caricato</Th><Th></Th></tr></thead>
           <tbody>
-            {storico.map(i => (
+            {ridotto.visibili.map(i => (
               <tr key={i.id}>
                 <Td>
                   {i.nome_file}{i.note ? <span className="ui-text-muted"> — {i.note}</span> : null}
@@ -181,6 +187,7 @@ export default function ImportFatture({ permessi, onCambio }) {
           </tbody>
         </Table>
       )}
+      {ridotto.piede}
       {file && <ModaleZip file={file} onChiudi={() => setFile(null)} onImportato={() => { setFile(null); carica(); onCambio() }} />}
     </Card>
   )

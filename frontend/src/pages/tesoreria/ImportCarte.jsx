@@ -11,6 +11,7 @@ import {
   useAvvisi, useConferma,
 } from '../../components/ui'
 import { scarica } from '../usaliContabile/helpers.jsx'
+import { useRidotto } from './helpers.jsx'
 
 const TIMEOUT_IMPORT = 120000
 const TIPI = { spesa: 'Spesa', costo: 'Costo carta', ricarica: 'Ricarica' }
@@ -124,6 +125,7 @@ export default function ImportCarte({ permessi, onCambio }) {
   const [file, setFile] = useState(null)
   const avvisi = useAvvisi()
   const conferma = useConferma()
+  const ridotto = useRidotto(storico, 6)
 
   const carica = useCallback(async () => {
     try { setStorico((await api.get('/tesoreria/carte/import')).data) } catch (e) { avvisi.errore(mostraErrore(e)) }
@@ -154,7 +156,7 @@ export default function ImportCarte({ permessi, onCambio }) {
       )}
       <div style={{ marginTop: permessi.puo_importare ? 12 : 0 }}>
         {!storico ? <Loading /> : storico.length === 0 ? <StatoVuoto>Nessun estratto delle carte importato.</StatoVuoto> : (
-          <Table compact maxHeight="45vh">
+          <Table compact>
             <thead>
               <tr>
                 <Th>Carta</Th><Th>Chiusura</Th><Th>Periodo</Th><Th num>Spese</Th><Th num>Da addebitare</Th>
@@ -162,7 +164,7 @@ export default function ImportCarte({ permessi, onCambio }) {
               </tr>
             </thead>
             <tbody>
-              {storico.map(i => (
+              {ridotto.visibili.map(i => (
                 <tr key={i.id}>
                   <Td>{i.conto_nome}</Td>
                   <Td style={{ whiteSpace: 'nowrap' }}>{i.data_chiusura ? formatData(i.data_chiusura) : '—'}</Td>
@@ -188,6 +190,7 @@ export default function ImportCarte({ permessi, onCambio }) {
             </tbody>
           </Table>
         )}
+        {ridotto.piede}
       </div>
       {file && <ModaleAnteprimaCarta file={file} onChiudi={() => setFile(null)}
         onImportato={() => { setFile(null); carica(); onCambio() }} />}
