@@ -227,8 +227,10 @@ Sklum, Metro.de…).
   sbagliato).
 - **Mutuo**: piano `.xls` BIFF letto con `xlrd`, importo rata + 1,50 € di spese, tasso variabile (ricaricare il piano:
   le rate pagate restano).
-- **Ricorrenti** fuori scadenzario (assicurazioni Unipol/Mancini, RAI, BCC Assicurazioni): sottratti dalla stima della
-  loro categoria. SIAE non è ricorrente (pagata con carta).
+- **Ricorrenti** fuori scadenzario (assicurazioni Unipol/Mancini, RAI, BCC Assicurazioni; dal 08/12/2026 contributo
+  associativo ETS in 4 rate apr/lug/ago/ott, canone insegne STEP a febbraio, canone pubblicità Comune di Gabicce a
+  ottobre, importi 2026): sottratti dalla stima della loro categoria. SIAE non è ricorrente (pagata con Amex a fine
+  giugno, nella stima «Carte»). VVF (pagoPA Ministero dell'Interno) non ricorrente per scelta dell'utente.
 - **Spese straordinarie** (tabella interventi, Admin `tes-interventi`): per **anno alberghiero**, importo stimato + rate
   (data + %, l'ultima chiude il 100%), gruppo `interventi` della previsione. Collegabili fatture Passcom, fatture SDI
   (anche chiuse; estere TD16–19 all'imponibile, modalità e data a mano) e pagamenti in banca (segnati `straordinario`).
