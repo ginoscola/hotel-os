@@ -939,3 +939,120 @@ def test_import_fattura_singola_intestata_al_codice_fiscale(client):
     a2 = client.post("/tesoreria/fatture/anteprima",
                      files={"file": ("t.zip", zip_fatture([("77", date(2026, 1, 27), xml)]), "application/zip")}).json()
     assert a2["n_nuove"] == 0 and a2["n_doppie_documento"] == 1
+
+
+# ── PDF delle fatture estere allegati alle autofatture (v4.57.0) ────────────────
+
+def _pdf(righe) -> bytes:
+    from reportlab.pdfgen import canvas
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    for i, r in enumerate(righe):
+        c.drawString(40, 800 - 16 * i, r)
+    c.save()
+    return buf.getvalue()
+
+
+def _zip(voci) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for nome, dati in voci:
+            z.writestr(nome, dati)
+    return buf.getvalue()
+
+
+def test_lettura_date_numeri_importi_del_pdf():
+    from app.services.tesoreria_fatture_pdf import coda_numero, leggi_testo
+    t = leggi_testo("Numero fattura: 5700012345\nData fattura 31 ott 2026\nTotale 1.234,56 €\n"
+                    "Date of issue October 10, 2026 · $20.00 USD · 23 ottobre 2026 · 05/03/2026")
+    assert {date(2026, 10, 31), date(2026, 10, 10), date(2026, 10, 23), date(2026, 3, 5)} <= t.date
+    assert Decimal("1234.56") in t.importi and Decimal("20.00") in t.importi
+    assert "5700012345" in t.cifre
+    assert coda_numero("7-0033") == "0033" and coda_numero("12345") == "12345" and coda_numero("A-12") is None
+
+
+def test_pdf_esteri_abbinati_alle_autofatture(client):
+    anno = OGGI.year - 1
+    _importa(client, zip_fatture([
+        ("1", date(anno, 11, 12), fattura_xml("IE111", "Pubblicita Ltd", "10/1", f"{anno}-11-12", "10.78", tipo="TD17",
+                                              paese="IE", collegata=("12345", f"{anno}-10-31"))),
+        ("2", date(anno, 11, 12), fattura_xml("IE111", "Pubblicita Ltd", "10/2", f"{anno}-11-12", "56.91", tipo="TD17",
+                                              paese="IE", collegata=("67890", f"{anno}-10-31"))),
+        # data sbagliata nell'autofattura: abbinata per numero lungo + imponibile
+        ("3", date(anno, 11, 12), fattura_xml("IE222", "Social Ltd", "10/3", f"{anno}-11-12", "354.84", tipo="TD17",
+                                              paese="IE", collegata=("30038", f"{anno}-10-01"))),
+        ("4", date(anno, 11, 12), fattura_xml("US333", "Chat Llc", "10/4", f"{anno}-11-12", "21.79", tipo="TD17",
+                                              paese="US", collegata=("7-0033", f"{anno}-10-10"))),
+    ]))
+    ids = {f["numero"]: f["id"] for f in client.get("/tesoreria/fatture").json()["fatture"]}
+    p1 = _pdf(["Invoice", "Numero fattura: 5700012345", f"Data fattura 31 ott {anno}", "Totale 8,84 €"])
+    p2 = _pdf(["Invoice", "Numero fattura: 5700067890", f"Data fattura 31 ott {anno}", "Totale 46,65 €"])
+    p3 = _pdf(["Pagamento effettuato 290,85 €", f"Data pagamento/fattura 9 ott {anno}",
+               "ID della transazione 28971907682494021-28788214157530038"])
+    p4 = _pdf([f"Invoice number D9641757 0033 Date of issue October 10, {anno}", "Total $20.00"])
+    altro = _pdf(["Avviso TARI", f"Scadenza 16/12/{anno}", "Importo 1.000,00"])
+    cartella = _zip([("2026/p1.pdf", p1), ("2026/p2.pdf", p2), ("2026/tari.pdf", altro), ("2026/note.txt", b"x")])
+    r = client.post("/tesoreria/fatture/pdf-esteri", files=[
+        ("files", ("drive.zip", cartella, "application/zip")), ("files", ("meta.pdf", p3, "application/pdf")),
+        ("files", ("openai.pdf", p4, "application/pdf"))])
+    assert r.status_code == 200, r.text
+    r = r.json()
+    assert sorted((a["nome"], a["numero"]) for a in r["abbinati"]) == [
+        ("meta.pdf", "10/3"), ("openai.pdf", "10/4"), ("p1.pdf", "10/1"), ("p2.pdf", "10/2")]
+    assert r["ignorati"] == ["note.txt"] and r["gia_presenti"] == []
+    assert [d["nome"] for d in r["da_abbinare"]] == ["tari.pdf"] and r["token"]
+
+    # ricaricare la cartella non crea doppioni
+    r2 = client.post("/tesoreria/fatture/pdf-esteri", files=[("files", ("drive.zip", cartella, "application/zip"))]).json()
+    assert sorted(r2["gia_presenti"]) == ["p1.pdf", "p2.pdf"] and r2["abbinati"] == []
+    assert [d["nome"] for d in r2["da_abbinare"]] == ["tari.pdf"]      # non salvato: torna da abbinare
+
+    # il PDF compare nella fattura e si apre nel browser
+    d = client.get(f"/tesoreria/fatture/{ids['10/1']}/documento").json()
+    assert [p["nome"] for p in d["pdf_esteri"]] == ["p1.pdf"]
+    f = client.get(f"/tesoreria/fatture/pdf-esteri/{d['pdf_esteri'][0]['id']}/file")
+    assert f.status_code == 200 and f.content == p1 and f.headers["content-type"] == "application/pdf"
+    assert client.get(f"/tesoreria/fatture/{ids['10/1']}").json()["pdf_esteri"][0]["abbinamento"] == "automatico"
+
+    # abbinamento a mano del PDF rimasto in sospeso, poi eliminazione
+    lista = client.get("/tesoreria/fatture/pdf-esteri/autofatture").json()
+    assert {x["numero"]: x["ha_pdf"] for x in lista} == {"10/1": True, "10/2": True, "10/3": True, "10/4": True}
+    k = client.post("/tesoreria/fatture/pdf-esteri/assegna",
+                    json={"token": r["token"], "chiave": r["da_abbinare"][0]["chiave"], "fattura_id": ids["10/2"]})
+    assert k.status_code == 200, k.text
+    assert client.post("/tesoreria/fatture/pdf-esteri/assegna",
+                       json={"token": r["token"], "chiave": r["da_abbinare"][0]["chiave"], "fattura_id": ids["10/2"]}).status_code == 410
+    pdf2 = client.get(f"/tesoreria/fatture/{ids['10/2']}").json()["pdf_esteri"]
+    assert [(p["nome"], p["abbinamento"]) for p in pdf2] == [("p2.pdf", "automatico"), ("tari.pdf", "manuale")]
+    assert client.delete(f"/tesoreria/fatture/pdf-esteri/{pdf2[1]['id']}").status_code == 400
+    assert client.delete(f"/tesoreria/fatture/pdf-esteri/{pdf2[1]['id']}", params={"conferma": True}).status_code == 200
+    assert len(client.get(f"/tesoreria/fatture/{ids['10/2']}").json()["pdf_esteri"]) == 1
+
+
+def test_pdf_estero_ambiguo_o_allegato_a_mano(client):
+    anno = OGGI.year - 1
+    _importa(client, zip_fatture([
+        ("1", date(anno, 6, 5), fattura_xml("IE111", "Ads Ltd", "5/1", f"{anno}-06-05", "122.00", tipo="TD17",
+                                            paese="IE", collegata=("00111", f"{anno}-05-31"))),
+        ("2", date(anno, 6, 5), fattura_xml("IE111", "Ads Ltd", "5/2", f"{anno}-06-05", "122.00", tipo="TD17",
+                                            paese="IE", collegata=("99111", f"{anno}-05-31"))),
+        ("3", date(anno, 6, 5), fattura_xml("03333333333", "Arredi Spa", "77", f"{anno}-06-05", "122.00")),
+    ]))
+    ids = {f["numero"]: f["id"] for f in client.get("/tesoreria/fatture").json()["fatture"]}
+    # il PDF contiene entrambi i numeri citati, stessa data e stesso importo: nessuna scelta automatica
+    p = _pdf(["Fatture 4400111 e 5599111", f"del 31/05/{anno}", "Totale 100,00"])
+    r = client.post("/tesoreria/fatture/pdf-esteri", files=[("files", ("doppio.pdf", p, "application/pdf"))]).json()
+    assert r["abbinati"] == [] and sorted(r["da_abbinare"][0]["candidate"]) == sorted([ids["5/1"], ids["5/2"]])
+    assert r["da_abbinare"][0]["nota"] == "più autofatture compatibili"
+    # allegato dalla scheda: solo autofatture estere, solo PDF, niente doppioni
+    singolo = _pdf(["Fattura originale"])
+    assert client.post(f"/tesoreria/fatture/{ids['77']}/pdf-estero",
+                       files={"file": ("a.pdf", singolo, "application/pdf")}).status_code == 400
+    assert client.post(f"/tesoreria/fatture/{ids['5/1']}/pdf-estero",
+                       files={"file": ("a.txt", b"testo", "text/plain")}).status_code == 400
+    assert client.post(f"/tesoreria/fatture/{ids['5/1']}/pdf-estero",
+                       files={"file": ("a.pdf", singolo, "application/pdf")}).status_code == 200
+    assert client.post(f"/tesoreria/fatture/{ids['5/2']}/pdf-estero",
+                       files={"file": ("a.pdf", singolo, "application/pdf")}).status_code == 409
+    utente_corrente["u"] = VIEWER
+    assert client.post("/tesoreria/fatture/pdf-esteri", files=[("files", ("x.pdf", singolo, "application/pdf"))]).status_code == 403

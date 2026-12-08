@@ -587,6 +587,22 @@ class TesoreriaFattura(Base):
         return self.tipo_documento in TIPI_NOTA_CREDITO
 
 
+class TesoreriaFatturaPdf(Base):
+    """PDF della fattura originale di un fornitore estero, allegato alla sua autofattura (TD17–19, v4.57.0): lo studio
+    manda allo SDI solo l'autofattura, il PDF vero (Google, Meta…) lo carica l'utente. File in {dir}/fatture_estere/."""
+    __tablename__ = "tesoreria_fatture_pdf"
+
+    id          = Column(Integer, primary_key=True, autoincrement=True)
+    fattura_id  = Column(Integer, ForeignKey("tesoreria_fatture.id", ondelete="CASCADE"), nullable=False, index=True)
+    nome_file   = Column(String(255), nullable=False)
+    sha256      = Column(String(64), nullable=False, unique=True)
+    percorso    = Column(String(500), nullable=False)
+    dimensione  = Column(Integer, nullable=False, default=0, server_default="0")
+    abbinamento = Column(String(12), nullable=False, default="automatico", server_default="automatico")  # o manuale
+    utente_id   = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at  = Column(DateTime(timezone=True), server_default=func.now())
+
+
 class TesoreriaFatturaIva(Base):
     """Riepilogo IVA di una fattura (una riga per aliquota/natura, `DatiRiepilogo`)."""
     __tablename__ = "tesoreria_fatture_iva"

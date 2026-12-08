@@ -27,6 +27,7 @@ questo file, da consultare solo per requisiti non ancora sviluppati.
 | 4 | A caparre ✅ v4.20–4.21 · B stipendi netti ✅ v4.22 · **C tempi di pagamento, D verifica previsioni: in attesa di dati** | ⏳ |
 | 5 | Fatture XML passive (ZIP AdE), debiti da registrare, stima IVA | ✅ v4.24 |
 | — | Documenti fiscali PDF (v4.41–4.42), estratti conto fornitori + contanti (v4.43–4.45), assegni (v4.49) | ✅ |
+| — | PDF delle fatture estere allegati alle autofatture TD17–19 (v4.57.0) | ✅ |
 | — | Estratti conto carte (Amex, BCC, TASCA): passo 1 lettura+import ✅ v4.46.0 · passo 2 attribuzione ai fornitori ✅ v4.47.0 · passo 3 schermate ✅ v4.48.0 | ✅ |
 
 **Carte — stato (05/12/2026)**: completato (v4.46–4.48). I 24 PDF 2026 sono importati (manca l'Amex del 06/01/2026;
@@ -36,7 +37,7 @@ ZanHotel → Hotel Gross. Esito: 190 fatture `pagata_carta`, estratti Google 0,0
 smaltire le ~21 spese in Fornitori → «Spese con carta da assegnare» (Amazon 2×1.000, Deghi, CC Misano TASCA 392 €,
 Sklum, Metro.de…).
 
-**Fase 4 — quando riprendere** (al 05/12/2026: C 39 abbinamenti su 21 fornitori, D 2 previsioni salvate 05/11 e 02/12):
+**Fase 4 — quando riprendere** (al 08/12/2026: C 52 abbinamenti su 30 fornitori, D 2 previsioni salvate 05/11 e 02/12):
 - C quando ≥ ~60 abbinamenti automatici/confermati su ≥ 10 fornitori:
   `SELECT count(*), count(DISTINCT codice_fornitore) FROM tesoreria_abbinamenti WHERE stato IN ('automatico','confermato')`.
   Base già pronta: abbinamenti + `tempi_pagamento()`. Il file Passcom delle rate **pagate** (stato P) **non serve**: la sua
@@ -44,25 +45,25 @@ Sklum, Metro.de…).
 - D quando ≥ 3 previsioni salvate distanti ≥ 1 mese con mesi già chiusi (`tesoreria_previsioni_salvate`).
 
 ## Mappa del codice
-- Modelli `app/models/tesoreria.py`; migrazioni `tes001_2026` … `tes027_2026`.
+- Modelli `app/models/tesoreria.py`; migrazioni `tes001_2026` … `tes032_2026`.
 - Router aggregatore `routers/tesoreria.py` (prefix `/tesoreria`) + `tesoreria_shared.py` (permessi `puo_vedere`/
   `puo_modificare`/`puo_importare` = `richiedi_permesso('tesoreria', …)`, `storage_dir()` da env `TESORERIA_DIR`,
   `regole_attive()`, `categoria_automatica()`, `ricalcola_categorie()`, `aggiorna_caparre()`, `indice_welcome()`,
   `cella_importo()`/`cella_data()` per gli export). Sotto-router: `_import`, `_movimenti`, `_config`, `_report`, `_kpi`,
   `_scadenzario`, `_scadenzario_report`, `_abbinamenti`, `_impegni`, `_impegni_abbina`, `_piani`, `_previsione`,
-  `_caparre`, `_fatture`, `_fatture_stato`, `_iva`, `_documenti`, `_fornitori`, `_contanti`, `_carte`, `_carte_fornitori`.
+  `_caparre`, `_fatture`, `_fatture_pdf`, `_fatture_stato`, `_iva`, `_documenti`, `_fornitori`, `_contanti`, `_carte`, `_carte_fornitori`.
 - Servizi puri `services/tesoreria_*.py`: `parser` (CBI), `classificatore`, `saldi`, `report`, `passcom_parser`,
   `scadenzario`, `abbinamento`, `calendario`, `tari_parser`, `piani`, `previsione`, `caparre`, `fatture_parser`,
-  `fatture`, `fatture_vista`, `iva`, `spese_straordinarie`, `documenti_parser`, `estratto`, `carte_parser`, `carte_attribuzione`.
+  `fatture`, `fatture_vista`, `fatture_pdf`, `iva`, `spese_straordinarie`, `documenti_parser`, `estratto`, `carte_parser`, `carte_attribuzione`.
 - Frontend `pages/Tesoreria.jsx` (tab in `localStorage('tesoreria_tab')`, `?tab=`), `pages/tesoreria/Tab*.jsx`
   (Posizione, Consuntivo, Movimenti, Scadenzario, Fornitori, Fatture, Previsione, Impegni, Caparre, KPI, Import,
   DocumentiFiscali), `helpers.jsx` (`permessiTesoreria()`, `Importo`, `BadgeCategoria`, `SelectCategoria`,
   `ModaleRegola`, `STRUTTURE`, `causaleDi()`, `intervalloAnno`/`annoDi`/`etichettaAnno`/`periodoAnno`),
-  `VistaFattura.jsx`, `CardIva.jsx`, `ImportFatture.jsx`, `ModaleContanti.jsx`, `UsciteContanti.jsx`;
+  `VistaFattura.jsx`, `CardIva.jsx`, `ImportFatture.jsx`, `ImportPdfEsteri.jsx`, `ModaleContanti.jsx`, `UsciteContanti.jsx`;
   Admin `pages/admin/AdminTesoreria.jsx` (conti, categorie, regole, soglie, affitti, mutuo, ricorrenti, spese
   straordinarie, compensi, advertising, previsione, fiscale; `InputDataSalvata`).
 - File su disco in `uploads/tesoreria/` (ACL per l'utente `hotelos`, senza → PermissionError): `banca/{anno}/`,
-  `scadenzario/{anno}/`, `fatture/{anno}/` (ZIP originali), `carte/{anno}/` (PDF carte), `documenti_fiscali/`, `_anteprima/{token}/` (24 h).
+  `scadenzario/{anno}/`, `fatture/{anno}/` (ZIP originali), `fatture_estere/{anno}/` (PDF dei fornitori esteri), `carte/{anno}/` (PDF carte), `documenti_fiscali/`, `_anteprima/{token}/` (24 h).
 - Permessi: default solo admin, configurabile per ruolo/utente (`app/permessi.py`, condiviso con `lista_moduli()`).
   La sessione dell'app ha `autoflush=False` (i test no): `db.flush()` prima di funzioni che rileggono ciò che si è
   appena aggiunto (es. `sincronizza_piani()`).
@@ -180,6 +181,16 @@ Sklum, Metro.de…).
   gennaio riparte da zero. Solo mesi **completi** generano impegni `iva:{anno}-{mm}`; mesi futuri: agosto = ultimo agosto
   versato, gli altri a credito. Sottostima ~9% degli acquisti con IVA fuori dallo SDI → tende a sovrastimare il dovuto.
 - Attività ricorrente `fatture_ade` automatica (import fino a fine mese −3 gg).
+- **PDF delle fatture estere** (v4.57.0, `tesoreria_fatture_pdf`): per gli acquisti esteri lo SDI ha solo l'autofattura
+  dello studio (TD17/18/19, senza allegati). Il PDF originale (Google, Meta, Canva, OpenAI…, su Drive) si carica in
+  "Import e saldi" (PDF singoli o ZIP della cartella di Drive, anche misti; non-PDF ignorati, doppioni per sha256) o
+  dalla scheda dell'autofattura («Allega PDF»). Abbinamento `abbina()` (`services/tesoreria_fatture_pdf.py`) sulle
+  `fatture_collegate` dell'autofattura, dove lo studio scrive solo le **ultime cifre** (Google 5738066300 → "66300",
+  Meta = fine dell'ID transazione): data collegata tra le date del PDF + ultimo gruppo di cifre (≥ 3) in coda a un
+  numero del PDF; oppure numero ≥ 5 cifre + imponibile tra gli importi del PDF. Più candidate → vince l'unica con
+  l'imponibile, se no a mano. Mai solo per importo (OpenAI in dollari). Un'autofattura che ha già un PDF non è
+  candidata in automatico. I non abbinati restano 24 h in `_anteprima/pdf_{token}` per la scelta a mano. In
+  «Vedi fattura» il PDF estero è la vista predefinita. Eliminare l'import ZIP AdE cancella anche i PDF collegati (righe).
 
 ## Previsione (Fasi 3–4)
 - **Impegni** (`tesoreria_impegni`, `codice` stabile): generando di nuovo si aggiornano solo stima e base, mai

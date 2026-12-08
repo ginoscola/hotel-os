@@ -27,6 +27,7 @@ const STATI = {
 const TIPI = { TD01: 'Fattura', TD02: 'Acconto', TD04: 'Nota di credito', TD06: 'Parcella', TD24: 'Differita',
   TD16: 'Autofattura', TD17: 'Autofattura servizi esteri', TD18: 'Autofattura beni UE', TD19: 'Autofattura beni' }
 const STATI_AZIONI = ['da_registrare', 'da_confermare']
+const TIPI_ESTERI = ['TD17', 'TD18', 'TD19']     // autofatture a cui si allega il PDF del fornitore estero
 
 function BadgeStato({ stato }) {
   const [nome, tono] = STATI[stato] || [stato, 'neutral']
@@ -125,6 +126,7 @@ function DettaglioFattura({ id, permessi, onChiudi, onCambio }) {
   const [pagate, setPagate] = useState(null)
   const [manuale, setManuale] = useState(null)
   const [vedi, setVedi] = useState(false)
+  const inputPdf = useRef(null)
   const avvisi = useAvvisi()
   const conferma = useConferma()
 
@@ -150,13 +152,50 @@ function DettaglioFattura({ id, permessi, onChiudi, onCambio }) {
     } catch (e) { avvisi.errore(mostraErrore(e)) }
   }
 
+  async function allegaPdf(file) {
+    if (!file) return
+    const fd = new FormData()
+    fd.append('file', file)
+    try {
+      await api.post(`/tesoreria/fatture/${id}/pdf-estero`, fd, { timeout: 120000 })
+      avvisi.successo('PDF allegato')
+      carica()
+    } catch (e) { avvisi.errore(mostraErrore(e)) }
+  }
+
+  async function togliPdf(p) {
+    if (!(await conferma({ titolo: `Rimuovere «${p.nome}»?`, messaggio: 'Il PDF viene tolto dall\'autofattura e cancellato dal server.', pericolo: true }))) return
+    try {
+      await api.delete(`/tesoreria/fatture/pdf-esteri/${p.id}`, { params: { conferma: true } })
+      carica()
+    } catch (e) { avvisi.errore(mostraErrore(e)) }
+  }
+
   const rateAzioni = d ? d.rate.filter(r => r.importo > 0) : []
   return (
     <Drawer titolo={d ? d.cedente_denominazione : 'Fattura'} onChiudi={onChiudi} larghezza={900}
       sottotitolo={d ? `${TIPI[d.tipo_documento] || d.tipo_documento} n. ${d.numero} del ${formatData(d.data_documento)}` : null}>
       {!d ? <Loading /> : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div><Button onClick={() => setVedi(true)}>Vedi fattura{d.ha_allegati ? ' (PDF del fornitore)' : ''}</Button></div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Button onClick={() => setVedi(true)}>Vedi fattura{d.ha_allegati || d.pdf_esteri.length ? ' (PDF del fornitore)' : ''}</Button>
+            {TIPI_ESTERI.includes(d.tipo_documento) && permessi.puo_importare && <>
+              <Button variant="secondary" onClick={() => inputPdf.current?.click()}>Allega PDF del fornitore estero</Button>
+              <input ref={inputPdf} type="file" accept=".pdf,application/pdf" style={{ display: 'none' }}
+                onChange={e => { allegaPdf(e.target.files[0]); e.target.value = '' }} />
+            </>}
+          </div>
+          {d.pdf_esteri.length > 0 && (
+            <div>
+              {d.pdf_esteri.map(p => (
+                <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <span className="ui-text-muted">PDF del fornitore estero:</span> {p.nome}
+                  <span className="ui-text-muted">({p.abbinamento === 'manuale' ? 'abbinato a mano' : 'abbinato in automatico'})</span>
+                  {permessi.puo_importare && <Button size="sm" variant="danger-soft" onClick={() => togliPdf(p)}>Rimuovi</Button>}
+                </div>
+              ))}
+            </div>
+          )}
           {vedi && <VistaFattura id={d.id} onChiudi={() => setVedi(false)} />}
           <div>
             <Riga etichetta="Stato"><BadgeStato stato={d.stato} /></Riga>

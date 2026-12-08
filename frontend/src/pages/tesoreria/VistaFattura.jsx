@@ -1,5 +1,6 @@
 // Popup con la fattura ricevuta: versione leggibile costruita dall'XML (sempre disponibile) e PDF del fornitore
-// (quando è incorporato nell'XML, estratto al momento dallo ZIP originale). Usato da Fatture e da Admin → Spese straordinarie.
+// (quando è incorporato nell'XML, estratto al momento dallo ZIP originale) o, per le autofatture estere, il PDF
+// originale del fornitore caricato a parte (v4.57.0). Usato da Fatture e da Admin → Spese straordinarie.
 import { useEffect, useState } from 'react'
 import api from '../../api/client.js'
 import { formatData, formatEuro, leggiErroreBlob, mostraErrore } from '../../utils/format.js'
@@ -124,14 +125,15 @@ function DocumentoXml({ d }) {
 function Allegato({ id, a }) {
   const [url, setUrl] = useState(null)
   const [errore, setErrore] = useState(null)
+  const indirizzo = a.estero ? `/tesoreria/fatture/pdf-esteri/${a.id}/file` : `/tesoreria/fatture/${id}/allegati/${a.indice}`
   useEffect(() => {
     let href = null
     let annullato = false
-    api.get(`/tesoreria/fatture/${id}/allegati/${a.indice}`, { responseType: 'blob', timeout: 60000 })
+    api.get(indirizzo, { responseType: 'blob', timeout: 60000 })
       .then(r => { if (!annullato) { href = URL.createObjectURL(r.data); setUrl(href) } })
-      .catch(e => { if (!annullato) setErrore(mostraErrore(e)) })
+      .catch(async e => { if (!annullato) setErrore(mostraErrore(await leggiErroreBlob(e))) })
     return () => { annullato = true; if (href) URL.revokeObjectURL(href) }
-  }, [id, a.indice])
+  }, [indirizzo])
   if (errore) return <Messaggio>{errore}</Messaggio>
   if (!url) return <Loading testo="Apertura del PDF del fornitore…" />
   return a.formato === 'pdf'
@@ -150,14 +152,17 @@ export default function VistaFattura({ id, onChiudi }) {
       .then(r => {
         setD(r.data)
         const pdf = r.data.allegati.find(a => a.formato === 'pdf')
-        setVista(pdf ? `a${pdf.indice}` : 'xml')
+        const estero = (r.data.pdf_esteri || [])[0]
+        setVista(estero ? `e${estero.id}` : pdf ? `a${pdf.indice}` : 'xml')
       })
       .catch(e => setErrore(mostraErrore(e)))
   }, [id])
 
   const visibili = d ? d.allegati.filter(a => IN_LINEA.includes(a.formato)) : []
   const altri = d ? d.allegati.filter(a => !IN_LINEA.includes(a.formato)) : []
-  const scelto = d && vista !== 'xml' ? d.allegati.find(a => `a${a.indice}` === vista) : null
+  const esteri = d ? (d.pdf_esteri || []).map(p => ({ ...p, estero: true, formato: 'pdf', chiave: `e${p.id}` })) : []
+  const scelto = d && vista !== 'xml'
+    ? (esteri.find(p => p.chiave === vista) || d.allegati.find(a => `a${a.indice}` === vista)) : null
 
   return (
     <Modal titolo={d ? `${d.cedente?.denominazione || 'Fattura'} — n. ${d.numero} del ${formatData(d.data)}` : 'Fattura'}
@@ -167,6 +172,7 @@ export default function VistaFattura({ id, onChiudi }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
             <SegmentedControl value={vista} onChange={setVista} options={[
+              ...esteri.map(p => ({ value: p.chiave, label: esteri.length > 1 ? `Fattura del fornitore estero: ${p.nome}` : 'Fattura del fornitore estero (PDF)' })),
               ...visibili.map(a => ({ value: `a${a.indice}`, label: visibili.length > 1 ? `PDF del fornitore: ${a.nome}` : 'PDF del fornitore' })),
               { value: 'xml', label: 'Dati della fattura (XML)' },
             ]} />
@@ -178,7 +184,7 @@ export default function VistaFattura({ id, onChiudi }) {
             ))}
           </div>
           {d.allegati_non_disponibili && <Messaggio tipo="warn">Il PDF del fornitore era nel file, ma lo ZIP originale non è più sul server.</Messaggio>}
-          {scelto ? <Allegato key={scelto.indice} id={id} a={scelto} /> : <DocumentoXml d={d} />}
+          {scelto ? <Allegato key={scelto.chiave || scelto.indice} id={id} a={scelto} /> : <DocumentoXml d={d} />}
         </div>
       )}
     </Modal>

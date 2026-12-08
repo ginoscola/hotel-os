@@ -13,6 +13,7 @@
 - tesoreria_previsione.py → previsione di cassa per scenario, parametri di crescita (Fase 3)
 - tesoreria_caparre.py    → caparre per mese di arrivo: riepilogo, coda di revisione, correzione (Fase 4a)
 - tesoreria_fatture.py    → fatture ricevute (ZIP AdE): import, elenco con stato, da registrare (Fase 5)
+- tesoreria_fatture_pdf.py → PDF delle fatture estere allegati alle autofatture TD17–19 (v4.57.0)
 - tesoreria_iva.py        → IVA mese per mese da Corrispettivi e fatture SDI (Fase 5)
 - tesoreria_documenti.py  → documenti fiscali in PDF: lettura, conferma, archivio (v4.41.0)
 - tesoreria_fornitori.py  → estratti conto dei fornitori: elenco, estratto per anni, export, note (v4.43.0)
@@ -25,7 +26,7 @@ from fastapi import APIRouter
 from app.routers import (
     tesoreria_config, tesoreria_import, tesoreria_kpi, tesoreria_movimenti, tesoreria_report, tesoreria_scadenzario,
     tesoreria_abbinamenti, tesoreria_impegni, tesoreria_piani, tesoreria_previsione, tesoreria_scadenzario_report, tesoreria_caparre,
-    tesoreria_fatture, tesoreria_iva, tesoreria_documenti, tesoreria_fornitori, tesoreria_contanti, tesoreria_carte, tesoreria_carte_fornitori,
+    tesoreria_fatture, tesoreria_fatture_pdf, tesoreria_iva, tesoreria_documenti, tesoreria_fornitori, tesoreria_contanti, tesoreria_carte, tesoreria_carte_fornitori,
 )
 
 router = APIRouter(prefix="/tesoreria", tags=["tesoreria"])
@@ -41,6 +42,7 @@ router.include_router(tesoreria_impegni.router)
 router.include_router(tesoreria_piani.router)
 router.include_router(tesoreria_previsione.router)
 router.include_router(tesoreria_caparre.router)
+router.include_router(tesoreria_fatture_pdf.router)
 router.include_router(tesoreria_fatture.router)
 router.include_router(tesoreria_iva.router)
 router.include_router(tesoreria_documenti.router)

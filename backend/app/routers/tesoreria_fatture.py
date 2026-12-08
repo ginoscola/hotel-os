@@ -10,6 +10,7 @@
 - GET /fatture/import, GET /fatture/import/{id}/file, DELETE /fatture/import/{id}?conferma=true (toglie le fatture
   che quell'import ha inserito per primo).
 - GET /fatture (filtri, stato, paginazione), GET /fatture/{id}, GET /fatture/da-registrare/export (solo le da registrare).
+- GET /fatture/{id} e /fatture/{id}/documento riportano anche `pdf_esteri` (PDF del fornitore estero, tesoreria_fatture_pdf.py).
 Pagare a mano e abbinare a mano una rata usano gli endpoint dello scadenzario con la chiave `XML:{impronta}#{rata}`.
 """
 
@@ -36,6 +37,7 @@ from app.models.tesoreria import (
 )
 from app.routers.corrispettivi_documenti import _risposta_tabella
 from app.routers.tesoreria_abbinamenti import _abbinamenti_json, ricalcola_abbinamenti
+from app.routers.tesoreria_fatture_pdf import pdf_esteri_di
 from app.routers.tesoreria_fatture_stato import stato_fatture
 from app.routers.tesoreria_impegni import genera_impegni
 from app.routers.tesoreria_import import _pulisci_anteprime_scadute
@@ -416,6 +418,7 @@ def dettaglio(fattura_id: int, xml: bool = False, db: Session = Depends(get_db),
                           for r in db.query(TesoreriaFatturaScadenza).filter_by(fattura_id=f.id)
                           .order_by(TesoreriaFatturaScadenza.numero_rata)],
         "abbinamenti": _abbinamenti_json(db, abbinamenti),
+        "pdf_esteri": pdf_esteri_di(db, f.id),
     })
     if xml:
         out["xml"] = f.xml
@@ -457,7 +460,8 @@ def documento(fattura_id: int, db: Session = Depends(get_db), _=Depends(puo_vede
     f = _fattura_o_404(db, fattura_id)
     out = documento_leggibile(f.xml)
     out.update({"id": f.id, "id_sdi": f.id_sdi, "nome_file": f.nome_file,
-                "data_ricezione": f.data_ricezione.isoformat() if f.data_ricezione else None, "allegati": []})
+                "data_ricezione": f.data_ricezione.isoformat() if f.data_ricezione else None, "allegati": [],
+                "pdf_esteri": pdf_esteri_di(db, f.id)})
     if f.ha_allegati:
         originale = _xml_originale(db, f)
         if originale is None:

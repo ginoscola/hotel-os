@@ -12,6 +12,7 @@ import { scarica } from '../usaliContabile/helpers.jsx'
 import { BadgeCategoria, ETICHETTE_TIPO_CONTO, Importo, oggiISO } from './helpers.jsx'
 import ImportCarte from './ImportCarte.jsx'
 import ImportFatture from './ImportFatture.jsx'
+import ImportPdfEsteri from './ImportPdfEsteri.jsx'
 
 const TIMEOUT_IMPORT = 120000
 
@@ -453,6 +454,8 @@ export default function TabImport({ conti, permessi, onCambio }) {
       <ImportScadenzario permessi={permessi} onCambio={onCambio} />
 
       <ImportFatture permessi={permessi} onCambio={onCambio} />
+
+      <ImportPdfEsteri permessi={permessi} onCambio={onCambio} />
 
       <SaldiManuali conti={conti} puoModificare={permessi.puo_modificare} onCambio={onCambio} />
 
