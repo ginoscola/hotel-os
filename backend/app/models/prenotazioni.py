@@ -27,7 +27,7 @@ il valore di `cancellata` distingue le due categorie.
 
 from sqlalchemy import (
     JSON, Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, String,
-    UniqueConstraint, func,
+    Text, UniqueConstraint, func,
 )
 from sqlalchemy.orm import relationship
 
@@ -93,7 +93,7 @@ class PrenotazioneCancellata(Base):
     # per la cancellazione, invece di nessuna informazione temporale.
     data_rilevata = Column(Date, nullable=False)
     canale = Column(String(50), nullable=False)          # Booking.com / Mr Preno / Sito Diretto / Italcamel / altro
-    canale_vendita = Column(String(100), nullable=False, default="")  # parametroCanaleVendita.descrizione
+    canale_vendita = Column(String(255), nullable=False, default="")  # parametroCanaleVendita.descrizione
     # '' invece di NULL — nelle prenotazioni dirette/manuali non c'è un codice OTA, e NULL
     # in un vincolo UNIQUE non collide mai con un altro NULL in Postgres (stesso accorgimento
     # già in uso in prod_parser.py per lo stesso motivo).
@@ -105,8 +105,9 @@ class PrenotazioneCancellata(Base):
     pax = Column(Integer, nullable=False, default=0)
     cliente = Column(String(255), nullable=False, default="")
     email = Column(String(255), nullable=True)
-    tipo_camera = Column(String(100), nullable=False, default="")
-    trattamento = Column(String(100), nullable=True)
+    tipo_camera = Column(String(255), nullable=False, default="")
+    # Testo libero: con la tariffa assicurata BeSafe Welcome ci mette la descrizione dell'assicurazione (151+ car.)
+    trattamento = Column(Text, nullable=True)
     mercato = Column(String(50), nullable=True)
     importo = Column(Float, nullable=False, default=0.0)
     # True se corretta a mano via PUT /prenotazioni-cancellate/{id} (stesso pattern di

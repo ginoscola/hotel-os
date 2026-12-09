@@ -27,6 +27,10 @@ controllo incrociato). **Questo file = regole valide oggi.** Storie dei bug e pr
   controllato prima dell'insert); inserimento a blocchi di 500 (`CHUNK_SIZE`). Un mese (~13.000 righe) ~12 s: se il
   browser va in timeout, controllare `GET /produzione/import/storico` prima di ricaricare.
   `DELETE /produzione/import/{id}?conferma=true` per qualunque import (cascade).
+- `trattamento` è `text` senza limite (`prenot009_2026`): con la tariffa assicurata **BeSafe** Welcome ci mette la
+  descrizione dell'assicurazione al posto di BB/HB. Le righe BeSafe finiranno in una voce di trattamento a parte
+  (Conteggio pasti, Ricavi camere per trattamento): da decidere come trattarle con i primi dati 2027.
+  ⚠️ `v_prod_report` legge le colonne di `prod_righe`: per cambiarne il tipo va eliminata e ricreata nella migrazione.
 - **Riassetto**: `Articolo`='Riassetto' → `is_riassetto=true`, salvate ma escluse dai report.
 - File di prova `uploads/StatisticheProduzione.xlsx` (giugno 2026, 487 righe valide).
 

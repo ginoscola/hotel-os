@@ -127,7 +127,7 @@ class ProdRiga(Base):
 
     codice_prenotazione = Column(String(100), nullable=True)
     ospite               = Column(String(200), nullable=True)
-    trattamento          = Column(String(100), nullable=True)
+    trattamento          = Column(Text, nullable=True)   # BeSafe: descrizione assicurazione al posto del trattamento
     canale               = Column(String(100), nullable=True)
     segmento             = Column(String(100), nullable=True)
     tipo_ospite          = Column(String(100), nullable=True)

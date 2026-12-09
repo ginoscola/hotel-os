@@ -26,7 +26,9 @@ true). Semantica reale: "prenotazioni importate da Welcome". Modelli `Prenotazio
   Contiene **versioni storiche** della stessa prenotazione: per (codice, camera) si tiene la riga con `Data
   cancellazione` più recente; camere diverse = camere distinte. Dedup solo **dentro lo stesso file**: prima di passare
   a import settimanali va risolto il caso delle versioni tra import diversi.
-  `Data cancellazione` vuota è legittima (file "non disdette"). `trattamento` è testo lungo (`varchar(100)`).
+  `Data cancellazione` vuota è legittima (file "non disdette"). `trattamento` è `text` senza limite: con la
+  tariffa assicurata **BeSafe** (da novembre 2026) Welcome ci mette la descrizione dell'assicurazione (151 car.) al
+  posto del trattamento; `canale_vendita` e `tipo_camera` `varchar(255)` (`prenot009_2026`).
   Riga intera salvata in `dati_grezzi` (JSON, date serializzate da `_serializza_grezzo()`), mai modificata.
 - **"PrenotazioniWeb"** (vecchio): senza ID né data cancellazione (colonne facoltative "Codice Prenotazione" e "Data
   cancellazione" con il nome di Welcome, se compilate a mano); `mese`/`anno` validano `data_prenotazione` (avviso, non
