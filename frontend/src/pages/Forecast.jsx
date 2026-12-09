@@ -1262,7 +1262,7 @@ function TabImportaCancellazioni() {
               {MESI_LABEL.map((nome, i) => <option key={i + 1} value={i + 1}>{nome}</option>)}
             </Select>
           </Field>
-          <Field label="Anno">
+          <Field label="Stagione di riferimento">
             <Select value={annoUpload} onChange={e => setAnnoUpload(Number(e.target.value))}>
               {ANNI.map(a => <option key={a} value={a}>{a}</option>)}
             </Select>
