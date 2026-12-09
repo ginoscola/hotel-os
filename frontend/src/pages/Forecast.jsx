@@ -755,7 +755,10 @@ function TabCancellazioni({ anno, hotelCode, hotels }) {
   async function handleElimina(riga) {
     if (!(await conferma({
       titolo: 'Eliminare la prenotazione?',
-      messaggio: `Prenotazione ${riga.numero_prenotazione || riga.id} (${riga.cliente || 'senza nome'}, ${riga.hotel_code}). L'operazione non è reversibile.`,
+      messaggio: `Prenotazione ${riga.numero_prenotazione || riga.id} (${riga.cliente || 'senza nome'}, ${riga.hotel_code}).`
+        + (riga.numero_prenotazione
+          ? ' Finisce tra le prenotazioni escluse: gli import successivi la scartano (si ripristina da Import).'
+          : ' L\'operazione non è reversibile.'),
       pericolo: true,
     }))) return
     setEliminandoId(riga.id)
@@ -1178,6 +1181,8 @@ function TabImportaCancellazioni() {
 
   const [storico, setStorico] = useState(null)
   const [eliminando, setEliminando] = useState(null)
+  const [escluse, setEscluse] = useState(null)
+  const [ripristinando, setRipristinando] = useState(null)
 
   const caricaStorico = useCallback(async () => {
     try {
@@ -1186,7 +1191,31 @@ function TabImportaCancellazioni() {
     } catch { /* lista di supporto: errore non mostrato (vedi CLAUDE.md, catch silenziosi) */ }
   }, [])
 
+  const caricaEscluse = useCallback(async () => {
+    try {
+      const r = await api.get('/prenotazioni-cancellate/escluse')
+      setEscluse(r.data)
+    } catch { /* lista di supporto, endpoint solo admin: errore non mostrato (vedi CLAUDE.md, catch silenziosi) */ }
+  }, [])
+
   useEffect(() => { caricaStorico() }, [caricaStorico])
+  useEffect(() => { caricaEscluse() }, [caricaEscluse])
+
+  async function handleRipristina(e) {
+    if (!(await conferma({
+      titolo: 'Ripristinare la prenotazione?',
+      messaggio: `Prenotazione ${e.numero_prenotazione} (${e.hotel_code}): rientrerà al prossimo import che la contiene.`,
+    }))) return
+    setRipristinando(e.id)
+    try {
+      await api.delete(`/prenotazioni-cancellate/escluse/${e.id}?conferma=true`)
+      caricaEscluse()
+    } catch (err) {
+      avvisi.errore(mostraErrore(err))
+    } finally {
+      setRipristinando(null)
+    }
+  }
 
   async function handleUpload(file) {
     if (!file) return
@@ -1210,6 +1239,7 @@ function TabImportaCancellazioni() {
         msg: `Importate ${data.n_inserite} righe`
           + (data.n_aggiornate ? `, aggiornate ${data.n_aggiornate}` : '')
           + ` (${data.n_saltate} già presenti, non toccate).`
+          + (data.n_escluse ? ` ${data.n_escluse} prenotazioni escluse a mano, saltate.` : '')
           + (data.warning.length ? ' ' + data.warning.join(' ') : ''),
         bloccate: data.messaggi_bloccate || [],
       })
@@ -1326,6 +1356,42 @@ function TabImportaCancellazioni() {
             </tbody>
           </Table>
         )
+      )}
+
+      {escluse && escluse.length > 0 && (
+        <>
+          <SectionTitle as="h3">Prenotazioni escluse</SectionTitle>
+          <p className="ui-text-muted" style={{ marginTop: 0, fontSize: 'var(--fs-base)' }}>
+            Eliminate a mano (prove, errori): gli import le scartano. "Ripristina" le fa rientrare al prossimo import.
+          </p>
+          <Table>
+            <thead>
+              <tr>
+                <Th>Hotel</Th><Th>Codice</Th><Th>Camera</Th><Th>Cliente</Th><Th>Canale</Th>
+                <Th center>Arrivo</Th><Th num>Importo</Th><Th center>Esclusa il</Th><Th center>Azioni</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {escluse.map(e => (
+                <tr key={e.id}>
+                  <Td><HotelTag code={e.hotel_code} /></Td>
+                  <Td>{e.numero_prenotazione}</Td>
+                  <Td>{e.tipo_camera || '—'}</Td>
+                  <Td>{e.cliente || '—'}</Td>
+                  <Td>{e.canale || '—'}</Td>
+                  <Td center>{e.arrivo ? formatDataIt(e.arrivo) : '—'}</Td>
+                  <Td num>{formatEuro(e.importo)}</Td>
+                  <Td center style={{ color: colors.textMuted }}>{formatDataIt(e.created_at)}</Td>
+                  <Td center>
+                    <Button variant="secondary" size="sm" onClick={() => handleRipristina(e)} disabled={ripristinando === e.id}>
+                      {ripristinando === e.id ? '…' : 'Ripristina'}
+                    </Button>
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </>
       )}
     </div>
   )

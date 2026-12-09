@@ -142,3 +142,29 @@ class PrenotazioneCancellata(Base):
             name="uq_prenotazione_cancellata_dedup",
         ),
     )
+
+
+class PrenotazioneEsclusa(Base):
+    """Prenotazione cancellata a mano in HotelOS (es. prove fatte in Welcome): gli import successivi la scartano.
+    Senza questo elenco tornerebbe a ogni export, perché una disdetta resta per sempre nell'elenco di Welcome.
+    Solo righe con codice prenotazione (formato "Elenco Prenotazioni"); identità come `_identita_riga()` del router."""
+
+    __tablename__ = "prenotazioni_escluse"
+
+    id = Column(Integer, primary_key=True)
+    is_test = Column(Boolean, nullable=False, default=False)
+    hotel_code = Column(String(20), nullable=False)
+    numero_prenotazione = Column(String(50), nullable=False)
+    tipo_camera = Column(String(255), nullable=False, default="")
+    # Solo per riconoscerla nell'elenco (la riga originale è stata eliminata)
+    cliente = Column(String(255), nullable=False, default="")
+    arrivo = Column(Date, nullable=True)
+    importo = Column(Float, nullable=False, default=0.0)
+    canale = Column(String(50), nullable=False, default="")
+    escluso_da = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("is_test", "hotel_code", "numero_prenotazione", "tipo_camera",
+                         name="uq_prenotazione_esclusa"),
+    )

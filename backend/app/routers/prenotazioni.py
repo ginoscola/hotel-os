@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import richiedi_admin, richiedi_utente_attivo
 from app.database import get_db
-from app.models.prenotazioni import PrenotazioneCancellata, PrenotazioneCancellataImport
+from app.models.prenotazioni import PrenotazioneCancellata, PrenotazioneCancellataImport, PrenotazioneEsclusa
 from app.routers.tesoreria_shared import aggiorna_caparre
 from app.services.prenotazioni_parser import parse_csv
 from app.utils.locale_it import MESI_IT
@@ -140,6 +140,14 @@ def importa_csv(
     con_identita = [r for r in righe if r.get("numero_prenotazione")]
     senza_identita = [r for r in righe if not r.get("numero_prenotazione")]
 
+    # Prenotazioni cancellate a mano (prove in Welcome…): una disdetta resta per sempre negli export, va scartata
+    escluse = {
+        (e.hotel_code, e.numero_prenotazione, e.tipo_camera)
+        for e in db.query(PrenotazioneEsclusa).filter(PrenotazioneEsclusa.is_test == is_test)
+    }
+    n_escluse = sum(1 for r in con_identita if _identita_riga(r) in escluse)
+    con_identita = [r for r in con_identita if _identita_riga(r) not in escluse]
+
     esistenti = {}
     chiavi = {_identita_riga(r) for r in con_identita}
     if chiavi:
@@ -203,6 +211,7 @@ def importa_csv(
         "n_inserite": n_inserite,
         "n_aggiornate": n_aggiornate,
         "n_saltate": (len(da_inserire) - n_inserite) + n_saltate_esistenti,
+        "n_escluse": n_escluse,
         "n_bloccate_modificate": len(messaggi_bloccate),
         "messaggi_bloccate": messaggi_bloccate,
         "n_righe_totali": risultato["n_righe_totali"],
@@ -624,16 +633,60 @@ def modifica_riga(riga_id: int, dati: PrenotazioneCancellataUpdate, db: Session 
     return _fmt_riga(riga)
 
 
-@router.delete("/{riga_id}", dependencies=[Depends(richiedi_admin)])
-def elimina_riga(riga_id: int, conferma: bool = Query(False), db: Session = Depends(get_db)):
+@router.delete("/{riga_id}")
+def elimina_riga(riga_id: int, conferma: bool = Query(False), db: Session = Depends(get_db),
+                 utente=Depends(richiedi_admin)):
+    """Elimina la prenotazione e, se ha il codice Welcome, la mette tra le escluse: gli import successivi la
+    scartano (altrimenti tornerebbe al prossimo export). Si ripristina da DELETE /escluse/{id}."""
     if not conferma:
         raise HTTPException(status_code=400, detail="Aggiungere ?conferma=true per confermare l'eliminazione")
     riga = db.query(PrenotazioneCancellata).filter(PrenotazioneCancellata.id == riga_id).first()
     if not riga:
         raise HTTPException(status_code=404, detail="Prenotazione non trovata")
+    esclusa = False
+    if riga.numero_prenotazione:
+        gia = db.query(PrenotazioneEsclusa).filter_by(
+            is_test=riga.is_test, hotel_code=riga.hotel_code,
+            numero_prenotazione=riga.numero_prenotazione, tipo_camera=riga.tipo_camera,
+        ).first()
+        if not gia:
+            db.add(PrenotazioneEsclusa(
+                is_test=riga.is_test, hotel_code=riga.hotel_code, numero_prenotazione=riga.numero_prenotazione,
+                tipo_camera=riga.tipo_camera, cliente=riga.cliente, arrivo=riga.arrivo, importo=riga.importo,
+                canale=riga.canale, escluso_da=getattr(utente, "id", None),
+            ))
+        esclusa = True
     db.delete(riga)
+    db.flush()
+    if not riga.is_test:
+        aggiorna_caparre(db)    # l'ospite eliminato non deve più abbinare bonifici
     db.commit()
-    return {"eliminato": riga_id}
+    return {"eliminato": riga_id, "esclusa": esclusa}
+
+
+@router.get("/escluse", dependencies=[Depends(richiedi_admin)])
+def elenco_escluse(is_test: bool = Query(False), db: Session = Depends(get_db)):
+    righe = (db.query(PrenotazioneEsclusa).filter(PrenotazioneEsclusa.is_test == is_test)
+             .order_by(PrenotazioneEsclusa.created_at.desc(), PrenotazioneEsclusa.id.desc()).all())
+    return [{
+        "id": e.id, "hotel_code": e.hotel_code, "numero_prenotazione": e.numero_prenotazione,
+        "tipo_camera": e.tipo_camera, "cliente": e.cliente, "canale": e.canale,
+        "arrivo": e.arrivo.isoformat() if e.arrivo else None, "importo": e.importo,
+        "created_at": e.created_at.date().isoformat() if e.created_at else None,
+    } for e in righe]
+
+
+@router.delete("/escluse/{esclusa_id}", dependencies=[Depends(richiedi_admin)])
+def ripristina_esclusa(esclusa_id: int, conferma: bool = Query(False), db: Session = Depends(get_db)):
+    """Toglie la prenotazione dalle escluse: rientra al prossimo import che la contiene."""
+    if not conferma:
+        raise HTTPException(status_code=400, detail="Aggiungere ?conferma=true per confermare")
+    e = db.query(PrenotazioneEsclusa).filter(PrenotazioneEsclusa.id == esclusa_id).first()
+    if not e:
+        raise HTTPException(status_code=404, detail="Prenotazione esclusa non trovata")
+    db.delete(e)
+    db.commit()
+    return {"ripristinata": esclusa_id}
 
 
 # ---------------------------------------------------------------------------

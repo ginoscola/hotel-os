@@ -1,4 +1,4 @@
-"""Import "Elenco Prenotazioni": con la tariffa assicurata BeSafe Welcome mette nel Trattamento la descrizione
+"""Import "Elenco Prenotazioni" (prenotazioni escluse in fondo): con la tariffa assicurata BeSafe Welcome mette nel Trattamento la descrizione
 dell'assicurazione (oltre 100 caratteri). L'import non deve fallire e il testo resta intero. Dati sintetici."""
 import os
 import sys
@@ -15,7 +15,9 @@ from starlette.testclient import TestClient  # noqa: E402
 from app.auth import richiedi_admin, richiedi_utente_attivo  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models.prenotazioni import PrenotazioneCancellata, PrenotazioneCancellataImport  # noqa: E402
+from app.models.prenotazioni import (  # noqa: E402
+    PrenotazioneCancellata, PrenotazioneCancellataImport, PrenotazioneEsclusa,
+)
 
 from tests._db import TEST_DB_URL  # noqa: E402
 
@@ -38,7 +40,10 @@ def sessione():
 
 def _pulisci(Session):
     db = Session()
-    db.query(PrenotazioneCancellataImport).filter_by(nome_file=NOME_FILE).delete()
+    db.query(PrenotazioneCancellataImport).filter(
+        PrenotazioneCancellataImport.is_test.is_(True), PrenotazioneCancellataImport.nome_file.like("test_besafe_%"),
+    ).delete(synchronize_session=False)
+    db.query(PrenotazioneEsclusa).filter_by(is_test=True, numero_prenotazione="9902").delete()
     db.query(PrenotazioneCancellata).filter_by(is_test=True, codice_ota="TEST-BESAFE").delete()
     db.commit()
     db.close()
@@ -83,3 +88,45 @@ def test_import_con_trattamento_besafe(client, sessione):
     assert salvata.canale_vendita == CANALE_LUNGO
     assert salvata.cancellata is False
     db.close()
+
+
+def _csv_prova(codice: str) -> bytes:
+    intestazione = ("Codice prenotazione;Arrivo;Partenza;Risorsa;Pax;Trattamento;Ospite;Agenzia;Voucher;Mercato;"
+                    "Canale vendita;Data prenotazione;Data cancellazione;Ubicazione;Totale")
+    riga = (f"{codice};10/07/2030;12/07/2030;;2;Bed & Breakfast;Ospite Prova;Agenzia Prova;TEST-BESAFE;Leasure;"
+            "Prova;01/11/2029;20/11/2029;CLUB HOTEL;100,00")
+    return f"{intestazione}\n{riga}\n".encode("utf-8")
+
+
+def _importa(client, nome: str, codice: str) -> dict:
+    r = client.post(
+        "/prenotazioni-cancellate/import",
+        params={"anno": 2030, "tipo": "disdetta", "is_test": True},
+        files={"file": (nome, _csv_prova(codice), "text/csv")},
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_prenotazione_eliminata_resta_esclusa_finche_non_ripristinata(client, sessione):
+    db = sessione()
+    try:
+        assert _importa(client, "test_besafe_esclusa_1.csv", "9902")["n_inserite"] == 1
+        riga = db.query(PrenotazioneCancellata).filter_by(is_test=True, numero_prenotazione="9902").one()
+
+        r = client.delete(f"/prenotazioni-cancellate/{riga.id}", params={"conferma": True})
+        assert r.json()["esclusa"] is True
+
+        esito = _importa(client, "test_besafe_esclusa_2.csv", "9902")
+        assert (esito["n_inserite"], esito["n_escluse"]) == (0, 1)
+
+        escluse = client.get("/prenotazioni-cancellate/escluse", params={"is_test": True}).json()
+        esclusa = next(e for e in escluse if e["numero_prenotazione"] == "9902")
+        assert esclusa["hotel_code"] == "CLB" and esclusa["importo"] == 100.0
+        assert client.delete(f"/prenotazioni-cancellate/escluse/{esclusa['id']}",
+                             params={"conferma": True}).status_code == 200
+
+        esito = _importa(client, "test_besafe_esclusa_3.csv", "9902")
+        assert (esito["n_inserite"], esito["n_escluse"]) == (1, 0)
+    finally:
+        db.close()
