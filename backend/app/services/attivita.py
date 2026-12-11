@@ -175,6 +175,12 @@ CATALOGO = [
              automatica=False, link="/tesoreria?tab=documenti",
              nota="Arriva per PEC dal Comune di Gabicce Mare verso fine ottobre: tariffe definitive, rata unica entro "
                   "il 1° dicembre. Dove va: Cash Flow → Documenti fiscali (o Impegni → avviso TARI), caricando il PDF della PEC."),
+    Attivita("isa", "Rilevazione dati ISA {anno} per lo studio (un modulo per hotel)", "Cash Flow", "annuale", giorno=30,
+             mese=11, automatica=False, link="/tesoreria?tab=isa",
+             nota="Cash Flow → ISA: per ogni hotel controllare i valori calcolati, inserire presenze gratuite, presenze "
+                  "dei bambini con sconto ≥ 50% (sconti del 30% e 40% non contano; 2 bambini per 7 notti = 14 presenze) "
+                  "e le presenze ISTAT (tavola A) per il confronto, assegnare i versamenti della tassa di soggiorno senza "
+                  "hotel, poi «Scarica PDF» e inviarlo allo studio."),
     Attivita("interventi", "Interventi dell'inverno: importi e rate", "Cash Flow", "annuale", giorno=31, mese=10,
              automatica=False, link="/admin?s=tes-interventi"),
     Attivita("stagioni", "Stagioni operative dell'anno dopo", "Admin", "annuale", giorno=30, mese=11,

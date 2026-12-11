@@ -832,3 +832,30 @@ class TesoreriaCartaNome(Base):
     esempio    = Column(String(300), nullable=True)                     # descrizione originale di una spesa
     utente_id  = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class TesoreriaIsaValore(Base):
+    """Rilevazione dati ISA per lo studio (scheda ISA): valore inserito a mano per una voce di un anno e di una
+    struttura. Sulle voci calcolate (presenze, giorni, tassa, vendite…) è una correzione che sostituisce il calcolo;
+    sulle voci solo manuali (presenze gratuite, bambini, presenze ISTAT) è il dato. Riga assente = calcolo."""
+    __tablename__ = "tesoreria_isa_valori"
+
+    id             = Column(Integer, primary_key=True, autoincrement=True)
+    anno           = Column(Integer, nullable=False)
+    struttura_code = Column(String(3), nullable=False)                 # DPH | CLB | INT
+    voce           = Column(String(40), nullable=False)                # VOCI di services/tesoreria_isa.py
+    valore         = Column(Numeric(14, 2), nullable=False)
+    updated_at     = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (UniqueConstraint("anno", "struttura_code", "voce", name="uq_tesoreria_isa_valore"),)
+
+
+class TesoreriaIsaVersamento(Base):
+    """Versamento della tassa di soggiorno assegnato a mano a una struttura per l'ISA (la banca non sempre scrive
+    l'hotel nella causale). `struttura_code` NULL = versamento di un'altra stagione, escluso dal conteggio."""
+    __tablename__ = "tesoreria_isa_versamenti"
+
+    id             = Column(Integer, primary_key=True, autoincrement=True)
+    movimento_id   = Column(Integer, ForeignKey("tesoreria_movimenti.id", ondelete="CASCADE"), nullable=False, unique=True)
+    struttura_code = Column(String(3), nullable=True)
+    updated_at     = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

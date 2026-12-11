@@ -28,6 +28,7 @@ questo file, da consultare solo per requisiti non ancora sviluppati.
 | 5 | Fatture XML passive (ZIP AdE), debiti da registrare, stima IVA | ✅ v4.24 |
 | — | Documenti fiscali PDF (v4.41–4.42), estratti conto fornitori + contanti (v4.43–4.45), assegni (v4.49) | ✅ |
 | — | PDF delle fatture estere allegati alle autofatture TD16–19 (v4.57.0–4.57.1) | ✅ |
+| — | Scheda ISA: rilevazione dati per lo studio, un PDF per hotel (v4.60.0) | ✅ |
 | — | Estratti conto carte (Amex, BCC, TASCA): passo 1 lettura+import ✅ v4.46.0 · passo 2 attribuzione ai fornitori ✅ v4.47.0 · passo 3 schermate ✅ v4.48.0 | ✅ |
 
 **Carte — stato (05/12/2026)**: completato (v4.46–4.48). I 24 PDF 2026 sono importati (manca l'Amex del 06/01/2026;
@@ -51,10 +52,10 @@ Sklum, Metro.de…).
   `regole_attive()`, `categoria_automatica()`, `ricalcola_categorie()`, `aggiorna_caparre()`, `indice_welcome()`,
   `cella_importo()`/`cella_data()` per gli export). Sotto-router: `_import`, `_movimenti`, `_config`, `_report`, `_kpi`,
   `_scadenzario`, `_scadenzario_report`, `_abbinamenti`, `_impegni`, `_impegni_abbina`, `_piani`, `_previsione`,
-  `_caparre`, `_fatture`, `_fatture_pdf`, `_fatture_stato`, `_iva`, `_documenti`, `_fornitori`, `_contanti`, `_carte`, `_carte_fornitori`.
+  `_caparre`, `_fatture`, `_fatture_pdf`, `_fatture_stato`, `_iva`, `_documenti`, `_fornitori`, `_contanti`, `_carte`, `_carte_fornitori`, `_isa`.
 - Servizi puri `services/tesoreria_*.py`: `parser` (CBI), `classificatore`, `saldi`, `report`, `passcom_parser`,
   `scadenzario`, `abbinamento`, `calendario`, `tari_parser`, `piani`, `previsione`, `caparre`, `fatture_parser`,
-  `fatture`, `fatture_vista`, `fatture_pdf`, `iva`, `spese_straordinarie`, `documenti_parser`, `estratto`, `carte_parser`, `carte_attribuzione`.
+  `fatture`, `fatture_vista`, `fatture_pdf`, `iva`, `spese_straordinarie`, `documenti_parser`, `estratto`, `carte_parser`, `carte_attribuzione`, `isa`.
 - Frontend `pages/Tesoreria.jsx` (tab in `localStorage('tesoreria_tab')`, `?tab=`), `pages/tesoreria/Tab*.jsx`
   (Posizione, Consuntivo, Movimenti, Scadenzario, Fornitori, Fatture, Previsione, Impegni, Caparre, KPI, Import,
   DocumentiFiscali), `helpers.jsx` (`permessiTesoreria()`, `Importo`, `BadgeCategoria`, `SelectCategoria`,
@@ -270,6 +271,29 @@ Sklum, Metro.de…).
     da zero ogni anno con scalino a fine anno (calcolo nel frontend `datiGrafico()`).
 - Prova senza scrivere `POST /previsione/prova` (sposta rate Du Parc, accende/spegne spese). Salvataggio `POST
   /previsione/salva` e **automatico** al primo estratto del mese che arriva a fine mese prima (−4 gg); avviso dal giorno 8.
+
+## Scheda ISA (`?tab=isa`, v4.60.0)
+Rilevazione dati che lo studio chiede a fine stagione per gli ISA (ex studi di settore, alberghi), dal modulo
+«Rilevazione-dati-anno … -ISA.docx». **Un modulo per hotel (DPH, CLB, INT), solo albergo**: Mare Mosso e Buona Onda fuori.
+- Valori calcolati (mai salvati): camere = `hotel_seasons.total_rooms`; posti letto = Σ `rooms.posti_letto` attive
+  (confermati dall'utente come dati di licenza); presenze = Σ pax Revenue (`_carica_righe()`) nella stagione; giorni di
+  apertura = apertura → chiusura **compresa**; giorni senza presenze = pax 0 (giorni senza riga Revenue → avviso, non
+  contati); tassa di soggiorno = versamenti in banca categoria `tassa_soggiorno` **per competenza della stagione**
+  (finestra 1/4 → 31/3 dell'anno dopo), struttura dalla causale (`struttura_da_causale()`: du parc / club /
+  international) o scelta a mano (`tesoreria_isa_versamenti`, NULL = altra stagione); tassa incassata da
+  `report_fatturati()` solo come confronto.
+- Vendite in **percentuale** (il modulo vuole % oppure importo), somma 100 con i resti maggiori: prenotazioni Welcome
+  non cancellate con arrivo nell'anno (`_applica_filtri()`), importo − «Totale tassa soggiorno» di `dati_grezzi`, per
+  `canale_vendita`. Gruppi (decisi l'11/12/2026): **diretta** = Mr Preno, Booking Engine, Walk-In, Convenzionato;
+  **intermediata** = Booking.com, Italcamel, Riprotezione altro hotel; vuoto per pieno e allotment nessuno. Mappa in
+  `app_config['tesoreria_isa_canali']` (chiave `chiave_canale()`, modificabile dalla scheda), canale nuovo = da
+  classificare, fuori dalle percentuali con avviso.
+- Solo a mano: presenze gratuite, presenze bambini con sconto ≥ 50% (indicazioni dello studio: 30% e 40% non contano;
+  2 bambini × 7 notti = 14 presenze), presenze ISTAT tavola A (solo confronto, avviso oltre ±1%: lo studio vuole l'ISTAT).
+- Valore a mano su voce calcolata = correzione (viola), tabella `tesoreria_isa_valori` (UNIQUE anno+struttura+voce).
+- Anagrafica del dichiarante: Admin → Cash Flow → Dati ISA (`app_config['tesoreria_isa_anagrafica']`, fuori da git).
+- `GET /tesoreria/isa?anno=&struttura=`, `PUT /isa/valore`, `PUT /isa/versamenti/{movimento_id}`, `PUT /isa/canali`,
+  `GET|PUT /isa/anagrafica`, `GET /isa/pdf` (reportlab, stessa impostazione del .docx). Attività annuale `isa` (30/11).
 
 ## Documenti fiscali PDF (`?tab=documenti`)
 - Caricati da HotelOS, letti nel backend con pdfplumber (**nessuna API esterna**: dati fiscali non escono dal server).

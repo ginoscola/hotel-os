@@ -1,7 +1,7 @@
 // Admin → Tesoreria: conti (fido e scadenza), categorie (colore, operative o no), regole di
 // classificazione (con prova e ricalcolo), soglie degli avvisi di freschezza, piano affitti, spese straordinarie, advertising e fornitori
 // pagati con carta, nomi in carta imparati (spese degli estratti delle carte → fornitore), ricorrenti, mutuo, dati fiscali,
-// parametri della previsione.
+// parametri della previsione, dati del dichiarante per il modulo ISA.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import api from '../../api/client.js'
 import { formatEuro, formatData, mostraErrore } from '../../utils/format.js'
@@ -1702,5 +1702,53 @@ export function AdminTesoreriaFiscale() {
       <MappaImporti titolo="Altri crediti F24 (1701, 1704, 1631, 1627)" nota="Per mese di versamento, dalle quietanze." etichetta="AAAA-MM" valori={p.altri_crediti_f24} onChange={v => aggiorna({ altri_crediti_f24: v })} />
       <MappaImporti titolo="F24 dipendenti storici" nota="Per mese di paga, dalle quietanze: si usano dove mancano i cedolini." etichetta="AAAA-MM" valori={p.f24_storico} onChange={v => aggiorna({ f24_storico: v })} />
     </div>
+  )
+}
+
+// ── Dati ISA (dichiarante del modulo per lo studio) ────────────────────────────
+
+const CAMPI_ISA = [
+  { key: 'dichiarante', label: 'Dichiarante (legale rappresentante)', w: 320 },
+  { key: 'cf_dichiarante', label: 'Codice fiscale del dichiarante', w: 220 },
+  { key: 'societa', label: 'Società', w: 320 },
+  { key: 'cf_societa', label: 'Codice fiscale della società', w: 220 },
+  { key: 'comune', label: 'Sede: comune', w: 220 },
+  { key: 'provincia', label: 'Provincia', w: 70 },
+  { key: 'via', label: 'Via', w: 320 },
+  { key: 'civico', label: 'N.', w: 80 },
+]
+
+export function AdminTesoreriaIsa() {
+  const [dati, setDati] = useState(null)
+  const [bozza, setBozza] = useState({})
+  const avvisi = useAvvisi()
+
+  useEffect(() => {
+    api.get('/tesoreria/isa/anagrafica').then(r => setDati(r.data)).catch(e => avvisi.errore(mostraErrore(e)))
+  }, [avvisi])
+
+  async function salva() {
+    try {
+      setDati((await api.put('/tesoreria/isa/anagrafica', { ...dati, ...bozza })).data)
+      setBozza({}); avvisi.successo('Dati ISA salvati')
+    } catch (e) { avvisi.errore(mostraErrore(e)) }
+  }
+
+  if (!dati) return <Loading />
+  return (
+    <Card title="Dati ISA: dichiarante e società">
+      <p className="ui-text-muted" style={{ marginBottom: 12 }}>
+        Stampati in testa al modulo ISA di ogni hotel (Cash Flow → ISA → Scarica PDF). Restano solo nel database.
+      </p>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', maxWidth: 760 }}>
+        {CAMPI_ISA.map(c => (
+          <Field key={c.key} label={c.label}>
+            <Input value={bozza[c.key] ?? dati[c.key]} modificato={c.key in bozza} style={{ width: c.w }}
+              onChange={e => setBozza({ ...bozza, [c.key]: e.target.value })} />
+          </Field>
+        ))}
+      </div>
+      <div style={{ marginTop: 12 }}><Button onClick={salva} disabled={!Object.keys(bozza).length}>Salva</Button></div>
+    </Card>
   )
 }

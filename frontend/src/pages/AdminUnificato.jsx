@@ -13,7 +13,7 @@ import AdminAttivita from './admin/AdminAttivita.jsx'
 import AdminHotelCamere from './admin/AdminHotelCamere.jsx'
 import AdminChiaviApi from './admin/AdminChiaviApi.jsx'
 import {
-  AdminTesoreriaAdvertising, AdminTesoreriaAffitti, AdminTesoreriaCategorie, AdminTesoreriaCompensi, AdminTesoreriaConti, AdminTesoreriaFiscale, AdminTesoreriaInterventi, AdminTesoreriaMutuo, AdminTesoreriaNomiCarta,
+  AdminTesoreriaAdvertising, AdminTesoreriaAffitti, AdminTesoreriaCategorie, AdminTesoreriaCompensi, AdminTesoreriaConti, AdminTesoreriaFiscale, AdminTesoreriaInterventi, AdminTesoreriaIsa, AdminTesoreriaMutuo, AdminTesoreriaNomiCarta,
   AdminTesoreriaPrevisione, AdminTesoreriaRegole, AdminTesoreriaRicorrenti, AdminTesoreriaSoglie,
 } from './admin/AdminTesoreria.jsx'
 import api from '../api/client.js'
@@ -106,6 +106,7 @@ const SEZIONI = [
       { id: 'tes-ricorrenti', label: 'Ricorrenti' },
       { id: 'tes-mutuo',     label: 'Mutuo' },
       { id: 'tes-fiscale',   label: 'Dati fiscali' },
+      { id: 'tes-isa',       label: 'Dati ISA' },
       { id: 'tes-previsione', label: 'Parametri previsione' },
     ],
   },
@@ -252,6 +253,7 @@ function Contenuto({ sezione }) {
   if (sezione === 'tes-ricorrenti')       return <AdminTesoreriaRicorrenti />
   if (sezione === 'tes-mutuo')            return <AdminTesoreriaMutuo />
   if (sezione === 'tes-fiscale')          return <AdminTesoreriaFiscale />
+  if (sezione === 'tes-isa')              return <AdminTesoreriaIsa />
   if (sezione === 'sistema-debug')        return <SistemaDebug />
   if (sezione === 'backup')               return <AdminBackup />
   if (sezione === 'ui-kit')               return <AdminUiKit />
