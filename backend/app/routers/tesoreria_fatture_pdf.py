@@ -4,6 +4,7 @@
   (`services/tesoreria_fatture_pdf.abbina()`), già presente (stessa impronta sha256) o resta da abbinare: questi restano
   in area temporanea 24 h con un token (`_anteprima/pdf_{token}`), per sceglierli a mano. File che non sono PDF ignorati.
 - GET /fatture/pdf-esteri/autofatture: autofatture estere per la scelta a mano (con o senza PDF già allegato).
+- GET /fatture/pdf-esteri/storico: PDF caricati, dal più recente, con l'autofattura a cui sono allegati (v4.61.0).
 - POST /fatture/pdf-esteri/assegna {token, chiave, fattura_id}: abbinamento a mano di un PDF rimasto in sospeso.
 - POST /fatture/{id}/pdf-estero: PDF allegato direttamente a un'autofattura (dalla scheda della fattura).
 - GET /fatture/pdf-esteri/{id}/file (nel browser), DELETE /fatture/pdf-esteri/{id}?conferma=true.
@@ -23,6 +24,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.models.revenue import User
 from app.models.tesoreria import TesoreriaFattura, TesoreriaFatturaPdf
 from app.routers.tesoreria_import import _pulisci_anteprime_scadute
 from app.routers.tesoreria_shared import euro, nome_sicuro, puo_importare, puo_vedere, storage_dir
@@ -123,6 +125,17 @@ async def carica_pdf_esteri(files: List[UploadFile] = File(...), db: Session = D
 def autofatture_estere(db: Session = Depends(get_db), _=Depends(puo_vedere)):
     con_pdf = {fid for (fid,) in db.query(TesoreriaFatturaPdf.fattura_id).distinct()}
     return [{**_fattura_json(f), "ha_pdf": f.id in con_pdf} for f in _autofatture(db)]
+
+
+@router.get("/fatture/pdf-esteri/storico")
+def storico_pdf_esteri(db: Session = Depends(get_db), _=Depends(puo_vedere)):
+    q = (db.query(TesoreriaFatturaPdf, TesoreriaFattura, User.username)
+         .join(TesoreriaFattura, TesoreriaFattura.id == TesoreriaFatturaPdf.fattura_id)
+         .outerjoin(User, User.id == TesoreriaFatturaPdf.utente_id)
+         .order_by(TesoreriaFatturaPdf.created_at.desc(), TesoreriaFatturaPdf.id.desc()))
+    return [{"id": p.id, "nome": p.nome_file, "abbinamento": p.abbinamento, "utente": utente,
+             "created_at": p.created_at.isoformat() if p.created_at else None, **_fattura_json(f)}
+            for p, f, utente in q]
 
 
 @router.post("/fatture/pdf-esteri/assegna")

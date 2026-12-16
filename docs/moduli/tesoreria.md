@@ -206,6 +206,9 @@ Sklum, Metro.de…).
   l'imponibile, se no a mano. Mai solo per importo (OpenAI in dollari). Un'autofattura che ha già un PDF non è
   candidata in automatico. I non abbinati restano 24 h in `_anteprima/pdf_{token}` per la scelta a mano. In
   «Vedi fattura» il PDF estero è la vista predefinita. Eliminare l'import ZIP AdE cancella anche i PDF collegati (righe).
+  Sotto il caricamento (v4.61.0): **storico dei PDF caricati** (`GET /fatture/pdf-esteri/storico`, ultimi 5 + «Mostra
+  tutti», «Vedi» apre l'autofattura) e **autofatture ancora senza PDF** (da `/autofatture`, `ha_pdf` falso, filtro per
+  fornitore): servono a scegliere quali file prendere dalla cartella del commercialista.
   Attività mensile `pdf_esteri` il 15. Primo carico 2026 (08/12/2026): 121 abbinati + 12 dopo la v4.57.1; i nomi dei
   file su Drive a volte hanno anno o giorno/mese sbagliati (Booking scrive 2026-03-07 per il 3 luglio): non usarli.
 

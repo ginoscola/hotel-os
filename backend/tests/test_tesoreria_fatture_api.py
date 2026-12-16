@@ -1030,6 +1030,11 @@ def test_pdf_esteri_abbinati_alle_autofatture(client):
     # abbinamento a mano del PDF rimasto in sospeso, poi eliminazione
     lista = client.get("/tesoreria/fatture/pdf-esteri/autofatture").json()
     assert {x["numero"]: x["ha_pdf"] for x in lista} == {"10/1": True, "10/2": True, "10/3": True, "10/4": True}
+    storico = client.get("/tesoreria/fatture/pdf-esteri/storico").json()
+    assert sorted((x["nome"], x["numero"], x["abbinamento"]) for x in storico) == [
+        ("meta.pdf", "10/3", "automatico"), ("openai.pdf", "10/4", "automatico"),
+        ("p1.pdf", "10/1", "automatico"), ("p2.pdf", "10/2", "automatico")]
+    assert storico[0]["fattura_id"] and storico[0]["fornitore"] and storico[0]["created_at"]
     k = client.post("/tesoreria/fatture/pdf-esteri/assegna",
                     json={"token": r["token"], "chiave": r["da_abbinare"][0]["chiave"], "fattura_id": ids["10/2"]})
     assert k.status_code == 200, k.text
