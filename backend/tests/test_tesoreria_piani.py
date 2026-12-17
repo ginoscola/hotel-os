@@ -195,6 +195,17 @@ def test_percentuali_che_arrivano_al_100_prima_dell_ultima_rifiutate(client):
     assert _rata(client, c["id"], f"{FUTURO}-01-15", "101", anno=FUTURO + 1).status_code == 400
 
 
+def test_percentuale_oltre_100_rifiutata_anche_come_ultima_rata(client):
+    # Un importo in euro scritto al posto della % superava la colonna Numeric(9, 6): errore 500
+    c = _contratto(client)
+    assert _rata(client, c["id"], f"{FUTURO}-01-31", "15").status_code == 200
+    assert _rata(client, c["id"], f"{FUTURO}-06-30", "50").status_code == 200
+    r = _rata(client, c["id"], f"{FUTURO}-09-30", "15000")
+    assert r.status_code == 400 and "massimo 100" in r.json()["detail"]
+    rata_id = _rata(client, c["id"], f"{FUTURO}-09-30", "10").json()["rate"][2]["id"]
+    assert client.put(f"/tesoreria/piani/affitti/rate/{rata_id}", json={"percentuale": "15000"}).status_code == 400
+
+
 def test_abbinamento_con_vecchia_ragione_sociale_e_blocco_rata_pagata(client, test_engine):
     c = _contratto(client)
     giorno = date.today() + timedelta(days=3)

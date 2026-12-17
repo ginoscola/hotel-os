@@ -365,6 +365,12 @@ def _verifica_percentuali(db, c, anno, data_rata, percentuale, escludi=None):
     """Controlla il piano dell'anno come sarà dopo la modifica, con l'ultima rata automatica."""
     if percentuale <= 0:
         raise HTTPException(400, "La percentuale deve essere maggiore di zero")
+    if percentuale > CENTO:
+        # Anche se è l'ultima rata (automatica) il valore viene salvato: oltre 100 sarebbe un importo in euro
+        def intero(v):
+            return f"{euro(v):,.0f}".replace(",", ".")
+        raise HTTPException(400, f"La % è del canone (massimo 100), non l'importo: per {intero(c.canone_annuo * Decimal(15) / CENTO)} € "
+                                 f"su {intero(c.canone_annuo)} € scrivere 15")
     altre = [r for r in db.query(TesoreriaRataAffitto).filter(TesoreriaRataAffitto.contratto_id == c.id,
                                                               TesoreriaRataAffitto.anno_competenza == anno)
              if r.id != escludi]
