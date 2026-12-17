@@ -195,6 +195,29 @@ def test_percentuali_che_arrivano_al_100_prima_dell_ultima_rifiutate(client):
     assert _rata(client, c["id"], f"{FUTURO}-01-15", "101", anno=FUTURO + 1).status_code == 400
 
 
+def test_ultima_rata_scritta_a_mano_resta_fissa_e_torna_automatica(client):
+    c = _contratto(client)
+    _rata(client, c["id"], f"{FUTURO}-03-10", "15")
+    r = _rata(client, c["id"], f"{FUTURO}-06-10", "15").json()
+    assert [x["percentuale"] for x in r["rate"]] == [15, 85] and r["rate"][1]["automatica"] is True
+    ultima = r["rate"][1]["id"]
+    # Scritta a mano: resta 15% e il resto è da pianificare (fuori previsione)
+    r = client.put(f"/tesoreria/piani/affitti/rate/{ultima}", json={"percentuale": "15"}).json()
+    assert [x["percentuale"] for x in r["rate"]] == [15, 15]
+    assert r["rate"][1]["automatica"] is False and r["rate"][1]["fissa_ultima"] is True
+    assert r["anni"][0]["da_pianificare"] == pytest.approx(158600 * 0.7, abs=0.01)
+    assert _impegni(client)[f"affitto:DPH:{ultima}"]["importo"] == pytest.approx(23790, abs=0.01)
+    # Una rata dopo diventa l'ultima automatica; quella fissa resta al 15%
+    r = _rata(client, c["id"], f"{FUTURO}-09-10", "5").json()
+    assert [x["percentuale"] for x in r["rate"]] == [15, 15, 70] and r["rate"][1]["fissa_ultima"] is False
+    client.delete(f"/tesoreria/piani/affitti/rate/{r['rate'][2]['id']}")
+    # «Automatica» la fa tornare a chiudere il 100%
+    r = client.put(f"/tesoreria/piani/affitti/rate/{ultima}", json={"automatica": True}).json()
+    assert [x["percentuale"] for x in r["rate"]] == [15, 85] and r["rate"][1]["automatica"] is True
+    # Anche fissa, la somma non può superare il 100%
+    assert client.put(f"/tesoreria/piani/affitti/rate/{ultima}", json={"percentuale": "90"}).status_code == 400
+
+
 def test_percentuale_oltre_100_rifiutata_anche_come_ultima_rata(client):
     # Un importo in euro scritto al posto della % superava la colonna Numeric(9, 6): errore 500
     c = _contratto(client)

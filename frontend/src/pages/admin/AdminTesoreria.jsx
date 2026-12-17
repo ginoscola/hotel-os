@@ -388,6 +388,13 @@ function ContrattoAffitto({ contratto, onAggiorna }) {
     } catch (e) { avvisi.errore(mostraErrore(e)) }
   }
 
+  async function rendiAutomatica(r) {
+    try {
+      onAggiorna((await api.put(`/tesoreria/piani/affitti/rate/${r.id}`, { automatica: true })).data)
+      scarta(r.id)
+    } catch (e) { avvisi.errore(mostraErrore(e)) }
+  }
+
   async function aggiungi() {
     try {
       onAggiorna((await api.post(`/tesoreria/piani/affitti/${contratto.id}/rate`, { ...nuova, percentuale: String(nuova.percentuale) })).data)
@@ -434,9 +441,13 @@ function ContrattoAffitto({ contratto, onAggiorna }) {
                   <Td>{r.anno_competenza}</Td>
                   <Td><Input type="date" value={v.data_prevista} disabled={pagata} onChange={e => modifica(r.id, { data_prevista: e.target.value })} /></Td>
                   <Td num>
-                    <Input value={r.automatica ? r.percentuale : v.percentuale} inputMode="decimal" disabled={pagata || r.automatica} title={r.automatica ? 'Automatica: chiude il 100% del canone' : undefined}
+                    <Input value={v.percentuale} inputMode="decimal" disabled={pagata}
+                      title={r.automatica ? 'Automatica: chiude il 100% del canone. Scrivendo una % resta quella e il resto è da pianificare' : undefined}
                       style={{ width: 100 }} onChange={e => modifica(r.id, { percentuale: e.target.value })} />
                     {r.automatica && <div className="ui-text-muted">automatica</div>}
+                    {r.fissa_ultima && !bozze[r.id] && (
+                      <div><Button size="sm" variant="ghost" onClick={() => rendiAutomatica(r)} title="Chiude il 100% del canone">Rendi automatica</Button></div>
+                    )}
                   </Td>
                   <Td num>{formatEuro(r.importo)}</Td>
                   <Td><Badge tono={pagata ? 'ok' : 'neutral'}>{ETICHETTE_STATO_RATA[r.stato] || r.stato}{r.abbinamento === 'proposto' ? ' · da confermare' : ''}</Badge></Td>
@@ -487,8 +498,9 @@ export function AdminTesoreriaAffitti() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <p className="ui-text-muted">
         Ogni rata ha una data e una percentuale del canone dell'anno: modificandole cambia subito la previsione.
-        Con almeno due rate nello stesso anno, l'ultima in ordine di data è automatica e chiude il 100%. Con una rata sola
-        la differenza è «da pianificare» e non entra in previsione. Una rata pagata in banca non si modifica più.
+        Con almeno due rate nello stesso anno, l'ultima in ordine di data è automatica e chiude il 100%; se le scrivi una
+        percentuale resta quella («Rendi automatica» la riporta a chiudere il 100%). Con una rata sola, o con l'ultima
+        scritta a mano, la differenza è «da pianificare» e non entra in previsione. Una rata pagata in banca non si modifica più.
       </p>
       {contratti.length === 0 && <StatoVuoto>Nessun contratto</StatoVuoto>}
       {contratti.map(c => (

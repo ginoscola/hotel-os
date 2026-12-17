@@ -234,7 +234,9 @@ Sklum, Metro.de…).
   - Fisse: libri sociali 7085 (16/3), diritto camerale 3850 (luglio), INAIL 4 rate, registro contratto ERICE 1550 (gennaio).
     1040 a mano; 1075/4731 e F23/ravvedimenti fuori.
 - **Affitti** (Admin `tes-affitti`): ogni rata = data + % del canone dell'anno di competenza; sotto il 100% la
-  differenza è "da pianificare" (fuori previsione); con ≥ 2 rate l'ultima chiude il 100%; % oltre 100 rifiutata
+  differenza è "da pianificare" (fuori previsione); con ≥ 2 rate l'ultima chiude il 100%, salvo `percentuale_fissa`
+  (% scritta a mano dopo l'inserimento: resta quella, il resto è da pianificare; `PUT {automatica: true}` = pulsante
+  "Rendi automatica"; la somma non supera mai il 100%); % oltre 100 rifiutata
   con messaggio (anche sull'ultima rata, che salva comunque il valore: un importo in euro superava `Numeric(9, 6)` → 500). Abbinamento su `nomi_banca`.
   Canoni IVA inclusa: Du Parc 158.600 (parte correlata, nessun contratto vincolante: date decise dall'utente in base
   alla liquidità, fattura a fine anno, rate da dicembre a luglio; ex S.A.S. ora S.N.C.), Club Hotel 176.900 (ERICE SNC,

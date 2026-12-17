@@ -367,6 +367,8 @@ class TesoreriaRataAffitto(Base):
     anno_competenza = Column(Integer, nullable=False)
     data_prevista   = Column(Date, nullable=False)
     percentuale     = Column(Numeric(9, 6), nullable=False)
+    # Percentuale scritta a mano dopo l'inserimento: da ultima rata non chiude il 100% (il resto è da pianificare)
+    percentuale_fissa = Column(Boolean, nullable=False, default=False, server_default="false")
     nota            = Column(String(255), nullable=True)
 
 
