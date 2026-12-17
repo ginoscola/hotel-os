@@ -369,6 +369,8 @@ class TesoreriaRataAffitto(Base):
     percentuale     = Column(Numeric(9, 6), nullable=False)
     # Percentuale scritta a mano dopo l'inserimento: da ultima rata non chiude il 100% (il resto è da pianificare)
     percentuale_fissa = Column(Boolean, nullable=False, default=False, server_default="false")
+    # Importo fisso in euro: se valorizzato la percentuale è derivata dal canone (non cambia l'importo se cambia il canone)
+    importo         = Column(Numeric(14, 2), nullable=True)
     nota            = Column(String(255), nullable=True)
 
 

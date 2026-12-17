@@ -5,6 +5,7 @@ sull'impegno (importo confermato, data spostata) e gli impegni pagati non vengon
 Il blocco C userà gli impegni per togliere dalla stima storica ciò che è già coperto.
 """
 
+import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Optional
@@ -56,6 +57,27 @@ def _decimale(valore, nome: str) -> Decimal:
         raise HTTPException(400, f"{nome} non valido: {valore!r}")
 
 
+def _numero_digitato(valore, nome: str, euro_: bool) -> Decimal:
+    """Valore scritto in Admin: accetta '%' e '€'. Negli euro il punto è il separatore delle migliaia ('15.000' = 15000)
+    salvo un decimale col punto ('15000.50'); nelle percentuali '12.5' = 12,5."""
+    testo = str(valore).replace("€", "").replace("%", "").replace(" ", "").strip()
+    if euro_ and ("," in testo or re.fullmatch(r"\d{1,3}(\.\d{3})+", testo)):
+        testo = testo.replace(".", "")
+    return _decimale(testo, nome)
+
+
+def _pct_euro(c, importo: Decimal) -> Decimal:
+    """Percentuale salvata accanto a un importo in euro (informativa: si ricalcola dal canone)."""
+    return (importo * CENTO / c.canone_annuo).quantize(Decimal("0.000001")) if c.canone_annuo else Decimal(0)
+
+
+def _pct_rata(r, canone: Decimal) -> Decimal:
+    """Percentuale del canone: per una rata in euro derivata dall'importo."""
+    if r.importo is not None and canone:
+        return r.importo * CENTO / canone
+    return r.percentuale
+
+
 # ── Generazione degli impegni ───────────────────────────────────────────────────
 
 def _previsti_affitti(db: Session) -> list:
@@ -69,7 +91,8 @@ def _previsti_affitti(db: Session) -> list:
             for r, p, importo in zip(dell_anno, percentuali, importi_rate(c.canone_annuo, percentuali)):
                 out.append(dict(codice=f"affitto:{c.codice}:{r.id}", tipo="affitto", competenza=str(anno),
                                 descrizione=f"Affitto {c.codice} canone {anno}", data=r.data_prevista, importo=importo,
-                                base=f"{p.normalize():f}% del canone", stato="confermato"))
+                                base=("importo fisso" if r.importo is not None else f"{p.normalize():f}% del canone"),
+                                stato="confermato"))
     return out
 
 
@@ -79,7 +102,7 @@ def _percentuali_anno(db: Session, c, dell_anno: list) -> list:
     ultima = dell_anno[-1]
     bloccata = bool(ultima.percentuale_fissa) or (
         ultima.id is not None and (i := _impegno_rata(db, c, ultima.id)) is not None and i.stato == "pagato")
-    return percentuali_effettive([r.percentuale for r in dell_anno], bloccata)
+    return percentuali_effettive([_pct_rata(r, c.canone_annuo) for r in dell_anno], bloccata)
 
 
 def _previsti_mutuo(db: Session, orizzonte: date) -> list:
@@ -363,11 +386,16 @@ def _impegno_rata(db, contratto, rata_id) -> Optional[TesoreriaImpegno]:
     return db.query(TesoreriaImpegno).filter(TesoreriaImpegno.codice == f"affitto:{contratto.codice}:{rata_id}").first()
 
 
-def _verifica_percentuali(db, c, anno, data_rata, percentuale, escludi=None, fissa=False):
-    """Controlla il piano dell'anno come sarà dopo la modifica, con l'ultima rata automatica."""
-    if percentuale <= 0:
+def _verifica_percentuali(db, c, anno, data_rata, percentuale, escludi=None, fissa=False, importo=None):
+    """Controlla il piano dell'anno come sarà dopo la modifica, con l'ultima rata automatica. Con `importo` la rata è in euro."""
+    if importo is not None:
+        if importo <= 0:
+            raise HTTPException(400, "L'importo deve essere maggiore di zero")
+        if importo > c.canone_annuo:
+            raise HTTPException(400, f"L'importo supera il canone annuo ({euro(c.canone_annuo):,.2f} €)".replace(",", "X").replace(".", ",").replace("X", "."))
+    elif percentuale <= 0:
         raise HTTPException(400, "La percentuale deve essere maggiore di zero")
-    if percentuale > CENTO:
+    elif percentuale > CENTO:
         # Anche se è l'ultima rata (automatica) il valore viene salvato: oltre 100 sarebbe un importo in euro
         def intero(v):
             return f"{euro(v):,.0f}".replace(",", ".")
@@ -376,11 +404,22 @@ def _verifica_percentuali(db, c, anno, data_rata, percentuale, escludi=None, fis
     altre = [r for r in db.query(TesoreriaRataAffitto).filter(TesoreriaRataAffitto.contratto_id == c.id,
                                                               TesoreriaRataAffitto.anno_competenza == anno)
              if r.id != escludi]
-    prova = TesoreriaRataAffitto(id=escludi, data_prevista=data_rata, percentuale=percentuale, percentuale_fissa=fissa)
+    prova = TesoreriaRataAffitto(id=escludi, data_prevista=data_rata, percentuale=percentuale, percentuale_fissa=fissa, importo=importo)
     piano = sorted([*altre, prova], key=lambda r: (r.data_prevista, r.id if r.id is not None else float("inf")))
     effettive = _percentuali_anno(db, c, piano)
     if min(effettive) <= 0 or sum(effettive) > CENTO + TOLLERANZA_PERCENTUALE:
         raise HTTPException(400, f"Le rate del canone {anno} superano il 100%: ridurne una, oppure eliminare l'ultima e reinserirla")
+
+
+def _verifica_canone(db, c) -> None:
+    """Le rate in euro non pagate non possono superare il canone (l'ultima automatica resterebbe negativa)."""
+    with db.no_autoflush:
+        rate = db.query(TesoreriaRataAffitto).filter(TesoreriaRataAffitto.contratto_id == c.id) \
+            .order_by(TesoreriaRataAffitto.anno_competenza, TesoreriaRataAffitto.data_prevista, TesoreriaRataAffitto.id).all()
+        for anno in sorted({r.anno_competenza for r in rate}):
+            effettive = _percentuali_anno(db, c, [r for r in rate if r.anno_competenza == anno])
+            if min(effettive) <= 0 or sum(effettive) > CENTO + TOLLERANZA_PERCENTUALE:
+                raise HTTPException(400, f"Con questo canone le rate in euro del canone {anno} superano il totale: ridurle prima")
 
 
 def _contratto_json(db, c: TesoreriaContrattoAffitto) -> dict:
@@ -401,6 +440,7 @@ def _contratto_json(db, c: TesoreriaContrattoAffitto) -> dict:
             righe.append({"id": r.id, "anno_competenza": anno, "data_prevista": (i.data_scadenza if i else r.data_prevista).isoformat(),
                           "percentuale": float(p), "automatica": ultima and not r.percentuale_fissa,
                           "fissa_ultima": ultima and bool(r.percentuale_fissa),
+                          "in_euro": r.importo is not None,
                           "importo": euro(effettivo), "nota": r.nota, "stato": i.stato if i else "stimato",
                           "abbinamento": i.abbinamento if i else None})
         pianificato = sum(percentuali, Decimal(0))
@@ -424,6 +464,7 @@ class RataIn(BaseModel):
     anno_competenza: Optional[int] = None
     data_prevista: Optional[date] = None
     percentuale: Optional[str] = None
+    importo: Optional[str] = None       # in alternativa alla percentuale: importo fisso in euro
     nota: Optional[str] = None
     automatica: Optional[bool] = None   # True: la percentuale torna automatica (da ultima rata chiude il 100%)
 
@@ -455,7 +496,8 @@ def modifica_contratto(contratto_id: int, corpo: ContrattoIn, db: Session = Depe
     if corpo.nomi_banca is not None:
         c.nomi_banca = corpo.nomi_banca
     if corpo.canone_annuo is not None:
-        c.canone_annuo = _decimale(corpo.canone_annuo, "Canone")
+        c.canone_annuo = _numero_digitato(corpo.canone_annuo, "Canone", euro_=True)
+        _verifica_canone(db, c)
     if corpo.note is not None:
         c.note = corpo.note or None
     if corpo.attivo is not None:
@@ -468,12 +510,21 @@ def modifica_contratto(contratto_id: int, corpo: ContrattoIn, db: Session = Depe
 @router.post("/piani/affitti/{contratto_id}/rate")
 def crea_rata(contratto_id: int, corpo: RataIn, db: Session = Depends(get_db), _=Depends(puo_modificare)):
     c = _contratto_o_404(db, contratto_id)
-    if corpo.anno_competenza is None or corpo.data_prevista is None or corpo.percentuale is None:
-        raise HTTPException(400, "Anno, data e percentuale sono obbligatori")
-    percentuale = _decimale(corpo.percentuale, "Percentuale")
-    _verifica_percentuali(db, c, corpo.anno_competenza, corpo.data_prevista, percentuale)
+    if corpo.anno_competenza is None or corpo.data_prevista is None:
+        raise HTTPException(400, "Anno e data sono obbligatori")
+    if corpo.automatica:
+        # Rata «a saldo»: chiude il 100% (la percentuale salvata vale solo se non resta l'ultima)
+        percentuale, importo, fissa = Decimal(1), None, False
+    elif corpo.importo is not None:
+        importo = _numero_digitato(corpo.importo, "Importo", euro_=True)
+        percentuale, fissa = _pct_euro(c, importo), True
+    elif corpo.percentuale is not None:
+        percentuale, importo, fissa = _numero_digitato(corpo.percentuale, "Percentuale", euro_=False), None, False
+    else:
+        raise HTTPException(400, "Indicare l'importo in euro, la percentuale o «a saldo»")
+    _verifica_percentuali(db, c, corpo.anno_competenza, corpo.data_prevista, percentuale, fissa=fissa, importo=importo)
     db.add(TesoreriaRataAffitto(contratto_id=c.id, anno_competenza=corpo.anno_competenza, data_prevista=corpo.data_prevista,
-                                percentuale=percentuale, nota=corpo.nota))
+                                percentuale=percentuale, percentuale_fissa=fissa, importo=importo, nota=corpo.nota))
     db.flush()
     _applica(db)
     return _contratto_json(db, c)
@@ -486,14 +537,23 @@ def modifica_rata(rata_id: int, corpo: RataIn, db: Session = Depends(get_db), _=
     i = _impegno_rata(db, c, r.id)
     if i and i.stato == "pagato":
         raise HTTPException(409, "Rata già pagata: annullare prima l'abbinamento con la banca")
-    if corpo.percentuale is not None or corpo.data_prevista is not None or corpo.automatica:
-        percentuale = _decimale(corpo.percentuale, "Percentuale") if corpo.percentuale is not None else r.percentuale
-        # Una % scritta a mano resta quella anche da ultima rata; «automatica» la fa tornare a chiudere il 100%
-        fissa = False if corpo.automatica else (True if corpo.percentuale is not None else r.percentuale_fissa)
+    if corpo.percentuale is not None or corpo.importo is not None or corpo.data_prevista is not None or corpo.automatica:
+        # Un valore scritto a mano (% o euro) resta quello anche da ultima rata; «automatica» la fa tornare a chiudere il 100%
+        if corpo.automatica:
+            percentuale, importo, fissa = r.percentuale, None, False
+        elif corpo.importo is not None:
+            importo = _numero_digitato(corpo.importo, "Importo", euro_=True)
+            percentuale, fissa = _pct_euro(c, importo), True
+        elif corpo.percentuale is not None:
+            percentuale, importo, fissa = _numero_digitato(corpo.percentuale, "Percentuale", euro_=False), None, True
+        else:
+            percentuale, importo, fissa = r.percentuale, r.importo, r.percentuale_fissa
         with db.no_autoflush:
-            _verifica_percentuali(db, c, r.anno_competenza, corpo.data_prevista or r.data_prevista, percentuale, escludi=r.id, fissa=fissa)
+            _verifica_percentuali(db, c, r.anno_competenza, corpo.data_prevista or r.data_prevista, percentuale,
+                                  escludi=r.id, fissa=fissa, importo=importo)
         r.percentuale = percentuale
         r.percentuale_fissa = fissa
+        r.importo = importo
     if corpo.data_prevista is not None:
         r.data_prevista = corpo.data_prevista
         if i:

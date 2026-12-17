@@ -218,6 +218,43 @@ def test_ultima_rata_scritta_a_mano_resta_fissa_e_torna_automatica(client):
     assert client.put(f"/tesoreria/piani/affitti/rate/{ultima}", json={"percentuale": "90"}).status_code == 400
 
 
+def _rata_euro(client, contratto_id, data, importo, anno=FUTURO):
+    return client.post(f"/tesoreria/piani/affitti/{contratto_id}/rate",
+                       json={"anno_competenza": anno, "data_prevista": data, "importo": importo})
+
+
+def test_rate_in_euro_fisse_e_saldo_automatico(client):
+    c = _contratto(client)   # canone 158.600
+    _rata_euro(client, c["id"], f"{FUTURO}-03-15", "15.000")
+    _rata_euro(client, c["id"], f"{FUTURO}-06-15", "20000 €")
+    r = _rata_euro(client, c["id"], f"{FUTURO}-09-15", "20.000,00").json()
+    # Tutte in euro: nessuna automatica, il resto è da pianificare
+    assert [x["importo"] for x in r["rate"]] == [15000, 20000, 20000]
+    assert all(x["in_euro"] and not x["automatica"] for x in r["rate"])
+    assert r["anni"][0]["da_pianificare"] == pytest.approx(103600, abs=0.01)
+    r = client.post(f"/tesoreria/piani/affitti/{c['id']}/rate",
+                    json={"anno_competenza": FUTURO, "data_prevista": f"{FUTURO}-12-15", "automatica": True}).json()
+    assert [x["importo"] for x in r["rate"]] == [15000, 20000, 20000, 103600]
+    assert r["rate"][3]["automatica"] is True and r["anni"][0]["da_pianificare"] == 0
+    assert _impegni(client)[f"affitto:DPH:{r['rate'][3]['id']}"]["importo"] == 103600
+    # Cambia il canone: le rate in euro restano, cambia il saldo
+    r = client.put(f"/tesoreria/piani/affitti/{c['id']}", json={"canone_annuo": "100000"}).json()
+    assert [x["importo"] for x in r["rate"]] == [15000, 20000, 20000, 45000]
+    # Canone sotto la somma delle rate in euro: rifiutato
+    assert client.put(f"/tesoreria/piani/affitti/{c['id']}", json={"canone_annuo": "50000"}).status_code == 400
+    # Una rata in euro passa in percentuale e viceversa
+    r = client.put(f"/tesoreria/piani/affitti/rate/{r['rate'][0]['id']}", json={"percentuale": "10%"}).json()
+    assert r["rate"][0]["importo"] == 10000 and r["rate"][0]["in_euro"] is False and r["rate"][3]["importo"] == 50000
+    r = client.put(f"/tesoreria/piani/affitti/rate/{r['rate'][3]['id']}", json={"importo": "40.000"}).json()
+    assert r["rate"][3]["importo"] == 40000 and r["rate"][3]["fissa_ultima"] is True and r["anni"][0]["da_pianificare"] == 10000
+    r = client.put(f"/tesoreria/piani/affitti/rate/{r['rate'][3]['id']}", json={"automatica": True}).json()
+    assert r["rate"][3]["importo"] == 50000 and r["rate"][3]["in_euro"] is False
+    # Importi non validi
+    assert _rata_euro(client, c["id"], f"{FUTURO}-01-15", "0").status_code == 400
+    assert _rata_euro(client, c["id"], f"{FUTURO}-01-15", "200.000").status_code == 400
+    assert _rata_euro(client, c["id"], f"{FUTURO}-01-15", "60.000").status_code == 400   # supera il 100% con le altre
+
+
 def test_percentuale_oltre_100_rifiutata_anche_come_ultima_rata(client):
     # Un importo in euro scritto al posto della % superava la colonna Numeric(9, 6): errore 500
     c = _contratto(client)

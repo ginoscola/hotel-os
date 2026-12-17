@@ -4,7 +4,7 @@
 // parametri della previsione, dati del dichiarante per il modulo ISA.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import api from '../../api/client.js'
-import { formatEuro, formatData, mostraErrore } from '../../utils/format.js'
+import { formatEuro, formatData, formatN, mostraErrore } from '../../utils/format.js'
 import {
   Badge, Button, Card, Checkbox, Field, FileButton, Input, Loading, Modal, SegmentedControl, Select, StatoVuoto, Table, Td, Th, useAvvisi, useConferma,
 } from '../../components/ui'
@@ -373,7 +373,7 @@ const ETICHETTE_STATO_RATA = { stimato: 'Prevista', confermato: 'Prevista', paga
 
 function ContrattoAffitto({ contratto, onAggiorna }) {
   const annoIniziale = contratto.anni.at(-1)?.anno ?? new Date().getFullYear()
-  const [nuova, setNuova] = useState({ anno_competenza: annoIniziale, data_prevista: '', percentuale: '' })
+  const [nuova, setNuova] = useState({ anno_competenza: annoIniziale, data_prevista: '', modo: 'euro', valore: '' })
   const [canone, setCanone] = useState(null)
   const { bozze, modifica, scarta } = useBozze()
   const avvisi = useAvvisi()
@@ -382,7 +382,8 @@ function ContrattoAffitto({ contratto, onAggiorna }) {
   async function salvaRata(r) {
     try {
       const b = { ...bozze[r.id] }
-      if ('percentuale' in b) b.percentuale = String(b.percentuale)
+      if (b.percentuale != null) b.percentuale = String(b.percentuale)
+      if (b.importo != null) b.importo = String(b.importo)
       onAggiorna((await api.put(`/tesoreria/piani/affitti/rate/${r.id}`, b)).data)
       scarta(r.id)
     } catch (e) { avvisi.errore(mostraErrore(e)) }
@@ -397,8 +398,12 @@ function ContrattoAffitto({ contratto, onAggiorna }) {
 
   async function aggiungi() {
     try {
-      onAggiorna((await api.post(`/tesoreria/piani/affitti/${contratto.id}/rate`, { ...nuova, percentuale: String(nuova.percentuale) })).data)
-      setNuova({ ...nuova, data_prevista: '', percentuale: '' })
+      const { modo, valore, ...corpo } = nuova
+      if (modo === 'euro') corpo.importo = String(valore)
+      else if (modo === 'percentuale') corpo.percentuale = String(valore)
+      else corpo.automatica = true
+      onAggiorna((await api.post(`/tesoreria/piani/affitti/${contratto.id}/rate`, corpo)).data)
+      setNuova({ ...nuova, data_prevista: '', valore: '' })
     } catch (e) { avvisi.errore(mostraErrore(e)) }
   }
 
@@ -441,15 +446,23 @@ function ContrattoAffitto({ contratto, onAggiorna }) {
                   <Td>{r.anno_competenza}</Td>
                   <Td><Input type="date" value={v.data_prevista} disabled={pagata} onChange={e => modifica(r.id, { data_prevista: e.target.value })} /></Td>
                   <Td num>
-                    <Input value={v.percentuale} inputMode="decimal" disabled={pagata}
-                      title={r.automatica ? 'Automatica: chiude il 100% del canone. Scrivendo una % resta quella e il resto è da pianificare' : undefined}
-                      style={{ width: 100 }} onChange={e => modifica(r.id, { percentuale: e.target.value })} />
+                    <Input value={bozze[r.id]?.percentuale ?? formatN(r.percentuale)} inputMode="decimal" disabled={pagata}
+                      title={r.automatica ? 'Automatica: chiude il 100% del canone. Scrivendo una % resta quella e il resto è da pianificare'
+                        : r.in_euro ? 'Ricavata dall\'importo in euro: scrivendo una % la rata passa in percentuale' : undefined}
+                      style={{ width: 100 }} onChange={e => modifica(r.id, { percentuale: e.target.value, importo: undefined })} />
                     {r.automatica && <div className="ui-text-muted">automatica</div>}
                     {r.fissa_ultima && !bozze[r.id] && (
                       <div><Button size="sm" variant="ghost" onClick={() => rendiAutomatica(r)} title="Chiude il 100% del canone">Rendi automatica</Button></div>
                     )}
                   </Td>
-                  <Td num>{formatEuro(r.importo)}</Td>
+                  <Td num>
+                    {pagata ? formatEuro(r.importo) : <>
+                      <Input value={bozze[r.id]?.importo ?? formatN(r.importo)} inputMode="decimal" style={{ width: 120 }}
+                        title={r.in_euro ? 'Importo fisso: non cambia se cambia il canone' : 'Scrivendo un importo la rata diventa fissa in euro'}
+                        onChange={e => modifica(r.id, { importo: e.target.value, percentuale: undefined })} />
+                      {r.in_euro && <div className="ui-text-muted">€ fisso</div>}
+                    </>}
+                  </Td>
                   <Td><Badge tono={pagata ? 'ok' : 'neutral'}>{ETICHETTE_STATO_RATA[r.stato] || r.stato}{r.abbinamento === 'proposto' ? ' · da confermare' : ''}</Badge></Td>
                   <Td style={{ whiteSpace: 'nowrap' }}>
                     {bozze[r.id] ? <>
@@ -478,8 +491,17 @@ function ContrattoAffitto({ contratto, onAggiorna }) {
           <Input type="number" value={nuova.anno_competenza} style={{ width: 80 }} onChange={e => setNuova({ ...nuova, anno_competenza: Number(e.target.value) })} />
         </Field>
         <Field label="Data"><Input type="date" value={nuova.data_prevista} onChange={e => setNuova({ ...nuova, data_prevista: e.target.value })} /></Field>
-        <Field label="% del canone"><Input value={nuova.percentuale} inputMode="decimal" style={{ width: 100 }} onChange={e => setNuova({ ...nuova, percentuale: e.target.value })} /></Field>
-        <Button onClick={aggiungi} disabled={!nuova.data_prevista || !nuova.percentuale}>Aggiungi rata</Button>
+        <Field label="Valore">
+          <SegmentedControl value={nuova.modo} onChange={modo => setNuova({ ...nuova, modo })} options={[
+            { value: 'euro', label: '€' }, { value: 'percentuale', label: '%' }, { value: 'saldo', label: 'A saldo' },
+          ]} />
+        </Field>
+        {nuova.modo !== 'saldo' && (
+          <Field label={nuova.modo === 'euro' ? 'Importo (€)' : '% del canone'}>
+            <Input value={nuova.valore} inputMode="decimal" style={{ width: 120 }} onChange={e => setNuova({ ...nuova, valore: e.target.value })} />
+          </Field>
+        )}
+        <Button onClick={aggiungi} disabled={!nuova.data_prevista || (nuova.modo !== 'saldo' && !nuova.valore)}>Aggiungi rata</Button>
       </div>
     </Card>
   )
@@ -497,10 +519,11 @@ export function AdminTesoreriaAffitti() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <p className="ui-text-muted">
-        Ogni rata ha una data e una percentuale del canone dell'anno: modificandole cambia subito la previsione.
-        Con almeno due rate nello stesso anno, l'ultima in ordine di data è automatica e chiude il 100%; se le scrivi una
-        percentuale resta quella («Rendi automatica» la riporta a chiudere il 100%). Con una rata sola, o con l'ultima
-        scritta a mano, la differenza è «da pianificare» e non entra in previsione. Una rata pagata in banca non si modifica più.
+        Ogni rata ha una data e un importo fisso in euro oppure una percentuale del canone dell'anno: modificandoli cambia
+        subito la previsione (le rate in euro non cambiano se cambia il canone). «A saldo» aggiunge una rata che prende la
+        differenza. Con almeno due rate nello stesso anno, l'ultima in ordine di data è automatica e chiude il 100%; se le
+        scrivi un importo o una percentuale resta quello («Rendi automatica» la riporta a chiudere il 100%). Con una rata
+        sola, o con l'ultima scritta a mano, la differenza è «da pianificare» e non entra in previsione. Una rata pagata in banca non si modifica più.
       </p>
       {contratti.length === 0 && <StatoVuoto>Nessun contratto</StatoVuoto>}
       {contratti.map(c => (
