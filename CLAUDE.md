@@ -9,6 +9,7 @@
 > **Dopo ogni modifica testata**: commit dei file coinvolti e `git push origin main`.
 > **Progetto v5 in corso** (riscrittura organica, coesistenza sullo stesso DB): a inizio sessione leggere
 > `docs/v5-roadmap.md` ("Stato attuale"), a fine sessione spuntare le voci fatte e aggiungere una riga al registro.
+> Questo progetto è **in manutenzione**: solo correzioni urgenti, nessuna nuova funzione (vanno in v5).
 > **Versionamento** (`frontend/src/version.js`, APP_VERSION + APP_VERSION_DATE a ogni commit): PATCH = fix/tweak,
 > MINOR = nuova funzionalità/sezione, MAJOR = nuovo modulo o redesign.
 

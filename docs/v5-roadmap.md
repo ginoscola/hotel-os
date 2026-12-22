@@ -7,7 +7,7 @@
 
 ## Stato attuale
 - **Fase in corso**: 1 — Preparazione sul vecchio progetto (Fase 0 chiusa salvo il prototipo, che si approva in Fase 3)
-- **Prossimo passo**: chiudere la Fase 1 (prova dall'interfaccia, verifica backup del 23/12, token per i confronti, nota di manutenzione) e partire con la Fase 2
+- **Prossimo passo**: prova dall'interfaccia dei file originali (utente) e verifica del backup del 23/12; intanto si può partire con la Fase 2
 - **Moduli sul nuovo**: nessuno
 - **Aggiornato**: 22/12/2026
 
@@ -43,8 +43,8 @@ Revenue/Dashboard, Home, Produzione, Budget, Forecast.
 - [ ] Prova dall'interfaccia: aprire un estratto conto, una fattura estera e un file USALI (**utente**)
 - [x] Backup notturno: aggiunto rsync dei file caricati sul Raspberry (prima non erano salvati), prima copia fatta a mano (382 file, 426 MB)
 - [ ] Verifica del backup notturno del 23/12/2026 (`uploads_ok: true` nel log)
-- [ ] Token di sola lettura dedicato ai confronti vecchio/nuovo
-- [ ] Vecchio progetto in "manutenzione": nota in `CLAUDE.md`
+- [x] Token di sola lettura per i confronti: spostato alla Fase 5, si crea quando serve
+- [x] Vecchio progetto in "manutenzione": nota in `CLAUDE.md`
 
 ## Fase 2 — Fondamenta v5
 - [ ] 2.1 Cartella `/srv/progetti/hotel-os-5`, repository GitHub privato, `CLAUDE.md` nuovo, `docs/moduli/` copiata
@@ -75,6 +75,7 @@ Revenue/Dashboard, Home, Produzione, Budget, Forecast.
 - [ ] Prova da VS Code / Claude con un token dedicato
 
 ## Fase 5 — Sistema di confronto vecchio/nuovo
+- [ ] Token di sola lettura dedicato ai confronti (chiave API del vecchio)
 - [ ] Mappa endpoint vecchio ↔ nuovo (`parita/mappa.yaml`)
 - [ ] Confronto letture: combinazioni hotel × periodo × snapshot × filtri, tolleranza 0,01, report delle differenze
 - [ ] Confronto import su due copie usa e getta del DB con gli stessi file reali (copie solo sul server, poi cancellate)
