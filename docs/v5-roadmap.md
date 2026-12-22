@@ -7,7 +7,7 @@
 
 ## Stato attuale
 - **Fase in corso**: 1 — Preparazione sul vecchio progetto (Fase 0 chiusa salvo il prototipo, che si approva in Fase 3)
-- **Prossimo passo**: ok dell'utente sulla strategia della Fase 1 (cartella neutra uploads + percorsi relativi)
+- **Prossimo passo**: chiudere la Fase 1 (prova dall'interfaccia, verifica backup del 23/12, token per i confronti, nota di manutenzione) e partire con la Fase 2
 - **Moduli sul nuovo**: nessuno
 - **Aggiornato**: 22/12/2026
 
@@ -37,10 +37,12 @@ Revenue/Dashboard, Home, Produzione, Budget, Forecast.
 - [ ] Stile grafico: approvazione del prototipo (Fase 3)
 
 ## Fase 1 — Preparazione sul vecchio progetto
-- [ ] Cartella neutra per i file caricati (`/srv/progetti/hotelos-dati/uploads`, fuori da entrambi i progetti, senza sudo) con ACL per `hotelos`
-- [ ] Migrazione: percorsi assoluti nel DB → relativi (`tesoreria_*`, `usali_import`), lettura tramite cartella base configurabile
-- [ ] Spostamento dei 426 MB di `uploads/` e verifica che Cash Flow e USALI aprano gli originali
-- [ ] Backup notturno: **oggi salva solo il DB, non i file caricati** (scoperto 22/12/2026) → aggiungere rsync della cartella uploads sul Raspberry, verificato il mattino dopo
+- [x] Cartella neutra per i file caricati (`/srv/progetti/hotelos-dati/uploads`, fuori da entrambi i progetti, senza sudo) con ACL per `hotelos`
+- [x] Migrazione `upl001_2026`: 214 percorsi assoluti → relativi (`tesoreria_*`, `usali_import`), `app/utils/archivio.py`, `HOTELOS_UPLOADS_DIR`
+- [x] Spostamento dei 426 MB di `uploads/` (400 file), collegamento simbolico al vecchio posto, 214/214 file del DB ritrovati
+- [ ] Prova dall'interfaccia: aprire un estratto conto, una fattura estera e un file USALI (**utente**)
+- [x] Backup notturno: aggiunto rsync dei file caricati sul Raspberry (prima non erano salvati), prima copia fatta a mano (382 file, 426 MB)
+- [ ] Verifica del backup notturno del 23/12/2026 (`uploads_ok: true` nel log)
 - [ ] Token di sola lettura dedicato ai confronti vecchio/nuovo
 - [ ] Vecchio progetto in "manutenzione": nota in `CLAUDE.md`
 
@@ -50,7 +52,7 @@ Revenue/Dashboard, Home, Produzione, Budget, Forecast.
 - [ ] 2.3 Modelli SQLAlchemy 2 tipizzati dello schema esistente + test che verifica l'allineamento allo schema reale
 - [ ] 2.4 Autenticazione condivisa (stessa tabella utenti e `SECRET_KEY`), permessi a scope `modulo:azione`
 - [ ] 2.5 Convenzioni comuni: errori, paginazione, filtri, `?conferma=true`, `on_conflict`
-- [ ] 2.6 Strumenti: uv, ruff, pytest su `hotel_os_test`, generazione del client TypeScript da OpenAPI
+- [ ] 2.6 Strumenti: uv, ruff, pytest su un DB di test **separato `hotel_os5_test`** (i test dei due progetti in parallelo sullo stesso DB si rovinerebbero a vicenda), generazione del client TypeScript da OpenAPI
 - [ ] 2.7 Frontend: Vite + TypeScript + Tailwind + shadcn/ui + TanStack Query/Table, tema dai token attuali (colori strutture, `#1e3a5f`)
 - [ ] 2.8 Layout responsive: sidebar su desktop, barra in basso su telefono, vista tablet; Ctrl+K; tema scuro
 - [ ] 2.9 PWA installabile (manifest, icone, service worker); sui telefoni si installa definitivamente dopo il passaggio a `hotelos.kmdimare-hub.com`
@@ -129,3 +131,4 @@ Legenda celle: vuota = da fare, `…` = in corso, `✓` = fatto.
 | Data | Postazione | Fatto |
 |---|---|---|
 | 22/12/2026 | server (VS Code) | Analisi del progetto attuale, report, decisione di procedere, roadmap creata; indirizzo finale = hotelos.kmdimare-hub.com |
+| 22/12/2026 | server (VS Code) | Fase 1: uploads in `/srv/progetti/hotelos-dati`, percorsi relativi (v4.62.1), backup dei file sul Raspberry |

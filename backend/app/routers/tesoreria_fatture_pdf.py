@@ -16,7 +16,6 @@ import json
 import re
 import shutil
 import uuid
-from pathlib import Path
 from typing import List
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
@@ -27,7 +26,9 @@ from app.database import get_db
 from app.models.revenue import User
 from app.models.tesoreria import TesoreriaFattura, TesoreriaFatturaPdf
 from app.routers.tesoreria_import import _pulisci_anteprime_scadute
-from app.routers.tesoreria_shared import euro, nome_sicuro, puo_importare, puo_vedere, storage_dir
+from app.routers.tesoreria_shared import (
+    da_salvare, esiste_file, euro, file_salvato, nome_sicuro, puo_importare, puo_vedere, storage_dir,
+)
 from app.services.tesoreria_fatture_pdf import TIPI_ESTERI, abbina, file_pdf, leggi_pdf
 
 router = APIRouter()
@@ -54,7 +55,7 @@ def _salva(db: Session, f: TesoreriaFattura, nome: str, dati: bytes, sha: str, m
         nome += ".pdf"
     percorso = cartella / f"{sha[:12]}_{nome}"
     percorso.write_bytes(dati)
-    r = TesoreriaFatturaPdf(fattura_id=f.id, nome_file=nome, sha256=sha, percorso=str(percorso), dimensione=len(dati),
+    r = TesoreriaFatturaPdf(fattura_id=f.id, nome_file=nome, sha256=sha, percorso=da_salvare(percorso), dimensione=len(dati),
                             abbinamento=modo, utente_id=getattr(utente, "id", None))
     db.add(r)
     db.flush()
@@ -184,9 +185,9 @@ async def allega(fattura_id: int, file: UploadFile = File(...), db: Session = De
 @router.get("/fatture/pdf-esteri/{pdf_id}/file")
 def file_pdf_estero(pdf_id: int, db: Session = Depends(get_db), _=Depends(puo_vedere)):
     r = db.get(TesoreriaFatturaPdf, pdf_id)
-    if not r or not Path(r.percorso).exists():
+    if not r or not esiste_file(r.percorso):
         raise HTTPException(404, "PDF non disponibile")
-    return Response(Path(r.percorso).read_bytes(), media_type="application/pdf", headers={
+    return Response(file_salvato(r.percorso).read_bytes(), media_type="application/pdf", headers={
         "Content-Disposition": f'inline; filename="{nome_sicuro(r.nome_file)}"', "X-Content-Type-Options": "nosniff"})
 
 
@@ -197,7 +198,7 @@ def elimina(pdf_id: int, conferma: bool = Query(False), db: Session = Depends(ge
     r = db.get(TesoreriaFatturaPdf, pdf_id)
     if not r:
         raise HTTPException(404, "PDF non trovato")
-    percorso = Path(r.percorso)
+    percorso = file_salvato(r.percorso)
     db.delete(r)
     db.commit()
     percorso.unlink(missing_ok=True)

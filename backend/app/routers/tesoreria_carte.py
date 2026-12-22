@@ -14,7 +14,6 @@ import shutil
 import uuid
 from datetime import timedelta
 from decimal import Decimal
-from pathlib import Path
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -25,7 +24,9 @@ from app.database import get_db
 from app.models.revenue import User
 from app.models.tesoreria import TesoreriaCartaImport, TesoreriaCartaSpesa, TesoreriaConto, TesoreriaSaldo
 from app.routers.tesoreria_import import _pulisci_anteprime_scadute
-from app.routers.tesoreria_shared import euro, nome_sicuro, puo_importare, puo_vedere, storage_dir
+from app.routers.tesoreria_shared import (
+    da_salvare, esiste_file, euro, file_salvato, nome_sicuro, puo_importare, puo_vedere, storage_dir,
+)
 from app.services.tesoreria_carte_parser import ErroreCarta, EstrattoCarta, leggi_pdf
 
 router = APIRouter()
@@ -196,7 +197,7 @@ def conferma_carta(body: dict = Body(...), db: Session = Depends(get_db), utente
         dest.mkdir(parents=True, exist_ok=True)
         copiato = dest / f"{imp.id}_{meta['nome_file']}"
         shutil.copyfile(d / "file.pdf", copiato)
-        imp.percorso = str(copiato)
+        imp.percorso = da_salvare(copiato)
         db.commit()
     except Exception:
         db.rollback()
@@ -221,7 +222,7 @@ def storico_carte(conto_id: int = None, db: Session = Depends(get_db), _=Depends
                      .group_by(TesoreriaCartaSpesa.import_id).all())
     return [
         {"id": i.id, "conto_id": c.id, "conto_codice": c.codice, "conto_nome": c.nome, "formato": i.formato,
-         "nome_file": i.nome_file, "ha_file": bool(i.percorso and Path(i.percorso).exists()),
+         "nome_file": i.nome_file, "ha_file": esiste_file(i.percorso),
          "data_chiusura": i.data_chiusura.isoformat() if i.data_chiusura else None,
          "periodo_da": i.periodo_da.isoformat() if i.periodo_da else None,
          "periodo_a": i.periodo_a.isoformat() if i.periodo_a else None,
@@ -241,9 +242,9 @@ def file_carta(import_id: int, db: Session = Depends(get_db), _=Depends(puo_vede
     imp = db.get(TesoreriaCartaImport, import_id)
     if not imp:
         raise HTTPException(404, "Import non trovato")
-    if not imp.percorso or not Path(imp.percorso).exists():
+    if not esiste_file(imp.percorso):
         raise HTTPException(404, "File originale non disponibile")
-    return FileResponse(imp.percorso, filename=imp.nome_file, media_type="application/pdf")
+    return FileResponse(file_salvato(imp.percorso), filename=imp.nome_file, media_type="application/pdf")
 
 
 @router.delete("/carte/import/{import_id}")
@@ -264,7 +265,7 @@ def elimina_carta(import_id: int, conferma: bool = False, db: Session = Depends(
     db.delete(imp)
     db.commit()
     if percorso:
-        Path(percorso).unlink(missing_ok=True)
+        file_salvato(percorso).unlink(missing_ok=True)
     return {"import_id": import_id, "righe_eliminate": n_righe, "saldi_eliminati": n_saldi}
 
 

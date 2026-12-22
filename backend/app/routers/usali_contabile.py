@@ -40,6 +40,7 @@ from app.services.usali_contabile_kpi import (
 )
 from app.services.usali_contabile_report import costruisci_report
 from app.services.usali_segmenti import assegna_segmenti
+from app.utils.archivio import esiste, relativo, risolvi, uploads_dir
 from app.utils.locale_it import MESI_IT
 
 router = APIRouter(prefix="/usali/contabile", tags=["usali-contabile"])
@@ -50,8 +51,7 @@ TTL_ANTEPRIMA_SEC = 24 * 3600
 
 def _storage_dir() -> Path:
     """Cartella file originali. Letta a ogni chiamata (i test la ridirigono via env)."""
-    default = Path(__file__).resolve().parents[3] / "uploads" / "usali_contabile"
-    return Path(os.getenv("USALI_CONTABILE_DIR") or default)
+    return Path(os.getenv("USALI_CONTABILE_DIR") or (uploads_dir() / "usali_contabile"))
 
 
 def _nome_sicuro(nome: str) -> str:
@@ -319,12 +319,12 @@ def conferma_import(
         p_xlsx = dest / f"{imp.id}_{meta['nome_xlsx']}"
         shutil.copyfile(d / "file.xlsx", p_xlsx)
         copiati.append(p_xlsx)
-        imp.percorso_xlsx = str(p_xlsx)
+        imp.percorso_xlsx = relativo(p_xlsx, _storage_dir())
         if csv_bytes:
             p_csv = dest / f"{imp.id}_{meta['nome_csv']}"
             shutil.copyfile(d / "file.csv", p_csv)
             copiati.append(p_csv)
-            imp.percorso_csv = str(p_csv)
+            imp.percorso_csv = relativo(p_csv, _storage_dir())
         db.commit()
     except Exception:
         db.rollback()
@@ -393,7 +393,7 @@ def elimina_import(
     db.delete(imp)
     db.commit()
     for p in file_da_cancellare:
-        Path(p).unlink(missing_ok=True)
+        risolvi(p, _storage_dir()).unlink(missing_ok=True)
     return {"import_id": import_id, "struttura": struttura,
             "righe_eliminate": n_righe, "periodi_rimossi": periodi}
 
@@ -409,9 +409,9 @@ def scarica_file_originale(
         raise HTTPException(404, "Import non trovato")
     percorso = imp.percorso_xlsx if tipo == "xlsx" else imp.percorso_csv
     nome = imp.nome_file_xlsx if tipo == "xlsx" else imp.nome_file_csv
-    if not percorso or not Path(percorso).exists():
+    if not esiste(percorso, _storage_dir()):
         raise HTTPException(404, "File originale non disponibile")
-    return FileResponse(percorso, filename=nome)
+    return FileResponse(risolvi(percorso, _storage_dir()), filename=nome)
 
 
 # ── Report ───────────────────────────────────────────────────────────────────

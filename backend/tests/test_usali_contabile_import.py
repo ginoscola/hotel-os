@@ -170,7 +170,9 @@ def test_conferma_e_report(client, TestSession):
     with TestSession() as db:
         assert db.query(UsaliRiga).count() == 2007
         imp = db.query(UsaliImport).one()
-        assert os.path.exists(imp.percorso_xlsx) and os.path.exists(imp.percorso_csv)
+        base = os.environ["USALI_CONTABILE_DIR"]
+        assert not os.path.isabs(imp.percorso_xlsx)   # nel DB relativo alla cartella del modulo
+        assert os.path.exists(os.path.join(base, imp.percorso_xlsx)) and os.path.exists(os.path.join(base, imp.percorso_csv))
 
     rep = _report(client)
     s = rep["sintesi"]
@@ -355,7 +357,7 @@ def test_elimina_import(client, TestSession):
     primo = _importa(client)
     with TestSession() as db:
         imp = db.get(UsaliImport, primo["import_id"])
-        file_salvati = [imp.percorso_xlsx, imp.percorso_csv]
+        file_salvati = [os.path.join(os.environ["USALI_CONTABILE_DIR"], p) for p in (imp.percorso_xlsx, imp.percorso_csv)]
     assert all(os.path.exists(f) for f in file_salvati)
 
     r = client.delete(f"/usali/contabile/import/{primo['import_id']}")

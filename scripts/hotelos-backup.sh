@@ -48,12 +48,15 @@ GITHUB_REPO="git@github.com:ginoscola/hotelos-backup.git"
 RETENTION_LOCALE=7
 RETENTION_RASPBERRY=7
 RETENTION_GITHUB=3
+# File caricati (originali degli import): fuori dal progetto, condivisi con HotelOS v5 (deploy-sviluppo.md)
+UPLOADS_DIR="${HOTELOS_UPLOADS_DIR:-/srv/progetti/hotelos-dati/uploads}"
 
 DATE=$(date +%Y%m%d_%H%M%S)
 DUMP_FILE="$BACKUP_DB/hotelos_$DATE.dump"
 START_TIME=$(date +%s)
 
 RASPBERRY_OK=false
+UPLOADS_OK=false
 GITHUB_OK=false
 ELIMINATI=0
 
@@ -68,12 +71,13 @@ log_result() {
 
   [ -f "$DUMP_FILE" ] && dump_size=$(du -m "$DUMP_FILE" | cut -f1)
 
-  printf '{"timestamp":"%s","esito":"%s","dump_file":"%s","dump_size_mb":%s,"raspberry_ok":%s,"github_ok":%s,"retention_eliminati":%s,"errore":"%s","durata_secondi":%s}\n' \
+  printf '{"timestamp":"%s","esito":"%s","dump_file":"%s","dump_size_mb":%s,"raspberry_ok":%s,"uploads_ok":%s,"github_ok":%s,"retention_eliminati":%s,"errore":"%s","durata_secondi":%s}\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     "$esito" \
     "$(basename "$DUMP_FILE")" \
     "$dump_size" \
     "$RASPBERRY_OK" \
+    "$UPLOADS_OK" \
     "$GITHUB_OK" \
     "$ELIMINATI" \
     "$errore" \
@@ -101,6 +105,22 @@ if rsync -az --timeout=30 "$DUMP_FILE" "$RASPBERRY_USER@$RASPBERRY_HOST:$RASPBER
     "ls -t $RASPBERRY_DIR/db/*.dump 2>/dev/null | tail -n +\$((${RETENTION_RASPBERRY}+1)) | xargs -r rm -f" || true
 else
   echo "[$(date)] WARNING: Raspberry Pi non raggiungibile"
+fi
+
+# ── 3b. File caricati su Raspberry Pi ───────────
+# Accumulo, non specchio: senza --delete un file cancellato sul server resta sul Raspberry.
+# Dopo la prima copia passano solo i file nuovi o cambiati. Escluse le anteprime temporanee.
+if [ -d "$UPLOADS_DIR" ]; then
+  echo "[$(date)] Copia file caricati su Raspberry Pi..."
+  if rsync -a --timeout=60 --exclude='_anteprima/' "$UPLOADS_DIR/" \
+       "$RASPBERRY_USER@$RASPBERRY_HOST:$RASPBERRY_DIR/uploads/"; then
+    UPLOADS_OK=true
+    echo "[$(date)] File caricati: OK"
+  else
+    echo "[$(date)] WARNING: copia dei file caricati non riuscita"
+  fi
+else
+  echo "[$(date)] WARNING: cartella file caricati non trovata ($UPLOADS_DIR)"
 fi
 
 # ── 4. Push su GitHub ───────────────────────────

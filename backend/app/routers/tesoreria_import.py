@@ -16,7 +16,6 @@ import time
 import uuid
 from collections import defaultdict
 from decimal import Decimal
-from pathlib import Path
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -30,7 +29,7 @@ from app.routers.tesoreria_abbinamenti import ricalcola_abbinamenti
 from app.routers.tesoreria_impegni_abbina import abbina_impegni
 from app.routers.tesoreria_shared import (
     aggiorna_caparre, categoria_automatica, euro, id_ripiego, mappa_categorie, nome_sicuro, puo_importare, puo_vedere,
-    regole_attive, ricalcola_categorie, storage_dir,
+    regole_attive, ricalcola_categorie, storage_dir, da_salvare, esiste_file, file_salvato,
 )
 from app.services.tesoreria_parser import ErroreImportTesoreria, parse_estratto_cbi
 from app.services.tesoreria_saldi import verifica_saldi
@@ -244,7 +243,7 @@ def conferma_import(
         dest.mkdir(parents=True, exist_ok=True)
         copiato = dest / f"{imp.id}_{meta['nome_file']}"
         shutil.copyfile(d / "file.xml", copiato)
-        imp.percorso = str(copiato)
+        imp.percorso = da_salvare(copiato)
         db.flush()
         aggiorna_caparre(db)                        # arrivo del soggiorno dei nuovi bonifici da clienti
         abbinamenti = ricalcola_abbinamenti(db)     # nuove uscite: scadenze Passcom pagate
@@ -286,7 +285,7 @@ def storico_import(
     return [
         {
             "id": i.id, "conto_id": c.id, "conto_codice": c.codice, "conto_nome": c.nome,
-            "nome_file": i.nome_file, "ha_file": bool(i.percorso and Path(i.percorso).exists()),
+            "nome_file": i.nome_file, "ha_file": esiste_file(i.percorso),
             "data_da": i.data_da.isoformat() if i.data_da else None,
             "data_a": i.data_a.isoformat() if i.data_a else None,
             "n_movimenti": i.n_movimenti, "n_nuovi": i.n_nuovi, "n_gia_presenti": i.n_gia_presenti,
@@ -303,9 +302,9 @@ def scarica_file_originale(import_id: int, db: Session = Depends(get_db), _=Depe
     imp = db.get(TesoreriaImport, import_id)
     if not imp:
         raise HTTPException(404, "Import non trovato")
-    if not imp.percorso or not Path(imp.percorso).exists():
+    if not esiste_file(imp.percorso):
         raise HTTPException(404, "File originale non disponibile")
-    return FileResponse(imp.percorso, filename=imp.nome_file, media_type="application/xml")
+    return FileResponse(file_salvato(imp.percorso), filename=imp.nome_file, media_type="application/xml")
 
 
 @router.delete("/import/{import_id}")
@@ -333,7 +332,7 @@ def elimina_import(
     abbina_impegni(db)
     db.commit()
     if percorso:
-        Path(percorso).unlink(missing_ok=True)
+        file_salvato(percorso).unlink(missing_ok=True)
     return {"import_id": import_id, "movimenti_eliminati": n_mov, "saldi_eliminati": n_saldi}
 
 
@@ -344,10 +343,10 @@ def riprocessa_movimenti(db: Session) -> dict:
     aggiornati, letti, file_mancanti = 0, set(), []
     per_conto = defaultdict(dict)                     # conto_id → {impronta: (controparte, causale)}
     for imp in db.query(TesoreriaImport).order_by(TesoreriaImport.id):
-        if not imp.percorso or not Path(imp.percorso).exists():
+        if not esiste_file(imp.percorso):
             file_mancanti.append(imp.nome_file)
             continue
-        risultato = parse_estratto_cbi(Path(imp.percorso).read_bytes())
+        risultato = parse_estratto_cbi(file_salvato(imp.percorso).read_bytes())
         for m in risultato.movimenti:
             per_conto[imp.conto_id][m.impronta] = (m.controparte or None, m.causale or None)
     for conto_id, valori in per_conto.items():

@@ -1,6 +1,12 @@
 <!-- Spostato da CLAUDE.md il 07/11/2026, testo invariato: dove si legge "questa sezione" o "in CLAUDE.md" si intende questo file. Le regole generali restano in CLAUDE.md. -->
 
 ## Variabili ambiente e deploy
+**File caricati** (dal 22/12/2026): `HOTELOS_UPLOADS_DIR=/srv/progetti/hotelos-dati/uploads` in `backend/.env`, fuori
+dal progetto perché condivisa con HotelOS v5 (`docs/v5-roadmap.md`); `uploads/` nel progetto è un collegamento
+simbolico lì (lo usano i test con i file campione). Nel DB i percorsi degli originali sono **relativi alla cartella
+del modulo** (`app/utils/archivio.py`: `relativo()` per salvare, `risolvi()` per leggere, accetta anche gli assoluti
+vecchi); migrazione `upl001_2026`. ACL `hotelos` rwx su `tesoreria/` e `usali_contabile/` (spostate con `mv`).
+Il sudoers di Claude consente solo `systemctl restart hotelos-backend`, non `stop`/`start`.
 Frontend: `VITE_API_URL` in `.env` / `.env.production`. **Mai URL hardcoded.**
 `api/client.js` usa `import.meta.env.VITE_API_URL || 'http://localhost:8000'`.
 Deploy Linux (attivo dal 23 settembre 2026, server `kmdimare-server`): nginx serve il frontend

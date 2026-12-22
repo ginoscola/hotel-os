@@ -54,7 +54,8 @@ Schede di `Usali.jsx`: Conto Economico, Movimenti Attivi, Conto Economico contab
   importati", l'import sostituito prima non torna), `GET /strutture|segmenti|periodi`, `GET /report`,
   `GET /report/export` (xlsx), `GET /kpi`, `GET|POST /categorie-kpi`, `PUT|DELETE /categorie-kpi/{id}`,
   `GET /categorie-kpi/non-categorizzati`.
-- File in `uploads/usali_contabile/{struttura}/{anno}/` (env `USALI_CONTABILE_DIR`), **ACL per `hotelos`** (rifarle se
+- File in `uploads/usali_contabile/{struttura}/{anno}/` (env `USALI_CONTABILE_DIR`, altrimenti `HOTELOS_UPLOADS_DIR/usali_contabile`);
+  `percorso_xlsx`/`percorso_csv` nel DB relativi a `_storage_dir()` (`app/utils/archivio.py`). **ACL per `hotelos`** (rifarle se
   si ricrea la cartella). Export caricati a mano in `uploads/usali_export_originali/`: **mai file xlsx/csv sciolti in
   `uploads/`** (li legge la scansione massiva di Revenue, `test_bulk_scan_cartella_uploads`).
 - Report `costruisci_report()`: righe con `id`/`parent`/`livello`/`tipo`, profitti per reparto, GOP, Non Operativi,

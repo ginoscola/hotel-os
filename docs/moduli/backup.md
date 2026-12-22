@@ -10,6 +10,10 @@ La cronologia sotto (bug, fix, installazione via launchd) resta riferimento stor
 resa portabile path/host/password, vedi doc migrazione), non per dove gira oggi.
 
 **3 copie**: locale (server) → Raspberry Pi (rsync via SSH) → repository GitHub privato `hotelos-backup`.
+**File caricati** (dal 22/12/2026, prima non erano salvati da nessuna parte): rsync di `HOTELOS_UPLOADS_DIR`
+(default `/srv/progetti/hotelos-dati/uploads`) in `~/hotelos-backups/uploads/` sul Raspberry, **accumulo senza
+`--delete`** (un file cancellato sul server resta lì), esclusi `_anteprima/`; esito in `uploads_ok` nel log JSON.
+Solo sul Raspberry (scheda SD, 96 GB liberi al 22/12/2026), non su GitHub.
 - Script principale: `scripts/hotelos-backup.sh` (pg_dump formato custom `-F c`, legge `DB_NAME`/`DB_USER`
   da `backend/.env` con lo stesso parsing usato dal router `backup.py` — non duplicare la logica altrove;
   path `pg_dump`/host/password resi portabili Mac↔Linux nella migrazione di settembre 2026).

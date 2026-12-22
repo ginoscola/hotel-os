@@ -20,6 +20,7 @@ from app.services.tesoreria_caparre import (
     abbina_prenotazione, indice_prenotazioni, leggi_arrivo, leggi_struttura, parole_nome, pulisci,
 )
 from app.services.tesoreria_classificatore import RegolaClassificazione, classifica
+from app.utils.archivio import esiste, relativo, risolvi, uploads_dir
 from app.utils.locale_it import formatta_euro_it
 
 MODULO = "tesoreria"
@@ -33,8 +34,21 @@ puo_importare = richiedi_permesso(MODULO, "importare")
 
 def storage_dir() -> Path:
     """Cartella file originali. Letta a ogni chiamata (i test la ridirigono via env)."""
-    default = Path(__file__).resolve().parents[3] / "uploads" / "tesoreria"
-    return Path(os.getenv("TESORERIA_DIR") or default)
+    return Path(os.getenv("TESORERIA_DIR") or (uploads_dir() / "tesoreria"))
+
+
+def da_salvare(percorso: Path) -> str:
+    """Percorso del file originale da scrivere nel DB: relativo a `storage_dir()` (app/utils/archivio.py)."""
+    return relativo(percorso, storage_dir())
+
+
+def file_salvato(valore: Optional[str]) -> Optional[Path]:
+    """Percorso su disco di un file originale salvato nel DB (relativo, o assoluto se di prima del 22/12/2026)."""
+    return risolvi(valore, storage_dir())
+
+
+def esiste_file(valore: Optional[str]) -> bool:
+    return esiste(valore, storage_dir())
 
 
 def nome_sicuro(nome: str) -> str:

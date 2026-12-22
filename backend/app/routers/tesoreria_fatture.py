@@ -42,7 +42,8 @@ from app.routers.tesoreria_fatture_stato import stato_fatture
 from app.routers.tesoreria_impegni import genera_impegni
 from app.routers.tesoreria_import import _pulisci_anteprime_scadute
 from app.routers.tesoreria_shared import (
-    cella_data, cella_importo, euro, nome_sicuro, puo_importare, puo_vedere, storage_dir,
+    cella_data, cella_importo, da_salvare, esiste_file, euro, file_salvato, nome_sicuro, puo_importare, puo_vedere,
+    storage_dir,
 )
 from app.models.tesoreria import (
     TesoreriaAbbinamento, TesoreriaAbbinamentoScadenza, TesoreriaIntervento, TesoreriaInterventoScadenza,
@@ -203,7 +204,7 @@ def conferma(body: dict = Body(...), db: Session = Depends(get_db), utente=Depen
         dest.mkdir(parents=True, exist_ok=True)
         copiato = dest / f"{imp.id}_{meta['nome_file']}"
         shutil.copyfile(d / "file.zip", copiato)
-        imp.percorso = str(copiato)
+        imp.percorso = da_salvare(copiato)
         db.flush()
         abbinamenti = ricalcola_abbinamenti(db)     # rate delle fatture non in Passcom cercate in banca
         genera_impegni(db, date.today())            # IVA dei mesi conclusi stimata anche dagli acquisti
@@ -224,7 +225,7 @@ def storico(db: Session = Depends(get_db), _=Depends(puo_vedere)):
                      .group_by(TesoreriaFattura.import_id).all())
     q = db.query(TesoreriaFattureImport, User.username).outerjoin(User, User.id == TesoreriaFattureImport.utente_id)
     return [
-        {"id": i.id, "nome_file": i.nome_file, "ha_file": bool(i.percorso and Path(i.percorso).exists()),
+        {"id": i.id, "nome_file": i.nome_file, "ha_file": esiste_file(i.percorso),
          "n_file": i.n_file, "n_nuove": i.n_nuove, "n_presenti": i.n_presenti, "n_errori": i.n_errori,
          "n_collegate": collegate.get(i.id, 0),
          "ricezione_da": i.ricezione_da.isoformat() if i.ricezione_da else None,
@@ -240,9 +241,9 @@ def scarica_zip(import_id: int, db: Session = Depends(get_db), _=Depends(puo_ved
     imp = db.get(TesoreriaFattureImport, import_id)
     if not imp:
         raise HTTPException(404, "Import non trovato")
-    if not imp.percorso or not Path(imp.percorso).exists():
+    if not esiste_file(imp.percorso):
         raise HTTPException(404, "File originale non disponibile")
-    return FileResponse(imp.percorso, filename=imp.nome_file, media_type="application/zip")
+    return FileResponse(file_salvato(imp.percorso), filename=imp.nome_file, media_type="application/zip")
 
 
 @router.delete("/fatture/import/{import_id}")
@@ -262,7 +263,7 @@ def elimina_import(import_id: int, conferma: bool = False, db: Session = Depends
     genera_impegni(db, date.today())
     db.commit()
     if percorso:
-        Path(percorso).unlink(missing_ok=True)
+        file_salvato(percorso).unlink(missing_ok=True)
     return {"import_id": import_id, "fatture_eliminate": n}
 
 
@@ -436,10 +437,10 @@ def _xml_originale(db: Session, f: TesoreriaFattura) -> Optional[bytes]:
     imports = db.query(TesoreriaFattureImport).order_by(TesoreriaFattureImport.id.desc()).all()
     imports.sort(key=lambda i: i.id != f.import_id)
     for imp in imports:
-        if not imp.percorso or not Path(imp.percorso).exists():
+        if not esiste_file(imp.percorso):
             continue
         try:
-            trovato = trova_nel_zip(Path(imp.percorso).read_bytes(), f.nome_file)
+            trovato = trova_nel_zip(file_salvato(imp.percorso).read_bytes(), f.nome_file)
         except Exception:      # file firmato non estraibile o ZIP rovinato: si prova il prossimo
             trovato = None
         if trovato is not None:

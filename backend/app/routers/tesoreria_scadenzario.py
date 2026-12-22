@@ -18,7 +18,6 @@ import json
 import shutil
 import uuid
 from datetime import date
-from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
@@ -30,7 +29,9 @@ from app.models.revenue import User
 from app.models.tesoreria import TesoreriaScadenza, TesoreriaScadImport
 from app.routers.tesoreria_abbinamenti import ricalcola_abbinamenti
 from app.routers.tesoreria_import import _leggi_anteprima, _pulisci_anteprime_scadute
-from app.routers.tesoreria_shared import euro, nome_sicuro, puo_importare, puo_vedere, storage_dir
+from app.routers.tesoreria_shared import (
+    da_salvare, esiste_file, euro, file_salvato, nome_sicuro, puo_importare, puo_vedere, storage_dir,
+)
 from app.services.tesoreria_parser import ErroreImportTesoreria
 from app.services.tesoreria_passcom_parser import parse_scadenzario
 from app.services.tesoreria_scadenzario import anno_contabile, confronta, riepilogo
@@ -207,7 +208,7 @@ def conferma_scadenzario(
         dest.mkdir(parents=True, exist_ok=True)
         copiato = dest / f"{imp.id}_{meta['nome_file']}"
         shutil.copyfile(d / "file.xml", copiato)
-        imp.percorso = str(copiato)
+        imp.percorso = da_salvare(copiato)
         db.flush()
         abbinamenti = ricalcola_abbinamenti(db)
         db.commit()
@@ -217,7 +218,7 @@ def conferma_scadenzario(
             copiato.unlink(missing_ok=True)
         raise
     for p in percorsi_vecchi:
-        Path(p).unlink(missing_ok=True)
+        file_salvato(p).unlink(missing_ok=True)
     shutil.rmtree(d, ignore_errors=True)
     return {"import_id": imp.id, "data_fotografia": data_foto.isoformat(), "anno_contabile": anno,
             "n_righe": imp.n_righe, "totale": euro(imp.totale), "sostituiti": [v.id for v in vecchi],
@@ -231,7 +232,7 @@ def storico_scadenzario(db: Session = Depends(get_db), _=Depends(puo_vedere)):
         {"id": i.id, "data_fotografia": i.data_fotografia.isoformat(),
          "data_stampa": i.data_stampa.isoformat() if i.data_stampa else None,
          "anno_contabile": i.anno_contabile, "nome_file": i.nome_file,
-         "ha_file": bool(i.percorso and Path(i.percorso).exists()), "n_righe": i.n_righe, "totale": euro(i.totale),
+         "ha_file": esiste_file(i.percorso), "n_righe": i.n_righe, "totale": euro(i.totale),
          "scadenza_da": i.scadenza_da.isoformat() if i.scadenza_da else None,
          "scadenza_a": i.scadenza_a.isoformat() if i.scadenza_a else None,
          "avvisi": i.avvisi or [], "note": i.note, "utente": username,
@@ -245,9 +246,9 @@ def scarica_scadenzario(import_id: int, db: Session = Depends(get_db), _=Depends
     imp = db.get(TesoreriaScadImport, import_id)
     if not imp:
         raise HTTPException(404, "Import non trovato")
-    if not imp.percorso or not Path(imp.percorso).exists():
+    if not esiste_file(imp.percorso):
         raise HTTPException(404, "File originale non disponibile")
-    return FileResponse(imp.percorso, filename=imp.nome_file, media_type="application/xml")
+    return FileResponse(file_salvato(imp.percorso), filename=imp.nome_file, media_type="application/xml")
 
 
 @router.delete("/scadenzario/import/{import_id}")
@@ -265,5 +266,5 @@ def elimina_scadenzario(import_id: int, conferma: bool = False, db: Session = De
     ricalcola_abbinamenti(db)
     db.commit()
     if percorso:
-        Path(percorso).unlink(missing_ok=True)
+        file_salvato(percorso).unlink(missing_ok=True)
     return {"import_id": import_id, "scadenze_eliminate": n}

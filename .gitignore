@@ -24,6 +24,7 @@ frontend/dist/
 # ── File caricati dagli utenti ──
 Uploads/
 uploads/
+uploads
 
 # ── macOS ──
 .DS_Store

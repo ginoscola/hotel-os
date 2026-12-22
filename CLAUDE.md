@@ -24,7 +24,8 @@ WARNING (`righe_fuori_stagione`), non errore.
 `backend/app/`: `services/` (logica), `routers/`, `models/` (registrare ogni nuovo file in `models/__init__.py`),
 `schemas/`, `permessi.py`, `utils/locale_it.py`; `backend/alembic/versions/` (ordine per `down_revision`).
 `frontend/src/`: `pages/` (`admin/` sotto-pagine Admin), `components/` (`ui/` libreria), `utils/format.js`.
-`docs/moduli/` documentazione, `scripts/` script operativi, `uploads/` file caricati (non committare).
+`docs/moduli/` documentazione, `scripts/` script operativi, `uploads/` file caricati (non committare; collegamento a
+`HOTELOS_UPLOADS_DIR`, nel DB percorsi relativi via `app/utils/archivio.py`, `deploy-sviluppo.md`).
 
 ## Revenue CSV (dettagli in `revenue.md`)
 File in coppia: file1 = RICAVI TRAT con ristorante, file2 = solo alloggio. `revenue_rooms = file2.RICAVI_TRAT`,

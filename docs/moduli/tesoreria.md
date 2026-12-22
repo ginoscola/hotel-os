@@ -63,7 +63,9 @@ Sklum, Metro.de…).
   `VistaFattura.jsx`, `CardIva.jsx`, `ImportFatture.jsx`, `ImportPdfEsteri.jsx`, `ModaleContanti.jsx`, `UsciteContanti.jsx`;
   Admin `pages/admin/AdminTesoreria.jsx` (conti, categorie, regole, soglie, affitti, mutuo, ricorrenti, spese
   straordinarie, compensi, advertising, previsione, fiscale; `InputDataSalvata`).
-- File su disco in `uploads/tesoreria/` (ACL per l'utente `hotelos`, senza → PermissionError): `banca/{anno}/`,
+- File su disco in `uploads/tesoreria/` (= `HOTELOS_UPLOADS_DIR/tesoreria`, ACL per l'utente `hotelos`, senza → PermissionError);
+  nel DB `percorso` **relativo a `storage_dir()`**: scrivere con `da_salvare()`, leggere con `file_salvato()`/`esiste_file()`
+  (`tesoreria_shared.py`), mai `Path(percorso)` diretto. Cartelle: `banca/{anno}/`,
   `scadenzario/{anno}/`, `fatture/{anno}/` (ZIP originali), `fatture_estere/{anno}/` (PDF dei fornitori esteri), `carte/{anno}/` (PDF carte), `documenti_fiscali/`, `_anteprima/{token}/` (24 h).
 - Permessi: default solo admin, configurabile per ruolo/utente (`app/permessi.py`, condiviso con `lista_moduli()`).
   La sessione dell'app ha `autoflush=False` (i test no): `db.flush()` prima di funzioni che rileggono ciò che si è
