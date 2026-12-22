@@ -6,8 +6,8 @@
 > Il file vive in `hotel-os/docs/` finché non esiste il repository v5 (punto 2.1); poi si sposta lì e qui resta un rimando.
 
 ## Stato attuale
-- **Fase in corso**: 0 — Decisioni
-- **Prossimo passo**: confermare i punti aperti della Fase 0 (indirizzi provvisori, login condiviso, ordine moduli)
+- **Fase in corso**: 1 — Preparazione sul vecchio progetto (Fase 0 chiusa salvo il prototipo, che si approva in Fase 3)
+- **Prossimo passo**: ok dell'utente sulla strategia della Fase 1 (cartella neutra uploads + percorsi relativi)
 - **Moduli sul nuovo**: nessuno
 - **Aggiornato**: 22/12/2026
 
@@ -30,17 +30,17 @@ Revenue/Dashboard, Home, Produzione, Budget, Forecast.
 
 ## Fase 0 — Decisioni
 - [x] Approccio: struttura nuova + logica trasferita con i test (confermato 22/12/2026)
-- [ ] Ordine dei moduli (proposto: Revenue → Home/Produzione → Budget/Forecast → Corrispettivi → Dipendenti → USALI → Cash Flow → Admin/Attività)
+- [x] Ordine dei moduli (confermato 22/12/2026: Revenue → Home/Produzione → Budget/Forecast → Corrispettivi → Dipendenti → USALI → Cash Flow → Admin/Attività)
 - [x] Indirizzo finale: **`hotelos.kmdimare-hub.com`** (sito) e `hotelos-api.kmdimare-hub.com` (API), passano al nuovo allo spegnimento (deciso 22/12/2026)
-- [ ] Indirizzi provvisori del nuovo durante la coesistenza (proposti: `hotelos5.kmdimare-hub.com` e `hotelos5-api.kmdimare-hub.com`)
-- [ ] Login condiviso tra i due siti con cookie su `.kmdimare-hub.com`: sì/no (proposto: no, login separato con stesse credenziali)
+- [x] Indirizzi provvisori durante la coesistenza: `hotelos5.kmdimare-hub.com` e `hotelos5-api.kmdimare-hub.com` (confermati 22/12/2026)
+- [x] Login separato nei due siti con le stesse credenziali, niente cookie condiviso (confermato 22/12/2026)
 - [ ] Stile grafico: approvazione del prototipo (Fase 3)
 
 ## Fase 1 — Preparazione sul vecchio progetto
-- [ ] Cartella neutra per i file caricati (`/srv/dati/hotelos/uploads`) con ACL per `hotelos` e `gino`
+- [ ] Cartella neutra per i file caricati (`/srv/progetti/hotelos-dati/uploads`, fuori da entrambi i progetti, senza sudo) con ACL per `hotelos`
 - [ ] Migrazione: percorsi assoluti nel DB → relativi (`tesoreria_*`, `usali_import`), lettura tramite cartella base configurabile
 - [ ] Spostamento dei 426 MB di `uploads/` e verifica che Cash Flow e USALI aprano gli originali
-- [ ] Backup notturno (`hotelos-backup.sh`) aggiornato alla nuova cartella, verificato il mattino dopo
+- [ ] Backup notturno: **oggi salva solo il DB, non i file caricati** (scoperto 22/12/2026) → aggiungere rsync della cartella uploads sul Raspberry, verificato il mattino dopo
 - [ ] Token di sola lettura dedicato ai confronti vecchio/nuovo
 - [ ] Vecchio progetto in "manutenzione": nota in `CLAUDE.md`
 
