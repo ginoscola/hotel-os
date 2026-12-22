@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react'
 import { getUtenteCorrente } from './ProtectedRoute.jsx'
 import api from '../api/client.js'
 import { APP_VERSION } from '../version.js'
+
+const URL_NUOVA_VERSIONE = 'https://hotelos5.kmdimare-hub.com'
 import './NavBar.css'
 
 // ---------------------------------------------------------------------------
@@ -162,6 +164,11 @@ export default function NavBar() {
               className={['navbar-tasto', 'navbar-admin-link', location.pathname.startsWith('/admin') ? 'navbar-admin-link--active' : ''].filter(Boolean).join(' ')}>
               <IconaIngranaggio />
             </Link>
+          )}
+          {/* HotelOS v5 in costruzione: per ora solo agli admin (docs nel repository hotel-os-5) */}
+          {isAdmin && (
+            <a href={URL_NUOVA_VERSIONE} target="_blank" rel="noreferrer" className="navbar-tasto"
+              title="HotelOS v5, in costruzione: stessi dati e credenziali">Nuova versione</a>
           )}
           <span className="navbar-chi">
             {utente.username}

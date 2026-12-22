@@ -7,8 +7,8 @@
 > scrivendo la **regola valida oggi** nella sezione giusta, in poche righe; la storia (prove, numeri, versioni
 > intermedie) solo se serve a capire il perché. Questo file resta corto: niente storie di bug qui.
 > **Dopo ogni modifica testata**: commit dei file coinvolti e `git push origin main`.
-> **Progetto v5 in corso** (riscrittura organica, coesistenza sullo stesso DB): a inizio sessione leggere
-> `docs/v5-roadmap.md` ("Stato attuale"), a fine sessione spuntare le voci fatte e aggiungere una riga al registro.
+> **Progetto v5 in corso** in `/srv/progetti/hotel-os-5` (stesso DB): a inizio sessione leggere
+> `/srv/progetti/hotel-os-5/docs/v5-roadmap.md` ("Stato attuale"); a fine sessione aggiornarla lì (commit nel repo v5).
 > Questo progetto è **in manutenzione**: solo correzioni urgenti, nessuna nuova funzione (vanno in v5).
 > **Versionamento** (`frontend/src/version.js`, APP_VERSION + APP_VERSION_DATE a ogni commit): PATCH = fix/tweak,
 > MINOR = nuova funzionalità/sezione, MAJOR = nuovo modulo o redesign.
