@@ -6,8 +6,8 @@
 > Il file vive in `hotel-os/docs/` finché non esiste il repository v5 (punto 2.1); poi si sposta lì e qui resta un rimando.
 
 ## Stato attuale
-- **Fase in corso**: 1 — Preparazione sul vecchio progetto (Fase 0 chiusa salvo il prototipo, che si approva in Fase 3)
-- **Prossimo passo**: prova dall'interfaccia dei file originali (utente) e verifica del backup del 23/12; intanto si può partire con la Fase 2
+- **Fase in corso**: 2 — Fondamenta v5 (codice fatto e provato in locale; mancano i passi dell'utente: GitHub, installazione, Cloudflare)
+- **Prossimo passo**: utente → repository GitHub `hotel-os-5` + deploy key, `sudo bash deploy/installa.sh`, hostname Cloudflare `hotelos5`/`hotelos5-api`; poi prova online e link tra le due versioni (2.13)
 - **Moduli sul nuovo**: nessuno
 - **Aggiornato**: 22/12/2026
 
@@ -40,25 +40,26 @@ Revenue/Dashboard, Home, Produzione, Budget, Forecast.
 - [x] Cartella neutra per i file caricati (`/srv/progetti/hotelos-dati/uploads`, fuori da entrambi i progetti, senza sudo) con ACL per `hotelos`
 - [x] Migrazione `upl001_2026`: 214 percorsi assoluti → relativi (`tesoreria_*`, `usali_import`), `app/utils/archivio.py`, `HOTELOS_UPLOADS_DIR`
 - [x] Spostamento dei 426 MB di `uploads/` (400 file), collegamento simbolico al vecchio posto, 214/214 file del DB ritrovati
-- [ ] Prova dall'interfaccia: aprire un estratto conto, una fattura estera e un file USALI (**utente**)
+- [ ] Prova dall'interfaccia: fatture estere ok (22/12); restano un estratto conto e un file USALI (**utente**)
 - [x] Backup notturno: aggiunto rsync dei file caricati sul Raspberry (prima non erano salvati), prima copia fatta a mano (382 file, 426 MB)
 - [ ] Verifica del backup notturno del 23/12/2026 (`uploads_ok: true` nel log)
 - [x] Token di sola lettura per i confronti: spostato alla Fase 5, si crea quando serve
 - [x] Vecchio progetto in "manutenzione": nota in `CLAUDE.md`
 
 ## Fase 2 — Fondamenta v5
-- [ ] 2.1 Cartella `/srv/progetti/hotel-os-5`, repository GitHub privato, `CLAUDE.md` nuovo, `docs/moduli/` copiata
-- [ ] 2.2 Backend: struttura `app/modules/<modulo>/{models,schemas,service,router}.py`, configurazione, connessione al DB condiviso (nessuna migrazione)
-- [ ] 2.3 Modelli SQLAlchemy 2 tipizzati dello schema esistente + test che verifica l'allineamento allo schema reale
-- [ ] 2.4 Autenticazione condivisa (stessa tabella utenti e `SECRET_KEY`), permessi a scope `modulo:azione`
-- [ ] 2.5 Convenzioni comuni: errori, paginazione, filtri, `?conferma=true`, `on_conflict`
-- [ ] 2.6 Strumenti: uv, ruff, pytest su un DB di test **separato `hotel_os5_test`** (i test dei due progetti in parallelo sullo stesso DB si rovinerebbero a vicenda), generazione del client TypeScript da OpenAPI
-- [ ] 2.7 Frontend: Vite + TypeScript + Tailwind + shadcn/ui + TanStack Query/Table, tema dai token attuali (colori strutture, `#1e3a5f`)
-- [ ] 2.8 Layout responsive: sidebar su desktop, barra in basso su telefono, vista tablet; Ctrl+K; tema scuro
-- [ ] 2.9 PWA installabile (manifest, icone, service worker); sui telefoni si installa definitivamente dopo il passaggio a `hotelos.kmdimare-hub.com`
-- [ ] 2.10 Componenti base: tabella (schede su telefono), grafico standard (tooltip con totale, area passata, confronto), KPI tile, selettori mese/anno, modali, avvisi
-- [ ] 2.11 Server: servizio `hotelos5-backend` su :8010, nginx :8082 (sito) e :8083 (API), comando di riavvio
-- [ ] 2.12 Cloudflare: due hostname provvisori sul tunnel (**a mano dall'utente**, con guida)
+- [x] 2.1 Cartella `/srv/progetti/hotel-os-5`, git locale, chiave `~/.ssh/hotelos5_deploy_key` (host `github-hotelos5`), `CLAUDE.md`, `docs/architettura.md`, `docs/moduli/` copiata
+- [ ] 2.1b Repository GitHub privato `ginoscola/hotel-os-5` con la deploy key in scrittura (**utente**), primo push, roadmap spostata lì
+- [x] 2.2 Backend: struttura `app/modules/<modulo>/{models,schemas,service,router}.py`, configurazione, connessione al DB condiviso (nessuna migrazione)
+- [x] 2.3 Modelli SQLAlchemy 2 tipizzati (utenti, permessi, moduli, hotel, stagioni, config) + `test_schema.py` sullo schema reale: passa
+- [x] 2.4 Stessa tabella utenti e password (bcrypt compatibile), **chiave di firma diversa** + `aud=hotelos5`, scope `modulo:vedere|modificare|importare` + `admin` dalle tabelle del vecchio
+- [x] 2.5 Convenzioni comuni: errori, paginazione, filtri, `?conferma=true`, `on_conflict`
+- [x] 2.6 Strumenti: uv, ruff, pytest su un DB di test **separato `hotel_os5_test`** (i test dei due progetti in parallelo sullo stesso DB si rovinerebbero a vicenda), generazione del client TypeScript da OpenAPI
+- [x] 2.7 Frontend (React 19, TypeScript 5.9 — il 7 non è ancora supportato dagli strumenti, React Router 7, TanStack Table 8): Vite + TypeScript + Tailwind + shadcn/ui + TanStack Query/Table, tema dai token attuali (colori strutture, `#1e3a5f`)
+- [x] 2.8 Layout responsive: sidebar su desktop, barra in basso su telefono, vista tablet; Ctrl+K; tema scuro
+- [x] 2.9 PWA installabile (manifest, icone, service worker); sui telefoni si installa definitivamente dopo il passaggio a `hotelos.kmdimare-hub.com`
+- [x] 2.10 Componenti base: tabella (schede su telefono), grafico standard (tooltip con totale, area passata, confronto), KPI tile, selettori mese/anno, modali, avvisi
+- [ ] 2.11 Server: servizio `hotelos5-backend` su **:8030**, nginx **:8090** (sito) e **:8091** (API) — 8010/8082/8083 erano di KlanSwim; file pronti in `deploy/`, `hotelos5-restart` fatto; installazione `sudo bash deploy/installa.sh` (**utente**)
+- [ ] 2.12 Cloudflare: `hotelos5.kmdimare-hub.com` → `http://localhost:8090`, `hotelos5-api.kmdimare-hub.com` → `http://localhost:8091` (**utente**)
 - [ ] 2.13 Link di passaggio tra vecchia e nuova versione nelle due NavBar
 
 ## Fase 3 — Prototipo grafico
@@ -133,3 +134,4 @@ Legenda celle: vuota = da fare, `…` = in corso, `✓` = fatto.
 |---|---|---|
 | 22/12/2026 | server (VS Code) | Analisi del progetto attuale, report, decisione di procedere, roadmap creata; indirizzo finale = hotelos.kmdimare-hub.com |
 | 22/12/2026 | server (VS Code) | Fase 1: uploads in `/srv/progetti/hotelos-dati`, percorsi relativi (v4.62.1), backup dei file sul Raspberry |
+| 22/12/2026 | server (VS Code) | Fase 2: fondamenta v5 in `/srv/progetti/hotel-os-5` (5.0.0-alpha.1): 13 test backend + 12 frontend, schermate desktop/tablet/telefono ok; DB `hotel_os5_test` creato dall'utente |
