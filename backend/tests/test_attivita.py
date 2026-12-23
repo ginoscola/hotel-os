@@ -220,7 +220,9 @@ def test_api_ritardi_restano_fino_alla_spunta(client):
     r = client.get("/attivita").json()
     assert r["ritardi_dal"] == dal.isoformat()
     scad = [v["scadenza"] for v in r["in_ritardo"] if v["codice"] == "caparre"]
-    attese = [date(d.year, d.month, 15).isoformat() for d in (_mesi_fa(3), _mesi_fa(2), _mesi_fa(1))]
+    mesi = [_mesi_fa(3), _mesi_fa(2), _mesi_fa(1), _mesi_fa(0)]
+    # anche il mese in corso è in ritardo se il suo 15 è già passato (il test dipende dalla data di oggi)
+    attese = [date(d.year, d.month, 15).isoformat() for d in mesi if date(d.year, d.month, 15) < date.today()]
     assert scad == attese
     assert client.get("/attivita/riepilogo").json()["in_ritardo"] == len(r["in_ritardo"])
 

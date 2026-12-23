@@ -24,7 +24,7 @@ from types import SimpleNamespace
 from app.auth import richiedi_admin, richiedi_utente_attivo
 from app.database import Base, get_db
 from app.main import app
-from app.models.revenue import DailyRevenue, ImportSession  # noqa: F401
+from app.models.revenue import DailyRevenue, ImportSession
 from app.services.weekly_aggregator import settimana_di
 
 UPLOADS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "uploads"))
@@ -94,17 +94,29 @@ def _percorso(nome):
 
 
 def _importa_hotel(client, hotel_code):
-    """Importa la coppia di file reali per un hotel nel DB di test."""
-    with (
-        open(_percorso(f"PlanningForecast-{hotel_code}1.csv"), "rb") as f1,
-        open(_percorso(f"PlanningForecast-{hotel_code}2.csv"), "rb") as f2,
-    ):
-        resp = client.post(
-            f"/upload/coppia/{hotel_code}",
-            files={"file1": (f"PlanningForecast-{hotel_code}1.csv", f1), "file2": (f"PlanningForecast-{hotel_code}2.csv", f2)},
-        )
-    assert resp.status_code == 200
-    return resp.json()
+    """Carica la coppia di file reali per un hotel nel DB di test (parser + salvataggio come faceva
+    POST /upload/coppia, che dal v4.63.0 risponde 410: l'import Revenue è in HotelOS v5).
+    Nessun hotel ha la stagione configurata qui, quindi nessun filtro stagionale; snapshot = oggi."""
+    from app.services.file_parser import ParserCSV
+    righe = ParserCSV(hotel_code=hotel_code).parse_coppia(
+        path_file1=_percorso(f"PlanningForecast-{hotel_code}1.csv"),
+        path_file2=_percorso(f"PlanningForecast-{hotel_code}2.csv"),
+    )
+    assert righe
+    oggi = date.today()
+    nome = f"PlanningForecast-{hotel_code}1.csv / PlanningForecast-{hotel_code}2.csv"
+    db = client.app.dependency_overrides[get_db]().__next__()
+    try:
+        db.add_all(DailyRevenue(
+            hotel_code=r.hotel_code, data=r.data, rooms_sold=r.rooms_sold, rooms_available=r.rooms_available,
+            pax=r.pax, revenue_rooms=r.revenue_rooms, revenue_fnb=r.revenue_fnb, revenue_extra=r.revenue_extra,
+            revenue_total=r.revenue_total, nome_file=nome, snapshot_date=oggi,
+        ) for r in righe)
+        db.add(ImportSession(hotel_code=hotel_code, snapshot_date=oggi, righe_lette=len(righe),
+                             righe_inserite=len(righe), righe_aggiornate=0, righe_scartate=0, stato="success"))
+        db.commit()
+    finally:
+        db.close()
 
 
 # ---------------------------------------------------------------------------

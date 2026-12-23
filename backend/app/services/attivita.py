@@ -62,7 +62,8 @@ CATALOGO = [
     # ── Ogni settimana ──
     Attivita("revenue", "Revenue: PlanningForecast dei tre hotel", "Revenue", "settimanale", giorno=0,
              mesi=(3, 4, 5, 6, 7, 8, 9), parti=("DPH", "CLB", "INT"), link="/import",
-             nota="Due file per hotel; fatta se c'è la snapshot della settimana per ogni hotel."),
+             nota="Si importa in HotelOS v5 (Revenue → Importazione): due file per hotel; fatta se c'è la "
+                  "snapshot della settimana per ogni hotel."),
     Attivita("banca", "Estratti conto della banca (XML)", "Cash Flow", "settimanale", giorno=0,
              link="/tesoreria?tab=import&sez=banca", nota="Import e saldi → conto principale e POS."),
     Attivita("cassa", "Versamenti contanti in Cassa", "Corrispettivi", "settimanale", giorno=0, mesi=ESTATE,

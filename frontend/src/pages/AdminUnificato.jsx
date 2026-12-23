@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import SpostatoInV5 from '../components/SpostatoInV5.jsx'
 import { useSearchParams } from 'react-router-dom'
 import AdminUtenti from './AdminUtenti.jsx'
 import AdminCentriDiCosto from './AdminCentriDiCosto.jsx'
@@ -551,61 +552,11 @@ function RevenueImportMassivo() {
 }
 
 // ---------------------------------------------------------------------------
-// Revenue — Dati di test
+// Revenue — Dati di test: passati a HotelOS v5 con l'importazione (23/12/2026)
 // ---------------------------------------------------------------------------
 
 function RevenueDatiTest() {
-  const [stats, setStats] = useState(null)
-  const [loading, setLoading] = useState(false)
-  const avvisi = useAvvisi()
-  const conferma = useConferma()
-
-  const caricaStats = useCallback(async () => {
-    try {
-      const { data } = await api.get('/admin/test-stats')
-      setStats(data)
-    } catch { setStats(null) }
-  }, [])
-
-  useEffect(() => { caricaStats() }, [caricaStats])
-
-  async function handleCancella() {
-    if (!(await conferma({
-      titolo: 'Cancellare tutti i dati di test Revenue?',
-      messaggio: `Verranno eliminati ${stats.righe_revenue} righe revenue e ${stats.sessioni_import} sessioni import di test. L'operazione non è reversibile.`,
-      confermaLabel: 'Sì, cancella',
-      pericolo: true,
-    }))) return
-    setLoading(true)
-    try {
-      const { data } = await api.delete('/admin/test-data')
-      avvisi.successo(data.messaggio)
-      await caricaStats()
-    } catch (err) {
-      avvisi.errore(mostraErrore(err))
-    } finally { setLoading(false) }
-  }
-
-  return (
-    <div>
-      <PageHeader title="Dati di test — Revenue" />
-      <Card style={{ maxWidth: 720 }}>
-        {stats && (
-          <div className="ui-kpi-row">
-            <StatBox label="Righe revenue di test" value={stats.righe_revenue} />
-            <StatBox label="Sessioni import di test" value={stats.sessioni_import} />
-            <StatBox label="Totale record di test" value={stats.totale} highlight />
-          </div>
-        )}
-        {stats?.totale === 0 && <p className="ui-text-muted" style={{ margin: 0 }}>Nessun dato di test presente nel database.</p>}
-        {stats?.totale > 0 && (
-          <Button variant="danger" onClick={handleCancella} disabled={loading}>
-            {loading ? 'Cancellazione in corso…' : 'Cancella dati di test'}
-          </Button>
-        )}
-      </Card>
-    </div>
-  )
+  return <SpostatoInV5 titolo="Dati di test — Revenue" cosa="La gestione dei dati di test Revenue" />
 }
 
 // ---------------------------------------------------------------------------

@@ -1,5 +1,12 @@
 <!-- Spostato da CLAUDE.md il 07/11/2026, testo invariato: dove si legge "questa sezione" o "in CLAUDE.md" si intende questo file. Le regole generali restano in CLAUDE.md. -->
 
+## Importazione spostata in HotelOS v5 (v4.63.0, 23/12/2026)
+L'import dei CSV Revenue (coppia, bulk da cartella, dati di test) si fa **solo in HotelOS v5** (Revenue → Importazione,
+`/m/revenue/import`, con storico ed eliminazione del singolo import). Nella classica `POST /upload/coppia/{hotel}`,
+`POST /upload/bulk`, `GET|DELETE /admin/test-stats|test-data` rispondono **410** con il rimando (`MESSAGGIO_SPOSTATO`
+in `routers/upload.py`); le pagine `/import`, `/import-bulk` e Admin → Dati test mostrano `SpostatoInV5.jsx`.
+`file_parser.py` resta (lo usano i test e altri moduli); le regole sotto valgono anche per il parser di v5 (copia identica).
+
 ## Regole critiche Revenue CSV
 File sempre in coppia: file1 = RICAVI TRAT comprensivi ristorante, file2 = solo alloggio.
 - `revenue_rooms = file2.RICAVI_TRAT`

@@ -1,0 +1,23 @@
+import { Card, Messaggio, PageHeader } from './ui'
+
+const URL_IMPORT_V5 = 'https://hotelos5.kmdimare-hub.com/m/revenue/import'
+
+/** Rimando per le funzioni passate a HotelOS v5 (un modulo, un proprietario): qui si leggono, là si modificano. */
+export default function SpostatoInV5({ titolo, cosa }) {
+  return (
+    <div>
+      <PageHeader title={titolo} />
+      <Card style={{ maxWidth: 640 }}>
+        <Messaggio tipo="info">
+          {cosa} è passata a <strong>HotelOS v5</strong> il 23/12/2026: i file si caricano solo lì. Dashboard,
+          export e confronti di questa versione continuano a mostrare gli stessi dati.
+        </Messaggio>
+        <p style={{ margin: '12px 0 0' }}>
+          <a href={URL_IMPORT_V5} target="_blank" rel="noopener noreferrer" className="ui-btn ui-btn-primary">
+            Apri l'importazione in HotelOS v5
+          </a>
+        </p>
+      </Card>
+    </div>
+  )
+}

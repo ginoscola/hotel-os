@@ -68,7 +68,7 @@ inesistente e non aveva mai funzionato.
 **Statistiche Produzione**: `prod-categorie` (ProdCategorie), `prod-mapping` (ProdMappingDettagli — mapping testo Welcome→categoria)
 **Cash Flow**: `tes-conti`, `tes-categorie`, `tes-regole`, `tes-soglie`, `tes-affitti` (rate in data e %), `tes-interventi`, `tes-advertising` (advertising con carta e fornitori pagati con carta), `tes-ricorrenti`, `tes-mutuo`, `tes-fiscale`, `tes-previsione` (crescita uscite e scenari) (tutti in `pages/admin/AdminTesoreria.jsx`)
 Stagioni: `GET /hotels/{code}/seasons/{year}`, `POST /hotels/{code}/seasons` (upsert).
-Dati test: flag `is_test`; `GET|DELETE /admin/test-stats|test-data`, `GET|DELETE /dipendenti/admin/test-stats|test-data`.
+Dati test: flag `is_test`; `GET|DELETE /admin/test-stats|test-data` (Revenue: 410, spostato in v5 da v4.63.0), `GET|DELETE /dipendenti/admin/test-stats|test-data`.
 
 **Sidebar collassabile** (luglio 2026, troppi gruppi/voci per stare tutti espansi): ogni gruppo si
 apre/chiude cliccando il titolo, più due bottoni "Espandi"/"Comprimi" in cima per tutti i gruppi

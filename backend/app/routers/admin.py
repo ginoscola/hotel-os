@@ -1,4 +1,4 @@
-"""Router FastAPI — area admin: statistiche, gestione utenti, chiavi API degli agenti e cancellazione dati di test."""
+"""Router FastAPI — area admin: gestione utenti e chiavi API degli agenti (i dati di test Revenue sono in v5)."""
 
 from datetime import date, datetime
 from typing import Optional
@@ -9,35 +9,23 @@ from sqlalchemy.orm import Session
 from app.auth import SCRITTURE_AGENTI, genera_chiave_api, hash_password, richiedi_admin
 from app.database import get_db
 from pydantic import BaseModel, Field
-from app.models.revenue import ApiKey, DailyRevenue, ImportSession, Module, ModulePermission, User, UserModulePermission
+from app.models.revenue import ApiKey, Module, ModulePermission, User, UserModulePermission
+from app.routers.upload import MESSAGGIO_SPOSTATO
 from app.schemas.auth import UserCreate, UserRead, UserUpdate, ResetPasswordRequest
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(richiedi_admin)])
 
 
 @router.get("/test-stats")
-def statistiche_test(db: Session = Depends(get_db)):
-    """Restituisce il numero di righe di test presenti nelle tabelle."""
-    n_revenue = db.query(DailyRevenue).filter(DailyRevenue.is_test == True).count()
-    n_imports = db.query(ImportSession).filter(ImportSession.is_test == True).count()
-    return {
-        "righe_revenue": n_revenue,
-        "sessioni_import": n_imports,
-        "totale": n_revenue + n_imports,
-    }
+def statistiche_test():
+    """Dati di test Revenue: passati a HotelOS v5 con l'importazione (410)."""
+    raise HTTPException(status_code=410, detail=MESSAGGIO_SPOSTATO)
 
 
 @router.delete("/test-data")
-def cancella_dati_test(db: Session = Depends(get_db)):
-    """Elimina tutte le righe contrassegnate come test da daily_revenue e imports."""
-    n_revenue = db.query(DailyRevenue).filter(DailyRevenue.is_test == True).delete()
-    n_imports = db.query(ImportSession).filter(ImportSession.is_test == True).delete()
-    db.commit()
-    return {
-        "righe_revenue_cancellate": n_revenue,
-        "sessioni_import_cancellate": n_imports,
-        "messaggio": f"Cancellati {n_revenue} dati revenue e {n_imports} sessioni di import di test",
-    }
+def cancella_dati_test():
+    """Dati di test Revenue: passati a HotelOS v5 con l'importazione (410)."""
+    raise HTTPException(status_code=410, detail=MESSAGGIO_SPOSTATO)
 
 
 @router.get("/utenti", response_model=list[UserRead])

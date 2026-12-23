@@ -203,7 +203,7 @@ def test_endpoint_viewer_accessibile_con_token_viewer(client, utente_viewer):
 def test_endpoint_admin_rifiuta_viewer(client, utente_viewer):
     """Un endpoint richiedi_admin restituisce 403 se chiamato da un viewer."""
     headers = _header_viewer(utente_viewer)
-    resp = client.get("/admin/test-stats", headers=headers)
+    resp = client.get("/admin/utenti", headers=headers)
     assert resp.status_code == 403
     assert "amministratori" in resp.json()["detail"].lower()
 
@@ -211,7 +211,7 @@ def test_endpoint_admin_rifiuta_viewer(client, utente_viewer):
 def test_endpoint_admin_accessibile_con_token_admin(client, utente_admin):
     """Un admin può accedere agli endpoint richiedi_admin."""
     headers = _header_admin(utente_admin)
-    resp = client.get("/admin/test-stats", headers=headers)
+    resp = client.get("/admin/utenti", headers=headers)
     assert resp.status_code == 200
 
 
