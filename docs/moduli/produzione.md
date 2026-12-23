@@ -8,9 +8,12 @@ controllo incrociato). **Questo file = regole valide oggi.** Storie dei bug e pr
 L'import di StatisticheProduzione.xlsx e i dati di test si fanno **solo in HotelOS v5** (Produzione → Import /
 Dati di test). Qui `POST /produzione/import` e `DELETE /produzione/import/{id}` rispondono **410** con il rimando
 (`MESSAGGIO_SPOSTATO` in `produzione_import.py`); le schede Import (rimando + storico in lettura) e Dati di test
-(rimando). La logica resta in `importa_file()`, usata dai test per caricare i dati. Restano scrivibili qui, per ora,
-categorie, mapping, ricalcolo e Occupazione e Consumo (il PUT serve anche alla chiave API degli agenti per le utenze,
-fino ai token di v5).
+(rimando). La logica resta in `importa_file()`, usata dai test per caricare i dati.
+Dalla 4.64.1 anche **categorie, mapping e ricalcolo** si modificano solo in v5 (Produzione → Categorie / Mapping): qui
+POST/PUT `/produzione/categorie`, POST/PUT/DELETE `/produzione/mapping-dettagli` e `POST /produzione/ricalcola-categorie`
+rispondono 410 (`MESSAGGIO_IMPOSTAZIONI_V5` in `produzione_report.py`), Admin → Categorie e Mapping mostrano il
+rimando; le letture restano. Resta scrivibile qui Occupazione e Consumo (il PUT serve anche alla chiave API degli
+agenti per le utenze, fino ai token di v5).
 
 ## Struttura
 - `StatisticheProduzione.jsx` = tab router: Import, Produzione giornaliera, Analisi canali, Analisi trattamenti,

@@ -9,7 +9,6 @@ from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
 from sqlalchemy import Integer, cast, extract, func, literal_column
 from sqlalchemy.orm import Session
 
@@ -17,7 +16,6 @@ from app.auth import richiedi_admin, richiedi_utente_attivo
 from app.database import get_db
 from app.models.produzione import ProdCategoria, ProdDettaglioCategoria, ProdRiga
 from app.routers.produzione_shared import STRUTTURE_HOTEL, aggrega_somme, query_report, somme_per
-from app.services.prod_parser import _carica_mapping_dettagli, _categoria_id_da_articolo
 from app.services.weekly_aggregator import settimana_di
 
 router = APIRouter(dependencies=[Depends(richiedi_utente_attivo)])
@@ -355,53 +353,20 @@ def lista_categorie(db: Session = Depends(get_db)):
     ]
 
 
-class CategoriaInput(BaseModel):
-    code: str
-    name: str
-    descrizione: Optional[str] = None
-    includi_report: bool = True
-    ordine: int = 0
-    colore: Optional[str] = None
-    attivo: bool = True
-    tariffa_riferimento: Optional[float] = None
-
-
-class CategoriaUpdate(BaseModel):
-    name: Optional[str] = None
-    descrizione: Optional[str] = None
-    includi_report: Optional[bool] = None
-    ordine: Optional[int] = None
-    colore: Optional[str] = None
-    attivo: Optional[bool] = None
-    tariffa_riferimento: Optional[float] = None
+# Categorie, mapping e ricalcolo passati a HotelOS v5 il 23/12/2026 (un modulo, un proprietario): gli indirizzi di
+# scrittura rispondono 410 con il rimando, le letture restano. Logica in v5 (`impostazioni.py`) e nel git log.
+URL_IMPOSTAZIONI_V5 = "https://hotelos5.kmdimare-hub.com/m/produzione/categorie"
+MESSAGGIO_IMPOSTAZIONI_V5 = f"Categorie e mapping di Statistiche Produzione si modificano in HotelOS v5: {URL_IMPOSTAZIONI_V5}"
 
 
 @router.post("/categorie")
-def crea_categoria(body: CategoriaInput, db: Session = Depends(get_db), _=Depends(richiedi_admin)):
-    if db.query(ProdCategoria).filter(ProdCategoria.code == body.code).first():
-        raise HTTPException(status_code=400, detail=f"Categoria '{body.code}' già esistente")
-    cat = ProdCategoria(**body.model_dump())
-    db.add(cat)
-    db.commit()
-    return {'id': cat.id}
+def crea_categoria(_=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_IMPOSTAZIONI_V5)
 
 
 @router.put("/categorie/{categoria_id}")
-def aggiorna_categoria(categoria_id: int, body: CategoriaUpdate, db: Session = Depends(get_db), _=Depends(richiedi_admin)):
-    cat = db.query(ProdCategoria).filter(ProdCategoria.id == categoria_id).first()
-    if not cat:
-        raise HTTPException(status_code=404, detail="Categoria non trovata")
-    for campo, valore in body.model_dump(exclude_unset=True).items():
-        setattr(cat, campo, valore)
-    db.commit()
-    return {'id': cat.id}
-
-
-class MappingInput(BaseModel):
-    dettaglio_originale: str
-    categoria_id: int
-    categoria_da_prezzo: bool = False
-    conta_come_pasto: bool = False
+def aggiorna_categoria(categoria_id: int, _=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_IMPOSTAZIONI_V5)
 
 
 @router.get("/mapping-dettagli")
@@ -443,69 +408,23 @@ def altro_da_smistare(db: Session = Depends(get_db), _=Depends(richiedi_admin)):
 
 
 @router.post("/mapping-dettagli")
-def crea_mapping(body: MappingInput, db: Session = Depends(get_db), _=Depends(richiedi_admin)):
-    esiste = db.query(ProdDettaglioCategoria).filter(
-        func.lower(ProdDettaglioCategoria.dettaglio_originale) == body.dettaglio_originale.strip().lower()
-    ).first()
-    if esiste:
-        raise HTTPException(status_code=400, detail=f"Mapping per '{body.dettaglio_originale}' già esistente")
-    riga = ProdDettaglioCategoria(
-        dettaglio_originale=body.dettaglio_originale.strip(),
-        categoria_id=body.categoria_id, categoria_da_prezzo=body.categoria_da_prezzo,
-        conta_come_pasto=body.conta_come_pasto,
-    )
-    db.add(riga)
-    db.commit()
-    return {'id': riga.id}
+def crea_mapping(_=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_IMPOSTAZIONI_V5)
 
 
 @router.put("/mapping-dettagli/{mapping_id}")
-def aggiorna_mapping(mapping_id: int, body: MappingInput, db: Session = Depends(get_db), _=Depends(richiedi_admin)):
-    riga = db.query(ProdDettaglioCategoria).filter(ProdDettaglioCategoria.id == mapping_id).first()
-    if not riga:
-        raise HTTPException(status_code=404, detail="Mapping non trovato")
-    riga.dettaglio_originale = body.dettaglio_originale.strip()
-    riga.categoria_id = body.categoria_id
-    riga.categoria_da_prezzo = body.categoria_da_prezzo
-    riga.conta_come_pasto = body.conta_come_pasto
-    db.commit()
-    return {'id': riga.id}
+def aggiorna_mapping(mapping_id: int, _=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_IMPOSTAZIONI_V5)
 
 
 @router.delete("/mapping-dettagli/{mapping_id}")
-def elimina_mapping(mapping_id: int, db: Session = Depends(get_db), _=Depends(richiedi_admin)):
-    riga = db.query(ProdDettaglioCategoria).filter(ProdDettaglioCategoria.id == mapping_id).first()
-    if not riga:
-        raise HTTPException(status_code=404, detail="Mapping non trovato")
-    db.delete(riga)
-    db.commit()
-    return {'eliminato': mapping_id}
+def elimina_mapping(mapping_id: int, _=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_IMPOSTAZIONI_V5)
 
 
 @router.post("/ricalcola-categorie")
-def ricalcola_categorie(db: Session = Depends(get_db), _=Depends(richiedi_admin)):
-    """Riassegna categoria_id a tutte le prod_righe esistenti applicando il mapping attuale.
-
-    categoria_id viene scritto una sola volta in fase di import (prod_parser.parse_xlsx),
-    leggendo prod_dettaglio_categoria in quel momento: una modifica al mapping fatta dopo
-    (es. smistare 'Caffè' da Altro a Bar Caffetteria) non tocca le righe già salvate, che
-    restano nella vecchia categoria finché non si ricalcola esplicitamente qui — senza dover
-    ri-importare i file originali.
-    """
-    categorie_by_id = {c.id: c for c in db.query(ProdCategoria).all()}
-    mapping_dettagli = _carica_mapping_dettagli(db)
-
-    n_aggiornate = 0
-    righe = db.query(ProdRiga).filter(ProdRiga.is_test.is_(False)).all()
-    for r in righe:
-        nuova_categoria_id = _categoria_id_da_articolo(
-            r.dettaglio_originale, float(r.prezzo_lordo), mapping_dettagli, categorie_by_id,
-        )
-        if nuova_categoria_id != r.categoria_id:
-            r.categoria_id = nuova_categoria_id
-            n_aggiornate += 1
-    db.commit()
-    return {'n_righe_esaminate': len(righe), 'n_righe_aggiornate': n_aggiornate}
+def ricalcola_categorie(_=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_IMPOSTAZIONI_V5)
 
 
 def _valori_distinti(db: Session, campo) -> list[str]:

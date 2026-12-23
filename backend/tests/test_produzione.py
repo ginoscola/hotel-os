@@ -339,60 +339,24 @@ class TestImport:
         assert any(i['id'] == r.json()['id'] for i in storico)
 
 
-class TestRicalcolaCategorie:
-    def test_ricalcola_applica_mapping_a_righe_gia_importate(self, client, TestSession):
-        """Bug reale: creare un mapping in Admin (es. 'Caffè' -> Bar Caffetteria) non tocca le
-        righe già importate — categoria_id viene scritto una sola volta in fase di import.
-        Serve un ricalcolo esplicito (stesso pattern di /dipendenti/ricalcola-cc-anno)."""
-        _importa_file_test(client, is_test=False)
+class TestImpostazioniSpostateInV5:
+    def test_scritture_categorie_mapping_ricalcolo_rispondono_410(self, client):
+        """Categorie, mapping e ricalcolo passati a HotelOS v5 il 23/12/2026 (logica e test lì): qui 410, letture invariate."""
+        corpo_map = {'dettaglio_originale': 'X', 'categoria_id': 1}
+        for metodo, url, corpo in (
+            ('post', "/produzione/categorie", {'code': 'x', 'name': 'X'}),
+            ('put', "/produzione/categorie/1", {'name': 'X'}),
+            ('post', "/produzione/mapping-dettagli", corpo_map),
+            ('put', "/produzione/mapping-dettagli/1", corpo_map),
+            ('delete', "/produzione/mapping-dettagli/1", None),
+            ('post', "/produzione/ricalcola-categorie", None),
+        ):
+            r = client.request(metodo.upper(), url, json=corpo)
+            assert r.status_code == 410, url
+            assert "hotelos5" in r.json()['detail']
+        assert client.get("/produzione/categorie").status_code == 200
+        assert client.get("/produzione/mapping-dettagli").status_code == 200
 
-        db = TestSession()
-        try:
-            riga_altro = (
-                db.query(ProdRiga)
-                .join(ProdCategoria, ProdCategoria.id == ProdRiga.categoria_id)
-                .filter(ProdCategoria.code == 'altro', ProdRiga.is_riassetto.is_(False))
-                .first()
-            )
-            assert riga_altro is not None, "serve almeno una riga reale non mappata nel file di test"
-            dettaglio = riga_altro.dettaglio_originale
-        finally:
-            db.close()
-
-        cat = client.post("/produzione/categorie", json={
-            'code': 'bar_caffetteria', 'name': 'Bar Caffetteria',
-            'includi_report': True, 'ordine': 50, 'attivo': True,
-        }).json()
-
-        m = client.post("/produzione/mapping-dettagli", json={
-            'dettaglio_originale': dettaglio, 'categoria_id': cat['id'], 'categoria_da_prezzo': False,
-        })
-        assert m.status_code == 200
-
-        # Prima del ricalcolo: la riga già importata resta nella vecchia categoria ('altro')
-        db = TestSession()
-        try:
-            riga_prima = db.query(ProdRiga).filter(ProdRiga.dettaglio_originale == dettaglio).first()
-            assert riga_prima.categoria_id != cat['id']
-        finally:
-            db.close()
-
-        r = client.post("/produzione/ricalcola-categorie")
-        assert r.status_code == 200
-        assert r.json()['n_righe_aggiornate'] >= 1
-
-        db = TestSession()
-        try:
-            righe_dopo = db.query(ProdRiga).filter(ProdRiga.dettaglio_originale == dettaglio).all()
-            assert len(righe_dopo) >= 1
-            assert all(rr.categoria_id == cat['id'] for rr in righe_dopo)
-        finally:
-            db.close()
-
-
-# ---------------------------------------------------------------------------
-# Report
-# ---------------------------------------------------------------------------
 
 class TestReport:
     def test_riassetto_escluso_dai_report(self, client):
