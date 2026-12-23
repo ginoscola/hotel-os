@@ -91,7 +91,7 @@ gli ospiti Du Parc restano nel F&B del budget DPH, quindi nessun doppio conteggi
 Mosso nel suo complesso. Consuntivo = `corrispettivi_manuali.arrangiamenti_lordo` (non test), per settimana.
 Logica in `services/budget_ristoranti.py`, router `budget_ristoranti.py` (prefix `/budget-ristoranti`:
 `GET /{anno}`, `PUT /{anno}/{week_start}` — importo null cancella —, `POST /{anno}/precompila` = settimana −364
-gg, `GET /{anno}/export`). Griglia: dalla prima apertura all'ultima chiusura degli hotel + settimane con dati
+gg, `GET /{anno}/export`: colonna Mese = `MESI_IT[mese - 1]`, fino alla 4.64.4 scriveva il mese dopo). Griglia: dalla prima apertura all'ultima chiusura degli hotel + settimane con dati
 (nessuna stagione propria). Scostamento **solo su settimane chiuse con budget e consuntivo**; proiezione =
 consuntivo delle chiuse, altrimenti budget (niente pickup: nessuna prenotazione). `GET /budget/gruppo/{anno}/
 confronto` espone `ristoranti`: la scheda Gruppo li somma ai ricavi, KPI camere solo hotel. La Home usa

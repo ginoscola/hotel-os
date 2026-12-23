@@ -165,6 +165,14 @@ def test_export(client, formato):
     assert 'Budget_ristoranti_2026_v1' in r.headers['content-disposition']
 
 
+def test_export_mese_della_settimana(client):
+    # Il mese scritto accanto alla settimana è quello contabile, non il successivo
+    _put(client, WS_1, 'MMS', 1200)
+    righe = client.get("/budget-ristoranti/2026/export?formato=csv").content.decode('utf-8-sig').splitlines()
+    riga = next(r for r in righe if WS_1.strftime('%d/%m/%Y') in r)
+    assert ';giu;' in riga or ',giu,' in riga
+
+
 def test_gruppo_aggiunge_ristoranti_senza_toccare_gli_hotel(client):
     _put(client, WS_1, 'MMS', 1200)
     d = client.get("/budget/gruppo/2026/confronto").json()

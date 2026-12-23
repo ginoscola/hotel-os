@@ -136,7 +136,7 @@ def export(
 
     righe = []
     for s in dati['settimane']:
-        riga = [cella_data(date.fromisoformat(s['week_start'])), MESI_IT[s['mese']]]
+        riga = [cella_data(date.fromisoformat(s['week_start'])), MESI_IT[s['mese'] - 1]]  # MESI_IT parte da gennaio = 0
         for c in RISTORANTI:
             riga += [e(s[c]['budget']), e(s[c]['consuntivo']), e(s[c]['scostamento'])]
         celle = [s[c] for c in RISTORANTI]
