@@ -6,7 +6,6 @@ import AdminCentriDiCosto from './AdminCentriDiCosto.jsx'
 import AdminBackup from './admin/AdminBackup.jsx'
 import AdminUiKit from './admin/AdminUiKit.jsx'
 import AdminUsaliCategorieKpi from './admin/AdminUsaliCategorieKpi.jsx'
-import AdminBudgetPrevisione from './admin/AdminBudgetPrevisione.jsx'
 import AdminWave from './admin/AdminWave.jsx'
 import AdminUsaliFnb from './admin/AdminUsaliFnb.jsx'
 import AdminAttivita from './admin/AdminAttivita.jsx'
@@ -227,7 +226,11 @@ function Contenuto({ sezione }) {
   )
   if (sezione === 'revenue-import') return <RevenueImportMassivo />
   if (sezione === 'revenue-test')  return <RevenueDatiTest />
-  if (sezione === 'budget-previsione') return <AdminBudgetPrevisione />
+  if (sezione === 'budget-previsione') return (
+    <SpostatoInV5 titolo="Budget — previsione fine stagione" url="https://hotelos5.kmdimare-hub.com/m/budget/previsione"
+      etichetta="Apri la previsione in HotelOS v5"
+      messaggio={<>Controllo dell'algoritmo, correttivi e parametri della previsione di fine stagione sono in <strong>HotelOS v5</strong> (Budget → Previsione) dal 23/12/2026. La Proiezione di questa versione continua a usare gli stessi correttivi e parametri.</>} />
+  )
   if (sezione === 'wave-storico') return <AdminWave />
   if (sezione === 'attivita') return <AdminAttivita />
   if (sezione === 'dip-cc')           return <DipCentriDiCosto />

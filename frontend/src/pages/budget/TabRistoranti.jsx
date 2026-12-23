@@ -2,10 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import api from '../../api/client.js'
 import { ExportMenu } from '../../components/ExportMenu.jsx'
 import {
-  Button, HotelTag, Input, KpiTile, Loading, Messaggio, SectionTitle, Table, Td, Th, useAvvisi, useConferma,
+  HotelTag, KpiTile, Loading, Messaggio, SectionTitle, Table, Td, Th,
 } from '../../components/ui'
-import { isAdmin } from '../../utils/auth.js'
-import { formatEuro, formatN, mostraErrore } from '../../utils/format.js'
+import { formatEuro, mostraErrore } from '../../utils/format.js'
 import { coloreSegno, conSegno } from './helpers.js'
 
 const MESI = ['', 'Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno',
@@ -15,37 +14,13 @@ const fmtGiorno = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 const conSegnoEuro = (v) => conSegno(v, formatEuro)
 const zeroComeVuoto = (v) => v ? formatEuro(v) : '—'
 
-function CellaBudget({ valore, note, modificabile, onSalva }) {
-  const [bozza, setBozza] = useState(null)
-  if (!modificabile) return <span title={note || undefined}>{zeroComeVuoto(valore)}</span>
-  const salva = async () => {
-    if (bozza === null) return
-    const nuovo = bozza.trim() === '' ? null : Number(bozza.replace(',', '.'))
-    if (nuovo !== (valore ?? null)) await onSalva(nuovo)
-    setBozza(null)
-  }
-  return (
-    <Input
-      type="text"
-      inputMode="decimal"
-      value={bozza ?? (valore ?? '')}
-      title={note || undefined}
-      onChange={e => setBozza(e.target.value)}
-      onBlur={salva}
-      onKeyDown={e => e.key === 'Enter' && e.target.blur()}
-      style={{ width: 90, textAlign: 'right' }}
-      aria-label="Budget"
-    />
-  )
+function CellaBudget({ valore, note }) {
+  return <span title={note || undefined}>{zeroComeVuoto(valore)}</span>
 }
 
 export default function TabRistoranti({ anno, version }) {
   const [dati, setDati] = useState(null)
   const [errore, setErrore] = useState(null)
-  const [precompilando, setPrecompilando] = useState(false)
-  const avvisi = useAvvisi()
-  const conferma = useConferma()
-  const admin = isAdmin()
 
   const carica = useCallback(async () => {
     try {
@@ -58,55 +33,6 @@ export default function TabRistoranti({ anno, version }) {
   }, [anno, version])
 
   useEffect(() => { setDati(null); carica() }, [carica])
-
-  async function salva(week, codice, importo) {
-    if (importo !== null && (!Number.isFinite(importo) || importo < 0)) {
-      avvisi.errore('Inserire un importo valido, non negativo')
-      return
-    }
-    try {
-      await api.put(`/budget-ristoranti/${anno}/${week}`, { struttura_code: codice, version, importo })
-      await carica()
-    } catch (e) {
-      avvisi.errore(mostraErrore(e, 'Errore salvataggio budget'))
-    }
-  }
-
-  async function precompila() {
-    const annoPrec = anno - 1
-    if (!(await conferma({
-      titolo: `Riempire con i dati ${annoPrec}?`,
-      messaggio: `Ogni settimana riceve l'incasso reale della settimana corrispondente del ${annoPrec}. ` +
-        `Versione ${version}. Le settimane senza incassi ${annoPrec} restano vuote.`,
-      confermaLabel: 'Riempi',
-    }))) return
-    let sovrascrivi = false
-    if (dati?.totali.totale.budget > 0) {
-      sovrascrivi = await conferma({
-        titolo: 'Ci sono già settimane compilate',
-        messaggio: 'Sovrascriverle o riempire solo quelle vuote?',
-        confermaLabel: 'Sovrascrivi tutto',
-        annullaLabel: 'Solo le vuote',
-        pericolo: true,
-      })
-    }
-    setPrecompilando(true)
-    try {
-      const { data } = await api.post(
-        `/budget-ristoranti/${anno}/precompila?version=${version}&sovrascrivi=${sovrascrivi}`
-      )
-      if (data.n_compilate === 0 && data.n_saltate === 0) {
-        avvisi.attenzione(`Nessun incasso ${annoPrec} da cui riempire`)
-      } else {
-        avvisi.successo(`Compilate ${formatN(data.n_compilate)} celle con i dati ${annoPrec}`)
-      }
-      await carica()
-    } catch (e) {
-      avvisi.errore(mostraErrore(e, 'Errore riempimento da anno precedente'))
-    } finally {
-      setPrecompilando(false)
-    }
-  }
 
   if (errore) return <Messaggio tipo="err" onChiudi={() => setErrore(null)}>{errore}</Messaggio>
   if (!dati) return <Loading />
@@ -121,11 +47,12 @@ export default function TabRistoranti({ anno, version }) {
         Il consuntivo viene dai corrispettivi inseriti a mano.
       </p>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 16, flexWrap: 'wrap' }}>
-        {admin && (
-          <Button variant="secondary" onClick={precompila} disabled={precompilando}>
-            {precompilando ? 'Riempimento…' : `Riempi con dati ${anno - 1}`}
-          </Button>
-        )}
+        <Messaggio tipo="info">
+          Dal 23/12/2026 il budget dei ristoranti si scrive in <strong>HotelOS v5</strong> (anche il riempimento
+          dall'anno precedente); qui resta la consultazione.{' '}
+          <a href={`https://hotelos5.kmdimare-hub.com/m/budget/ristoranti?anno=${anno}${version !== 'v1' ? `&versione=${version}` : ''}`}
+            target="_blank" rel="noopener noreferrer">Apri il budget ristoranti in HotelOS v5</a>
+        </Messaggio>
         <div style={{ marginLeft: 'auto' }}>
           <ExportMenu
             url={`/budget-ristoranti/${anno}/export?version=${version}`}
@@ -177,12 +104,7 @@ export default function TabRistoranti({ anno, version }) {
                   const c = s[r.code]
                   return [
                     <Td key={`${r.code}-b`} num gruppo>
-                      <CellaBudget
-                        valore={c.budget}
-                        note={c.note}
-                        modificabile={admin}
-                        onSalva={v => salva(s.week_start, r.code, v)}
-                      />
+                      <CellaBudget valore={c.budget} note={c.note} />
                     </Td>,
                     <Td key={`${r.code}-c`} num>{c.consuntivo != null ? formatEuro(c.consuntivo) : '—'}</Td>,
                     <Td key={`${r.code}-s`} num style={{ color: coloreSegno(c.scostamento) }}>{conSegnoEuro(c.scostamento)}</Td>,

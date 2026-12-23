@@ -1,5 +1,14 @@
 <!-- Spostato da CLAUDE.md il 07/11/2026, testo invariato: dove si legge "questa sezione" o "in CLAUDE.md" si intende questo file. Le regole generali restano in CLAUDE.md. -->
 
+## Scritture spostate in HotelOS v5 (v4.65.0, 23/12/2026)
+Il Budget si inserisce e si modifica **solo in HotelOS v5** (`/m/budget`): settimane, nuove versioni, import Excel,
+riempimento dall'anno precedente, budget ristoranti, correttivi e parametri della previsione. Nella classica le
+scritture (`PUT/POST /budget/...`, `/budget-ristoranti/...`, `PUT /budget-previsione/...`) rispondono **410** con il
+rimando (`MESSAGGIO_BUDGET_V5` in `routers/budget.py`); letture, confronti, proiezione, gruppo ed export restano.
+Inserimento e Ristoranti in sola lettura con il link a v5; Admin → Previsione fine stagione mostra il rimando.
+`_calcola_e_salva()` resta solo per i test che caricano dati; `budget_importer.py` e `AdminBudgetPrevisione.jsx`
+tolti (logica in v5, `app/modules/budget/`). Le regole sotto valgono anche per v5.
+
 ## Modulo Budget
 4 input settimanali: occupancy_budget (%), adr_budget, adr_fnb_budget, adr_extra_budget.
 `rooms_sold_budget = round(occupancy/100 * rooms_available)`. KPI derivati calcolati in `budget_calculator.py`.

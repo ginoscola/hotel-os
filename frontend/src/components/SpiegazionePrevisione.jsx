@@ -1,6 +1,6 @@
 // Pulsante "Come funziona la previsione?" + finestra con la spiegazione dell'algoritmo della
 // proiezione fine stagione (services/pickup_forecast.py). Usato nella tab Proiezione del Budget e
-// in Admin → Budget → Previsione fine stagione. Se cambia l'algoritmo, aggiornare anche questo testo.
+// (fino al 23/12/2026) in Admin → Budget → Previsione fine stagione, oggi in HotelOS v5. Se cambia l'algoritmo, aggiornare anche questo testo.
 import { useState, useEffect } from 'react'
 import api from '../api/client.js'
 import { Badge, Button, Modal, Table, Td } from './ui'
@@ -76,7 +76,7 @@ export default function SpiegazionePrevisione({ variant = 'ghost', size = 'sm' }
 
             <h4>Il correttivo</h4>
             <p>
-              Ogni stagione ha il suo andamento. Da Admin si può impostare un correttivo % per hotel,
+              Ogni stagione ha il suo andamento. In HotelOS v5 (Budget → Previsione) si può impostare un correttivo % per hotel,
               per stagione o per singolo mese: agisce <strong>solo sulle vendite attese</strong>, mai sul
               prenotato. Nell'esempio, con −20% le vendite attese passano da 16.500 a 13.200 € e la
               previsione a 43.200 €. Avvicinandosi alla data le vendite attese si riducono, quindi
@@ -91,7 +91,7 @@ export default function SpiegazionePrevisione({ variant = 'ghost', size = 'sm' }
               Nella prova sulla stagione 2026 l'errore sul ricavo di stagione è stato dell'1–2,5% già
               da marzo, contro il 40–70% del solo prenotato. È una stima ottimistica (le differenze
               vere tra un anno e l'altro non c'erano); realisticamente ci si può aspettare 5–10% a inizio
-              stagione, che si riduce man mano. Admin → Budget → Previsione fine stagione mostra
+              stagione, che si riduce man mano. HotelOS v5 (Budget → Previsione) mostra
               quanto sta sbagliando l'algoritmo nella stagione in corso e suggerisce il correttivo.
             </p>
             <p className="ui-text-muted">

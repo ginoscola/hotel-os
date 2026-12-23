@@ -1,21 +1,17 @@
 """Endpoint per la gestione del budget settimanale per hotel.
 
-Struttura endpoint:
-    PUT  /budget/{hotel_code}/{season_year}/{week_start}  → salva/aggiorna singola settimana
-    POST /budget/{hotel_code}/{season_year}               → upsert lista settimane (legacy)
-    POST /budget/{hotel_code}/{season_year}/bulk          → inserimento multiplo
+Struttura endpoint (lettura):
     GET  /budget/{hotel_code}/{season_year}               → lista budget
     GET  /budget/{hotel_code}/{season_year}/{week_start}  → singola settimana
     GET  /budget/{hotel_code}/{season_year}/versions      → versioni disponibili
-    POST /budget/{hotel_code}/{season_year}/version       → crea nuova versione
     GET  /budget/{hotel_code}/{season_year}/confronto     → actual vs budget settimanale
     GET  /budget/{hotel_code}/{season_year}/confronto/mensile  → confronto aggregato per mese
     GET  /budget/{hotel_code}/{season_year}/proiezione    → proiezione fine stagione
-    GET  /budget/{hotel_code}/{season_year}/export        → export tab Inserimento (xlsx reimportabile)
-    POST /budget/{hotel_code}/{season_year}/import-excel  → importa da .xlsx
-    POST /budget/{hotel_code}/{season_year}/precompila-anno-precedente → riempie dal consuntivo anno-1
+    GET  /budget/{hotel_code}/{season_year}/export        → export tab Inserimento (xlsx reimportabile in v5)
     GET  /budget/gruppo/{season_year}/confronto           → confronto gruppo
     GET  /budget/gruppo/{season_year}/proiezione          → proiezione gruppo
+Scritture (PUT settimana, POST legacy, bulk, version, import-excel, precompila-anno-precedente) → 410:
+passate a HotelOS v5 il 23/12/2026.
 """
 
 from __future__ import annotations
@@ -28,7 +24,7 @@ from decimal import Decimal
 from typing import List, Optional
 
 import openpyxl
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query
 from openpyxl.styles import Font
 from pydantic import BaseModel
 from sqlalchemy import func
@@ -39,7 +35,6 @@ from app.auth import richiedi_admin, richiedi_utente_attivo
 from app.database import get_db
 from app.models.revenue import BudgetEntry, DailyRevenue, Hotel, HotelSeason
 from app.services.budget_calculator import KPIBudget, calcola_kpi_budget, calcola_mese_contabile
-from app.services.budget_importer import importa_budget_excel
 from app.services.budget_ristoranti import riepilogo_gruppo as riepilogo_ristoranti_gruppo
 from app.services.pickup_forecast import parametri_hotel, previsione_stagione
 from app.services.weekly_aggregator import settimana_di
@@ -48,36 +43,18 @@ from app.routers.export import (
 )
 from app.utils.locale_it import MESI_IT
 
+# Le scritture del Budget sono passate a HotelOS v5 il 23/12/2026 (un modulo, un proprietario): gli indirizzi di
+# scrittura (anche di /budget-ristoranti e /budget-previsione) rispondono 410 con il rimando, le letture restano.
+# `_calcola_e_salva()` resta per i test che caricano dati; il resto della logica è in v5 (`app/modules/budget/`).
+URL_BUDGET_V5 = "https://hotelos5.kmdimare-hub.com/m/budget"
+MESSAGGIO_BUDGET_V5 = f"Il Budget si modifica in HotelOS v5: {URL_BUDGET_V5}"
+
 router = APIRouter(prefix="/budget", tags=["budget"], dependencies=[Depends(richiedi_utente_attivo)])
 
 
 # ---------------------------------------------------------------------------
 # Schemi Pydantic
 # ---------------------------------------------------------------------------
-
-class BudgetSettimanaInput(BaseModel):
-    week_start: date
-    version: str = 'v1'
-    # 4 input manuali
-    occupancy: Optional[float] = None     # % occupazione 0-100 (input principale)
-    adr: Optional[float] = None           # prezzo medio camera €
-    adr_fnb: Optional[float] = None       # F&B medio per camera venduta €
-    adr_extra: Optional[float] = None     # Extra medio per camera venduta €
-    notes: Optional[str] = None
-    # campo legacy per import Excel con camere_vendute invece di occupancy
-    camere_vendute: Optional[int] = None
-
-
-class BudgetSettimanaSingolaInput(BaseModel):
-    """Come BudgetSettimanaInput ma senza week_start: nel PUT della singola settimana
-    week_start arriva già dal path e la funzione usa quello, mai il campo nel body."""
-    version: str = 'v1'
-    occupancy: Optional[float] = None
-    adr: Optional[float] = None
-    adr_fnb: Optional[float] = None
-    adr_extra: Optional[float] = None
-    notes: Optional[str] = None
-    camere_vendute: Optional[int] = None
 
 
 class BudgetSettimanaOutput(BaseModel):
@@ -113,11 +90,6 @@ class BudgetSettimanaOutput(BaseModel):
 
     model_config = {"from_attributes": True}
 
-
-class NuovaVersioneInput(BaseModel):
-    source_version: str
-    new_version: str
-    note: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -371,23 +343,6 @@ def _entry_to_budget_dict(e: BudgetEntry) -> dict:
     }
 
 
-def _settimane_stagione(hotel: Hotel, season_year: int, db: Session) -> list[tuple[date, date]]:
-    """Lista di tutte le settimane commerciali (week_start, week_end) della stagione."""
-    stagione = (
-        db.query(HotelSeason)
-        .filter(HotelSeason.hotel_id == hotel.id, HotelSeason.season_year == season_year)
-        .first()
-    )
-    if not stagione:
-        return []
-    ws = settimana_di(stagione.open_date)
-    risultato = []
-    while ws <= stagione.close_date:
-        we = ws + timedelta(days=6)
-        risultato.append((ws, we))
-        ws += timedelta(days=7)
-    return risultato
-
 
 # ---------------------------------------------------------------------------
 # ENDPOINT GRUPPO — deve stare PRIMA di /{hotel_code} per evitare conflitti
@@ -497,61 +452,14 @@ def proiezione_gruppo(
 # ENDPOINT HOTEL
 # ---------------------------------------------------------------------------
 
-@router.put("/{hotel_code}/{season_year}/{week_start}", response_model=BudgetSettimanaOutput)
-def salva_settimana(
-    hotel_code: str,
-    season_year: int,
-    week_start: date,
-    body: BudgetSettimanaSingolaInput,
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """Inserisce o aggiorna una singola settimana con ricalcolo KPI automatico."""
-    hotel = _hotel_o_404(hotel_code, db)
-    row = _calcola_e_salva(
-        hotel=hotel,
-        season_year=season_year,
-        week_start=week_start,
-        occupancy=body.occupancy,
-        adr=body.adr,
-        adr_fnb=body.adr_fnb,
-        adr_extra=body.adr_extra,
-        version=body.version,
-        notes=body.notes,
-        updated_by_id=utente.id,
-        db=db,
-    )
-    return _row_to_output(row)
+@router.put("/{hotel_code}/{season_year}/{week_start}")
+def salva_settimana(hotel_code: str, season_year: int, week_start: date, _=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_BUDGET_V5)
 
 
-@router.post("/{hotel_code}/{season_year}/bulk", response_model=List[BudgetSettimanaOutput])
-def salva_bulk(
-    hotel_code: str,
-    season_year: int,
-    settimane: List[BudgetSettimanaInput],
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """Inserisce multiple settimane in un'unica chiamata."""
-    hotel = _hotel_o_404(hotel_code, db)
-    rows = []
-    for s in settimane:
-        r = _calcola_e_salva(
-            hotel=hotel,
-            season_year=season_year,
-            week_start=s.week_start,
-            occupancy=s.occupancy,
-            adr=s.adr,
-            adr_fnb=s.adr_fnb,
-            adr_extra=s.adr_extra,
-            version=s.version,
-            notes=s.notes,
-            updated_by_id=utente.id,
-            db=db,
-        )
-        if r:
-            rows.append(r)
-    return [_row_to_output(r) for r in rows]
+@router.post("/{hotel_code}/{season_year}/bulk")
+def salva_bulk(hotel_code: str, season_year: int, _=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_BUDGET_V5)
 
 
 @router.get("/{hotel_code}/{season_year}/versions")
@@ -572,80 +480,8 @@ def lista_versioni(
 
 
 @router.post("/{hotel_code}/{season_year}/version")
-def crea_versione(
-    hotel_code: str,
-    season_year: int,
-    body: NuovaVersioneInput,
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """Crea una nuova versione copiando le settimane da una versione esistente."""
-    hotel = _hotel_o_404(hotel_code, db)
-
-    # Verifica che la versione sorgente esista
-    sorgente = (
-        db.query(BudgetEntry)
-        .filter(
-            BudgetEntry.hotel_id == hotel.id,
-            BudgetEntry.season_year == season_year,
-            BudgetEntry.version == body.source_version,
-        )
-        .all()
-    )
-    if not sorgente:
-        raise HTTPException(status_code=404,
-                            detail=f"Versione '{body.source_version}' non trovata")
-
-    # Verifica che la versione destinazione non esista già
-    esiste = (
-        db.query(BudgetEntry)
-        .filter(
-            BudgetEntry.hotel_id == hotel.id,
-            BudgetEntry.season_year == season_year,
-            BudgetEntry.version == body.new_version,
-        )
-        .first()
-    )
-    if esiste:
-        raise HTTPException(status_code=409,
-                            detail=f"Versione '{body.new_version}' già esistente")
-
-    copiate = 0
-    for s in sorgente:
-        db.add(BudgetEntry(
-            hotel_id=hotel.id,
-            season_year=season_year,
-            week_start=s.week_start,
-            version=body.new_version,
-            rooms_sold_budget=s.rooms_sold_budget,
-            adr_budget=s.adr_budget,
-            adr_fnb_budget=s.adr_fnb_budget,
-            adr_extra_budget=s.adr_extra_budget,
-            rooms_available_budget=s.rooms_available_budget,
-            revenue_rooms_budget=s.revenue_rooms_budget,
-            revenue_fnb_budget=s.revenue_fnb_budget,
-            revenue_extra_budget=s.revenue_extra_budget,
-            revenue_total_budget=s.revenue_total_budget,
-            occupancy_budget=s.occupancy_budget,
-            revpar_budget=s.revpar_budget,
-            trevpar_budget=s.trevpar_budget,
-            rmc_budget=s.rmc_budget,
-            inc_rooms_budget=s.inc_rooms_budget,
-            inc_fnb_budget=s.inc_fnb_budget,
-            inc_extra_budget=s.inc_extra_budget,
-            mese_contabile=s.mese_contabile,
-            anno_contabile=s.anno_contabile,
-            notes=body.note,
-            updated_by=utente.id,
-        ))
-        copiate += 1
-
-    db.commit()
-    return {
-        'source_version': body.source_version,
-        'new_version': body.new_version,
-        'settimane_copiate': copiate,
-    }
+def crea_versione(hotel_code: str, season_year: int, _=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_BUDGET_V5)
 
 
 @router.get("/{hotel_code}/{season_year}/confronto")
@@ -906,131 +742,20 @@ def proiezione_fine_stagione(
 
 
 @router.post("/{hotel_code}/{season_year}/import-excel")
-def import_excel(
-    hotel_code: str,
-    season_year: int,
-    version: str = Query('v1'),
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """Importa budget da file Excel (.xlsx)."""
-    hotel = _hotel_o_404(hotel_code, db)
-    contenuto = file.file.read()
-    risultato = importa_budget_excel(contenuto, version=version)
-
-    salvate = 0
-    for r in risultato['righe']:
-        # Se l'Excel ha camere_vendute ma non occupancy, la deriva da rooms_available
-        occ = r.get('occupancy')
-        if occ is None and r.get('camere_vendute') is not None:
-            ra = _rooms_available_settimana(hotel, season_year, r['week_start'], db)
-            if ra:
-                occ = round(r['camere_vendute'] / ra * 100, 2)
-        row = _calcola_e_salva(
-            hotel=hotel,
-            season_year=season_year,
-            week_start=r['week_start'],
-            occupancy=occ,
-            adr=r.get('adr'),
-            adr_fnb=r.get('adr_fnb'),
-            adr_extra=r.get('adr_extra'),
-            version=r.get('version', version),
-            notes=r.get('note'),
-            updated_by_id=utente.id,
-            db=db,
-        )
-        if row:
-            salvate += 1
-
-    return {
-        'hotel_code': hotel.code,
-        'season_year': season_year,
-        'version': version,
-        'n_righe_lette': risultato['n_righe_lette'],
-        'n_righe_salvate': salvate,
-        'righe_non_parsate': risultato['righe_non_parsate'],
-    }
+def import_excel(hotel_code: str, season_year: int, _=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_BUDGET_V5)
 
 
 @router.post("/{hotel_code}/{season_year}/precompila-anno-precedente")
-def precompila_anno_precedente(
-    hotel_code: str,
-    season_year: int,
-    version: str = Query('v1'),
-    sovrascrivi: bool = Query(False),
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """Riempie il budget con il consuntivo (daily_revenue, snapshot più recente) dell'anno precedente.
-
-    Settimana corrispondente = week_start − 364 giorni (stesso giorno della settimana).
-    Dal consuntivo si ricavano i 4 input (occupancy %, ADR, F&B e Extra per camera venduta);
-    camere vendute e revenue vengono poi ricalcolati da _calcola_e_salva sulle camere
-    disponibili dell'anno di budget. Settimane già compilate: saltate salvo `sovrascrivi`.
-    """
-    hotel = _hotel_o_404(hotel_code, db)
-    settimane = _settimane_stagione(hotel, season_year, db)
-    if not settimane:
-        raise HTTPException(404, f"Nessuna stagione {season_year} configurata per {hotel.code}")
-
-    offset = timedelta(days=364)
-    actual = _actual_settimanale(
-        hotel, season_year - 1, version, db,
-        week_da=settimane[0][0] - offset, week_a=settimane[-1][0] - offset,
-    )
-    esistenti = {
-        r.week_start for r in db.query(BudgetEntry.week_start).filter(
-            BudgetEntry.hotel_id == hotel.id,
-            BudgetEntry.season_year == season_year,
-            BudgetEntry.version == version,
-        )
-    }
-
-    def _r(v):
-        return round(v, 2) if v is not None else None
-
-    compilate, saltate, senza_dati = 0, [], []
-    for ws, _we in settimane:
-        if ws in esistenti and not sovrascrivi:
-            saltate.append(ws.isoformat())
-            continue
-        a = actual.get(ws - offset)
-        if not a or not a['rooms_sold']:
-            senza_dati.append(ws.isoformat())
-            continue
-        rs = a['rooms_sold']
-        _calcola_e_salva(
-            hotel=hotel,
-            season_year=season_year,
-            week_start=ws,
-            occupancy=_r(a['occupancy']),
-            adr=_r(a['adr']),
-            adr_fnb=_r(a['revenue_fnb'] / rs),
-            adr_extra=_r(a['revenue_extra'] / rs),
-            version=version,
-            notes=f"Da consuntivo {season_year - 1} (sett. {(ws - offset).strftime('%d/%m/%Y')})",
-            updated_by_id=utente.id,
-            db=db,
-        )
-        compilate += 1
-
-    return {
-        'hotel_code': hotel.code,
-        'season_year': season_year,
-        'anno_sorgente': season_year - 1,
-        'version': version,
-        'n_compilate': compilate,
-        'settimane_saltate': saltate,
-        'settimane_senza_dati': senza_dati,
-    }
+def precompila_anno_precedente(hotel_code: str, season_year: int, _=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_BUDGET_V5)
 
 
 # ---------------------------------------------------------------------------
 # Export tab Inserimento (reimportabile da import-excel)
 # ---------------------------------------------------------------------------
 
-# Intestazioni riconosciute da budget_importer._MAPPING: Settimana/Occupancy%/ADR/ADR F&B/
+# Intestazioni riconosciute dall'import Excel di HotelOS v5 (stesso _MAPPING della classica): Settimana/Occupancy%/ADR/ADR F&B/
 # ADR Extra/Note vengono rilette dall'import; le altre colonne sono solo informative.
 _INT_EXPORT_BUDGET = [
     "Settimana", "Mese", "Cam. Disponibili", "Occupancy%", "ADR", "ADR F&B", "ADR Extra",
@@ -1215,34 +940,9 @@ def export_budget(
 # Endpoint legacy (compatibilità con vecchio frontend)
 # ---------------------------------------------------------------------------
 
-@router.post("/{hotel_code}/{season_year}", response_model=List[BudgetSettimanaOutput])
-def salva_budget_legacy(
-    hotel_code: str,
-    season_year: int,
-    settimane: List[BudgetSettimanaInput],
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """Inserisce o aggiorna budget settimanale (endpoint legacy, preferire /bulk)."""
-    hotel = _hotel_o_404(hotel_code, db)
-    rows = []
-    for s in settimane:
-        r = _calcola_e_salva(
-            hotel=hotel,
-            season_year=season_year,
-            week_start=s.week_start,
-            occupancy=s.occupancy,
-            adr=s.adr,
-            adr_fnb=s.adr_fnb,
-            adr_extra=s.adr_extra,
-            version=s.version,
-            notes=s.notes,
-            updated_by_id=utente.id,
-            db=db,
-        )
-        if r:
-            rows.append(r)
-    return [_row_to_output(r) for r in rows]
+@router.post("/{hotel_code}/{season_year}")
+def salva_budget_legacy(hotel_code: str, season_year: int, _=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_BUDGET_V5)
 
 
 @router.get("/{hotel_code}/{season_year}", response_model=List[BudgetSettimanaOutput])

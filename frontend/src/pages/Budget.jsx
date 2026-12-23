@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import {
   LineChart, Line, BarChart, Bar,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
@@ -12,8 +12,8 @@ import TabRistoranti from './budget/TabRistoranti.jsx'
 import { ConfrontoRistorante, ProiezioneRistorante } from './budget/VisteRistorante.jsx'
 import { COLORE_ACTUAL, COLORE_BUDGET, NOTA_MESI, TREND, calcolaMeseContabile, coloreSegno, conSegno, labelSettimana, perMeseContabile } from './budget/helpers.js'
 import {
-  Badge, Button, Card, Field, FileButton, HotelTag, Input, KpiTile, Loading, Messaggio, Modal,
-  PageHeader, SectionTitle, SegmentedControl, Select, StatoVuoto, Table, Tabs, Td, Th, useAvvisi, useConferma,
+  Badge, Card, Field, HotelTag, KpiTile, Loading, Messaggio,
+  PageHeader, SectionTitle, SegmentedControl, Select, StatoVuoto, Table, Tabs, Td, Th, useAvvisi,
 } from '../components/ui'
 import { colors } from '../styles/tokens.js'
 
@@ -126,28 +126,16 @@ function CelleAggregato({ t }) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// TAB 1 — Inserimento Budget
+// TAB 1 — Inserimento Budget (sola lettura: dal 23/12/2026 si modifica in HotelOS v5)
 // ─────────────────────────────────────────────────────────────────────────────
+const URL_BUDGET_V5 = 'https://hotelos5.kmdimare-hub.com/m/budget'
+
 function TabInserimento({ hotel, anno, version, onVersionChange }) {
   const [settimane, setSettimane] = useState([])   // da GET /budget
   const [stagione, setStagione] = useState(null)    // da GET /hotels/{code}/seasons/{year}
   const [versioni, setVersioni] = useState(['v1'])
-  const [localEdit, setLocalEdit] = useState({})    // {ws: {campo: val}}
-  const [salvataggio, setSalvataggio] = useState({})
-  const [mostraModale, setMostraModale] = useState(false)
-  const [nuovaVersione, setNuovaVersione] = useState('')
-  const [versSource, setVersSource] = useState('v1')
   const [loading, setLoading] = useState(false)
   const [errore, setErrore] = useState(null)
-  const debRef = useRef({})
-  // Ultimi valori digitati, letti dal salvataggio ritardato: lo stato `localEdit` catturato dal
-  // setTimeout è quello del render precedente, senza l'ultimo tasto (scrivendo "70" salvava "7")
-  const editRef = useRef({})
-  const settimaneRef = useRef([])
-  settimaneRef.current = settimane
-  const avvisi = useAvvisi()
-  const conferma = useConferma()
-  const [precompilando, setPrecompilando] = useState(false)
 
   const caricaDati = useCallback(async () => {
     setLoading(true)
@@ -155,14 +143,13 @@ function TabInserimento({ hotel, anno, version, onVersionChange }) {
     try {
       const [respBudget, respStag, respVers] = await Promise.all([
         api.get(`/budget/${hotel}/${anno}?version=${version}`),
+        // Stagione e versioni sono di supporto: senza, si mostrano solo le settimane compilate e la v1
         api.get(`/hotels/${hotel}/seasons/${anno}`).catch(() => ({ data: null })),
         api.get(`/budget/${hotel}/${anno}/versions`).catch(() => ({ data: { versions: ['v1'] } })),
       ])
       setSettimane(respBudget.data || [])
       setStagione(respStag.data)
       setVersioni(respVers.data.versions.length ? respVers.data.versions : ['v1'])
-      editRef.current = {}
-      setLocalEdit({})
     } catch (e) {
       setErrore(mostraErrore(e))
     } finally {
@@ -192,146 +179,28 @@ function TabInserimento({ hotel, anno, version, onVersionChange }) {
     return weeks.map(ws => budgetMap[ws] || { week_start: ws, _vuota: true })
   }, [stagione, settimane])
 
-  function handleCellChange(ws, campo, val) {
-    editRef.current = {
-      ...editRef.current,
-      [ws]: { ...(editRef.current[ws] || {}), [campo]: val },
-    }
-    setLocalEdit(editRef.current)
-    // Debounce salvataggio
-    clearTimeout(debRef.current[ws])
-    debRef.current[ws] = setTimeout(() => salvaSettimana(ws), 500)
-  }
-
-  async function salvaSettimana(ws) {
-    const entry = settimaneRef.current.find(s => s.week_start === ws) || {}
-    const edit = editRef.current[ws] || {}
-    const merged = { ...entry, ...edit }
-    const occupancy = parseFloat(String((merged.occupancy) || '').replace(',', '.')) || null
-    const adr      = parseFloat(String(merged.adr || '').replace(',', '.')) || null
-    const adrFnb   = parseFloat(String(merged.adr_fnb || '').replace(',', '.')) || null
-    const adrExtra = parseFloat(String(merged.adr_extra || '').replace(',', '.')) || null
-    if (!occupancy && !adr) return
-
-    setSalvataggio(p => ({ ...p, [ws]: 'saving' }))
-    try {
-      await api.put(`/budget/${hotel}/${anno}/${ws}`, {
-        version,
-        occupancy,
-        adr,
-        adr_fnb: adrFnb,
-        adr_extra: adrExtra,
-        notes: merged.notes || null,
-      })
-      setSalvataggio(p => ({ ...p, [ws]: 'ok' }))
-      setTimeout(() => setSalvataggio(p => { const n = { ...p }; delete n[ws]; return n }), 2000)
-      // Ricarica solo la riga aggiornata
-      const resp = await api.get(`/budget/${hotel}/${anno}/${ws}?version=${version}`)
-      setSettimane(prev => {
-        const idx = prev.findIndex(s => s.week_start === ws)
-        if (idx >= 0) return prev.map((s, i) => i === idx ? resp.data : s)
-        return [...prev, resp.data].sort((a, b) => a.week_start.localeCompare(b.week_start))
-      })
-    } catch (e) {
-      setSalvataggio(p => ({ ...p, [ws]: 'err' }))
-      avvisi.errore(mostraErrore(e, 'Salvataggio della settimana non riuscito'))
-    }
-  }
-
-  async function creaNuovaVersione() {
-    try {
-      await api.post(`/budget/${hotel}/${anno}/version`, {
-        source_version: versSource,
-        new_version: nuovaVersione,
-      })
-      onVersionChange(nuovaVersione)
-      setMostraModale(false)
-      avvisi.successo(`Versione ${nuovaVersione} creata da ${versSource}`)
-    } catch (e) {
-      avvisi.errore(mostraErrore(e, 'Errore creazione versione'))
-    }
-  }
-
-  async function importaExcel(file) {
-    const fd = new FormData()
-    fd.append('file', file)
-    try {
-      const resp = await api.post(`/budget/${hotel}/${anno}/import-excel?version=${version}`, fd, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      })
-      avvisi.successo(`Importate ${resp.data.n_righe_salvate} settimane`)
-      caricaDati()
-    } catch (ex) {
-      avvisi.errore(mostraErrore(ex, 'Errore import Excel'))
-    }
-  }
-
-  async function precompilaAnnoPrecedente() {
-    const annoPrec = anno - 1
-    if (!(await conferma({
-      titolo: `Riempire con i dati ${annoPrec}?`,
-      messaggio: `Ogni settimana viene compilata con occupazione, ADR, F&B ed Extra per camera ` +
-        `realmente registrati nella stessa settimana del ${annoPrec} (statistiche, ultimo snapshot). ` +
-        `Versione ${version}. Le settimane senza dati ${annoPrec} restano vuote.`,
-      confermaLabel: 'Riempi',
-    }))) return
-    let sovrascrivi = false
-    if (settimane.length > 0) {
-      sovrascrivi = await conferma({
-        titolo: `${settimane.length} settimane già compilate`,
-        messaggio: 'Vuoi sovrascrivere anche quelle con i dati dell\'anno precedente, o riempire solo le settimane vuote?',
-        confermaLabel: 'Sovrascrivi tutto',
-        annullaLabel: 'Solo le vuote',
-        pericolo: true,
-      })
-    }
-    setPrecompilando(true)
-    try {
-      const { data } = await api.post(
-        `/budget/${hotel}/${anno}/precompila-anno-precedente?version=${version}&sovrascrivi=${sovrascrivi}`
-      )
-      avvisi.successo(`Compilate ${data.n_compilate} settimane con i dati ${annoPrec}`)
-      if (data.settimane_senza_dati.length > 0) {
-        avvisi.attenzione(
-          `Nessun dato ${annoPrec} per ${data.settimane_senza_dati.length} settimane ` +
-          `(${data.settimane_senza_dati.map(formatData).join(', ')}): da compilare a mano`
-        )
-      }
-      caricaDati()
-    } catch (e) {
-      avvisi.errore(mostraErrore(e, 'Errore riempimento da anno precedente'))
-    } finally {
-      setPrecompilando(false)
-    }
-  }
-
-  const totali = useMemo(
-    () => aggregaInserimento(tutteLeSettimane, localEdit, stagione),
-    [tutteLeSettimane, localEdit, stagione],
-  )
+  const totali = useMemo(() => aggregaInserimento(tutteLeSettimane, {}, stagione), [tutteLeSettimane, stagione])
   const perMese = useMemo(
     () => perMeseContabile(tutteLeSettimane, s => s.week_start)
-      .map(m => ({ ...m, ...aggregaInserimento(m.settimane, localEdit, stagione) })),
-    [tutteLeSettimane, localEdit, stagione],
+      .map(m => ({ ...m, ...aggregaInserimento(m.settimane, {}, stagione) })),
+    [tutteLeSettimane, stagione],
   )
-
-  // Intestazioni delle colonne editabili: azzurrine per distinguerle da quelle calcolate
-  const thInput = { color: colors.infoBg }
 
   return (
     <div>
-      <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', marginBottom: 16, flexWrap: 'wrap' }}>
+      <Messaggio tipo="info">
+        Dal 23/12/2026 il budget si inserisce e si modifica in <strong>HotelOS v5</strong> (nuove versioni, import da
+        Excel, riempimento dall'anno precedente). Qui resta la consultazione con gli stessi dati.{' '}
+        <a href={`${URL_BUDGET_V5}/inserimento?hotel=${hotel}&anno=${anno}${version !== 'v1' ? `&versione=${version}` : ''}`}
+          target="_blank" rel="noopener noreferrer">Apri l'inserimento in HotelOS v5</a>
+      </Messaggio>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', margin: '16px 0', flexWrap: 'wrap' }}>
         <Field label="Versione">
           <Select value={version} onChange={e => onVersionChange(e.target.value)}>
             {versioni.map(v => <option key={v} value={v}>{v}</option>)}
           </Select>
         </Field>
-        <Button variant="secondary" onClick={() => setMostraModale(true)}>Nuova versione</Button>
-        <FileButton accept=".xlsx" onFile={importaExcel}>Importa da Excel</FileButton>
-        <Button variant="secondary" onClick={precompilaAnnoPrecedente} disabled={precompilando}>
-          {precompilando ? 'Riempimento…' : `Riempi con dati ${anno - 1}`}
-        </Button>
-        <div style={{ marginLeft: 'auto' }} title="Il file Excel si può modificare e reimportare con «Importa da Excel»">
+        <div style={{ marginLeft: 'auto' }} title="Il file Excel si può modificare e reimportare in HotelOS v5">
           <ExportMenu url={`/budget/${hotel}/${anno}/export?version=${version}`} nome={`Budget_${hotel}_${anno}_${version}`} />
         </div>
       </div>
@@ -347,49 +216,37 @@ function TabInserimento({ hotel, anno, version, onVersionChange }) {
                 <Th>Settimana</Th>
                 <Th>Mese</Th>
                 <Th num>Cam.Disp.</Th>
-                <Th num style={thInput}>Occup%*</Th>
-                <Th num style={thInput}>ADR Cam.*</Th>
-                <Th num style={thInput}>ADR F&B*</Th>
-                <Th num style={thInput}>ADR Extra*</Th>
+                <Th num>Occup%</Th>
+                <Th num>ADR Cam.</Th>
+                <Th num>ADR F&B</Th>
+                <Th num>ADR Extra</Th>
                 <Th num>Cam.Vend.</Th>
                 <Th num>Inc.F&B%</Th>
                 <Th num>RevPAR</Th>
                 <Th num>TrevPAR</Th>
                 <Th num>Rev.Totale</Th>
-                <Th></Th>
               </tr>
             </thead>
             <tbody>
               {tutteLeSettimane.map((s) => {
                 const ws = s.week_start
                 const vuota = !!s._vuota
-                const edit = localEdit[ws] || {}
-                const { occupancy, ra, kpi } = valoriRiga(s, edit, stagione)
+                const { occupancy, adr, adrFnb, adrExtra, ra, kpi } = valoriRiga(s, {}, stagione)
                 const { mese: mc, anno: ac } = s.mese_contabile
                   ? { mese: s.mese_contabile, anno: s.anno_contabile }
                   : calcolaMeseContabile(ws)
-                const mese   = `${MESI_IT[mc - 1].slice(0, 3)} ${ac}`
-                const stato  = salvataggio[ws]
+                const mese = `${MESI_IT[mc - 1].slice(0, 3)} ${ac}`
                 // Settimana senza budget in DB → attenuata; con budget ma senza occupancy → da compilare
                 const classeRiga = vuota ? 'ui-riga-attenuata' : (occupancy ? undefined : 'ui-riga-avviso')
-
                 return (
                   <tr key={ws} className={classeRiga}>
-                    <Td style={{ whiteSpace: 'nowrap' }}>{labelSettimana(ws)}</Td>
+                    <Td style={{ whiteSpace: 'nowrap' }} title={s.notes || undefined}>{labelSettimana(ws)}</Td>
                     <Td>{mese}</Td>
                     <Td num>{ra ? formatN(ra) : '—'}</Td>
-                    {['occupancy', 'adr', 'adr_fnb', 'adr_extra'].map(campo => (
-                      <Td key={campo} num style={{ padding: 2 }}>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          className="ui-num"
-                          value={edit[campo] ?? s[campo] ?? ''}
-                          onChange={ev => handleCellChange(ws, campo, ev.target.value)}
-                          style={{ width: campo === 'occupancy' ? 64 : 76, padding: '2px 6px', textAlign: 'right' }}
-                        />
-                      </Td>
-                    ))}
+                    <Td num>{occupancy != null ? formatPerc(occupancy) : '—'}</Td>
+                    <Td num>{adr != null ? formatEuro(adr) : '—'}</Td>
+                    <Td num>{adrFnb != null ? formatEuro(adrFnb) : '—'}</Td>
+                    <Td num>{adrExtra != null ? formatEuro(adrExtra) : '—'}</Td>
                     <Td num style={{ color: colors.textMuted }}>
                       {kpi.rooms_sold != null ? formatN(kpi.rooms_sold) : (s.camere_vendute ? formatN(s.camere_vendute) : '—')}
                     </Td>
@@ -399,11 +256,6 @@ function TabInserimento({ hotel, anno, version, onVersionChange }) {
                     <Td num>{kpi.revpar != null ? formatEuro(kpi.revpar) : '—'}</Td>
                     <Td num>{kpi.trevpar != null ? formatEuro(kpi.trevpar) : '—'}</Td>
                     <Td num>{kpi.revenue_total != null ? formatEuro(kpi.revenue_total) : '—'}</Td>
-                    <Td center style={{ width: 28 }}>
-                      {stato === 'saving' && <span style={{ color: colors.textMuted }} title="Salvataggio…">⟳</span>}
-                      {stato === 'ok' && <span style={{ color: colors.success }} title="Salvato">✓</span>}
-                      {stato === 'err' && <span style={{ color: colors.danger }} title="Errore nel salvataggio">✗</span>}
-                    </Td>
                   </tr>
                 )
               })}
@@ -411,16 +263,15 @@ function TabInserimento({ hotel, anno, version, onVersionChange }) {
                 <Td>TOTALE</Td>
                 <Td></Td>
                 <CelleAggregato t={totali} />
-                <Td></Td>
               </tr>
             </tbody>
           </Table>
           <div className="ui-text-muted" style={{ marginTop: 6 }}>
-            * celle editabili — ADR F&B e ADR Extra sono € per camera venduta — modifiche salvate automaticamente
+            ADR F&B e ADR Extra sono € per camera venduta.
           </div>
 
           <SectionTitle>Per mese</SectionTitle>
-          <p className="ui-text-muted" style={{ marginTop: 0 }}>{NOTA_MESI} Sola lettura: si aggiorna con la tabella sopra.</p>
+          <p className="ui-text-muted" style={{ marginTop: 0 }}>{NOTA_MESI}</p>
           <Table compact>
             <thead>
               <tr>
@@ -442,29 +293,6 @@ function TabInserimento({ hotel, anno, version, onVersionChange }) {
             </tbody>
           </Table>
         </>
-      )}
-
-      {mostraModale && (
-        <Modal
-          titolo="Nuova versione budget"
-          onChiudi={() => setMostraModale(false)}
-          larghezza={380}
-          footer={<>
-            <Button variant="secondary" onClick={() => setMostraModale(false)}>Annulla</Button>
-            <Button onClick={creaNuovaVersione} disabled={!nuovaVersione.trim()}>Crea</Button>
-          </>}
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <Field label="Copia da versione">
-              <Select value={versSource} onChange={e => setVersSource(e.target.value)}>
-                {versioni.map(v => <option key={v} value={v}>{v}</option>)}
-              </Select>
-            </Field>
-            <Field label="Nome nuova versione">
-              <Input value={nuovaVersione} onChange={e => setNuovaVersione(e.target.value)} placeholder="es. v2" autoFocus />
-            </Field>
-          </div>
-        </Modal>
       )}
     </div>
   )
@@ -764,7 +592,7 @@ function TabProiezione({ hotel, anno, version }) {
           <div style={{ color: colors.accent, marginTop: 4 }}>
             Correttivi sulle vendite attese:{' '}
             {dati.correttivi.map(c => `${c.mese ? MESI_IT[c.mese - 1] : 'stagione'} ${c.correttivo_pct > 0 ? '+' : ''}${c.correttivo_pct}%`).join(', ')}
-            {' '}(Admin → Budget → Previsione fine stagione)
+            {' '}(HotelOS v5 → Budget → Previsione)
           </div>
         )}
       </div>

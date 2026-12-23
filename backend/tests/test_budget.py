@@ -6,6 +6,7 @@ Usa lo stesso DB di test (TEST_DATABASE_URL in .env) degli altri test suite.
 
 import os
 import sys
+from contextlib import contextmanager
 from datetime import date, timedelta
 from types import SimpleNamespace
 
@@ -20,7 +21,8 @@ from starlette.testclient import TestClient
 from app.auth import richiedi_admin, richiedi_utente_attivo
 from app.database import Base, get_db
 from app.main import app
-from app.models.revenue import BudgetConfig, BudgetEntry, DailyRevenue, Hotel  # noqa: F401
+from app.models.revenue import BudgetConfig, BudgetEntry, BudgetPrevisioneCorrettivo, DailyRevenue, Hotel  # noqa: F401
+from app.routers.budget import _calcola_e_salva
 from app.services.budget_calculator import calcola_kpi_budget, calcola_mese_contabile
 
 from tests._db import TEST_DB_URL  # noqa: E402
@@ -85,6 +87,44 @@ def pulisci_tabelle(test_engine):
             FROM hotels WHERE code = 'DPH'
         """))
         conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Dati di prova: le scritture del Budget via API sono passate a HotelOS v5 (qui rispondono 410),
+# i test caricano i dati con le stesse funzioni della classica.
+# ---------------------------------------------------------------------------
+
+@contextmanager
+def _db():
+    gen = app.dependency_overrides[get_db]()
+    try:
+        yield next(gen)
+    finally:
+        gen.close()   # chiude la sessione anche se il caricamento fallisce (altrimenti il TRUNCATE si blocca)
+
+
+def _metti(client, url, body):
+    """Come il vecchio PUT /budget/{hotel}/{anno}/{settimana}: salva con KPI ricalcolati e rilegge la settimana."""
+    _, hotel_code, anno, ws = url.strip('/').split('/')
+    versione = body.get('version', 'v1')
+    with _db() as db:
+        hotel = db.query(Hotel).filter(Hotel.code == hotel_code).one()
+        _calcola_e_salva(hotel=hotel, season_year=int(anno), week_start=date.fromisoformat(ws),
+                         occupancy=body.get('occupancy'), adr=body.get('adr'), adr_fnb=body.get('adr_fnb'),
+                         adr_extra=body.get('adr_extra'), version=versione, notes=body.get('notes'),
+                         updated_by_id=None, db=db)
+    return client.get(f"{url}?version={versione}")
+
+
+def _correttivo(hotel_code, season_year, mese, correttivo_pct):
+    """Come il vecchio PUT /budget-previsione/correttivi (correttivo_pct None = cancella)."""
+    with _db() as db:
+        db.query(BudgetPrevisioneCorrettivo).filter_by(hotel_code=hotel_code, season_year=season_year,
+                                                       mese=mese).delete()
+        if correttivo_pct is not None:
+            db.add(BudgetPrevisioneCorrettivo(hotel_code=hotel_code, season_year=season_year, mese=mese,
+                                              correttivo_pct=correttivo_pct))
+        db.commit()
 
 
 # ===========================================================================
@@ -194,7 +234,7 @@ def test_get_budget_hotel_inesistente_404(client):
 
 def test_put_budget_calcola_kpi(client):
     """PUT con occupancy=70% → camere_vendute derivato, KPI calcolati."""
-    resp = client.put("/budget/DPH/2026/2026-06-06", json={
+    resp = _metti(client, "/budget/DPH/2026/2026-06-06", {
         'version': 'v1',
         'occupancy': 70.0,
         'adr': 100.0,
@@ -212,7 +252,7 @@ def test_put_budget_calcola_kpi(client):
 
 def test_put_budget_mese_contabile_luglio(client):
     """week 28/06–04/07: luglio=4 giorni → mese contabile luglio."""
-    resp = client.put("/budget/DPH/2026/2026-06-28", json={
+    resp = _metti(client, "/budget/DPH/2026/2026-06-28", {
         'occupancy': 50.0, 'adr': 70.0,
     })
     d = resp.json()
@@ -222,8 +262,8 @@ def test_put_budget_mese_contabile_luglio(client):
 
 def test_put_budget_upsert_non_duplica(client):
     """PUT ripetuto → aggiorna il valore, non crea duplicato."""
-    client.put("/budget/DPH/2026/2026-06-06", json={'occupancy': 50.0, 'adr': 60.0})
-    client.put("/budget/DPH/2026/2026-06-06", json={'occupancy': 80.0, 'adr': 85.0})
+    _metti(client, "/budget/DPH/2026/2026-06-06", {'occupancy': 50.0, 'adr': 60.0})
+    _metti(client, "/budget/DPH/2026/2026-06-06", {'occupancy': 80.0, 'adr': 85.0})
     resp = client.get("/budget/DPH/2026?version=v1")
     data = resp.json()
     assert len(data) == 1
@@ -236,9 +276,8 @@ def test_put_budget_upsert_non_duplica(client):
 
 def test_versioni_indipendenti(client):
     """v2 non sovrascrive v1."""
-    client.put("/budget/DPH/2026/2026-06-06", json={'version': 'v1', 'occupancy': 70.0, 'adr': 80.0})
-    client.post("/budget/DPH/2026/version", json={'source_version': 'v1', 'new_version': 'v2'})
-    client.put("/budget/DPH/2026/2026-06-06", json={'version': 'v2', 'occupancy': 90.0, 'adr': 200.0})
+    _metti(client, "/budget/DPH/2026/2026-06-06", {'version': 'v1', 'occupancy': 70.0, 'adr': 80.0})
+    _metti(client, "/budget/DPH/2026/2026-06-06", {'version': 'v2', 'occupancy': 90.0, 'adr': 200.0})
     v1 = client.get("/budget/DPH/2026/2026-06-06?version=v1").json()
     v2 = client.get("/budget/DPH/2026/2026-06-06?version=v2").json()
     assert v1['occupancy'] == pytest.approx(70.0)
@@ -246,8 +285,8 @@ def test_versioni_indipendenti(client):
 
 
 def test_lista_versioni(client):
-    client.put("/budget/DPH/2026/2026-06-06", json={'version': 'v1', 'occupancy': 70.0, 'adr': 80.0})
-    client.post("/budget/DPH/2026/version", json={'source_version': 'v1', 'new_version': 'v2'})
+    _metti(client, "/budget/DPH/2026/2026-06-06", {'version': 'v1', 'occupancy': 70.0, 'adr': 80.0})
+    _metti(client, "/budget/DPH/2026/2026-06-06", {'version': 'v2', 'occupancy': 70.0, 'adr': 80.0})
     resp = client.get("/budget/DPH/2026/versions")
     assert set(resp.json()['versions']) == {'v1', 'v2'}
 
@@ -258,7 +297,7 @@ def test_lista_versioni(client):
 
 def test_confronto_senza_actual(client):
     """Senza daily_revenue → dati_disponibili=False."""
-    client.put("/budget/DPH/2026/2026-06-06", json={'occupancy': 70.0, 'adr': 80.0, 'adr_fnb': 40.0})
+    _metti(client, "/budget/DPH/2026/2026-06-06", {'occupancy': 70.0, 'adr': 80.0, 'adr_fnb': 40.0})
     resp = client.get("/budget/DPH/2026/confronto?version=v1")
     sett = resp.json()['settimane']
     assert sett[0]['dati_disponibili'] is False
@@ -267,7 +306,7 @@ def test_confronto_senza_actual(client):
 
 def test_confronto_con_actual(client, test_engine):
     """Con daily_revenue → scostamento calcolato."""
-    client.put("/budget/DPH/2026/2026-06-06", json={'occupancy': 70.0, 'adr': 80.0, 'adr_fnb': 40.0})
+    _metti(client, "/budget/DPH/2026/2026-06-06", {'occupancy': 70.0, 'adr': 80.0, 'adr_fnb': 40.0})
     with test_engine.connect() as conn:
         dph_id = conn.execute(text("SELECT id FROM hotels WHERE code='DPH'")).scalar()
         for i in range(7):
@@ -301,8 +340,8 @@ def _riga_revenue(conn, data, snapshot, rooms_sold, revenue_rooms, hotel='DPH'):
 
 def test_proiezione_mix_consuntivo_budget(client, test_engine):
     """Sett. 1 chiusa prima della snapshot → consuntivo; sett. 2 senza OTB né storico → budget."""
-    client.put("/budget/DPH/2026/2026-06-06", json={'occupancy': 70.0, 'adr': 80.0})
-    client.put("/budget/DPH/2026/2026-06-13", json={'occupancy': 60.0, 'adr': 70.0})
+    _metti(client, "/budget/DPH/2026/2026-06-06", {'occupancy': 70.0, 'adr': 80.0})
+    _metti(client, "/budget/DPH/2026/2026-06-13", {'occupancy': 60.0, 'adr': 70.0})
     sett2_rev_rooms = client.get("/budget/DPH/2026/2026-06-13?version=v1").json()['revenue_rooms']
 
     with test_engine.connect() as conn:
@@ -319,7 +358,7 @@ def test_proiezione_mix_consuntivo_budget(client, test_engine):
 
 def test_proiezione_trend_soglia_5_per_cento(client, test_engine):
     """Trend: scostamento oltre ±5% → sopra/sotto budget, non 'in_linea' (soglia 0.05, non 5)."""
-    client.put("/budget/DPH/2026/2026-06-06", json={'occupancy': 70.0, 'adr': 80.0})
+    _metti(client, "/budget/DPH/2026/2026-06-06", {'occupancy': 70.0, 'adr': 80.0})
     with test_engine.connect() as conn:
         for i in range(7):
             _riga_revenue(conn, date(2026, 6, 6) + timedelta(days=i), '2026-06-13', 5, 400)
@@ -388,7 +427,7 @@ def test_previsione_camere_non_superano_disponibili(test_engine, TestSession):
 
 def test_proiezione_endpoint_usa_previsione(client, test_engine):
     """Settimana futura con storico → tipo 'previsione', proiezione = previsione pickup."""
-    client.put("/budget/DPH/2026/2026-07-04", json={'occupancy': 70.0, 'adr': 80.0})
+    _metti(client, "/budget/DPH/2026/2026-07-04", {'occupancy': 70.0, 'adr': 80.0})
     with test_engine.connect() as conn:
         _storico_pickup(conn)
     d = client.get("/budget/DPH/2026/proiezione?version=v1").json()
@@ -402,31 +441,27 @@ def test_proiezione_endpoint_usa_previsione(client, test_engine):
 
 def test_correttivi_mese_prevale_su_stagione(client, test_engine):
     """Correttivo di luglio −20% prevale su quello di stagione +10%; null lo cancella."""
-    client.put("/budget/DPH/2026/2026-07-04", json={'occupancy': 70.0, 'adr': 80.0})
+    _metti(client, "/budget/DPH/2026/2026-07-04", {'occupancy': 70.0, 'adr': 80.0})
     with test_engine.connect() as conn:
         _storico_pickup(conn)
     def proiezione():
         return client.get("/budget/DPH/2026/proiezione?version=v1").json()
 
-    assert client.put("/budget-previsione/correttivi", json={
-        'hotel_code': 'DPH', 'season_year': 2026, 'mese': 0, 'correttivo_pct': 10}).status_code == 200
+    _correttivo('DPH', 2026, 0, 10)
     # pickup previsto 1250 € → +10% = 1375
     assert proiezione()['stagione_proiezione']['revenue_rooms'] == pytest.approx(1500 + 1375)
 
-    client.put("/budget-previsione/correttivi", json={
-        'hotel_code': 'DPH', 'season_year': 2026, 'mese': 7, 'correttivo_pct': -20})
+    _correttivo('DPH', 2026, 7, -20)
     d = proiezione()
     assert d['stagione_proiezione']['revenue_rooms'] == pytest.approx(2500)
     assert d['dettaglio'][0]['correttivo_pct'] == -20
     assert d['correttivi'] == [{'mese': None, 'correttivo_pct': 10}, {'mese': 7, 'correttivo_pct': -20}]
 
-    client.put("/budget-previsione/correttivi", json={
-        'hotel_code': 'DPH', 'season_year': 2026, 'mese': 7, 'correttivo_pct': None})
+    _correttivo('DPH', 2026, 7, None)
     assert proiezione()['stagione_proiezione']['revenue_rooms'] == pytest.approx(1500 + 1375)
 
     # altra stagione: nessun effetto
-    client.put("/budget-previsione/correttivi", json={
-        'hotel_code': 'DPH', 'season_year': 2027, 'mese': 0, 'correttivo_pct': -50})
+    _correttivo('DPH', 2027, 0, -50)
     assert proiezione()['stagione_proiezione']['revenue_rooms'] == pytest.approx(1500 + 1375)
 
     g = client.get("/budget-previsione/correttivi?anno=2026").json()
@@ -508,30 +543,23 @@ def test_controllo_endpoint(client, test_engine):
     assert dph['correttivo_stagione'] is None
 
 
-def test_correttivo_fuori_range_400(client):
-    r = client.put("/budget-previsione/correttivi", json={
-        'hotel_code': 'DPH', 'season_year': 2026, 'mese': 0, 'correttivo_pct': -95})
-    assert r.status_code == 400
-
-
 def test_parametri_algoritmo(client, test_engine):
-    """Default, salvataggio (solo moltiplicativo → 3000 €), validazione."""
+    """Default e parametri salvati (solo moltiplicativo → 3000 €)."""
     g = client.get("/budget-previsione/parametri").json()
     assert g['valori']['peso_moltiplicativo'] == 0.5
     assert g['default']['finestra_settimane'] == 2
 
-    client.put("/budget/DPH/2026/2026-07-04", json={'occupancy': 70.0, 'adr': 80.0})
+    _metti(client, "/budget/DPH/2026/2026-07-04", {'occupancy': 70.0, 'adr': 80.0})
     with test_engine.connect() as conn:
         _storico_pickup(conn)
-    assert client.put("/budget-previsione/parametri", json={'peso_moltiplicativo': 1}).status_code == 200
+    with test_engine.connect() as conn:
+        conn.execute(text("INSERT INTO app_config (key, value) VALUES ('budget_previsione_parametri', :v)"),
+                     {'v': '{"peso_moltiplicativo": 1}'})
+        conn.commit()
     d = client.get("/budget/DPH/2026/proiezione?version=v1").json()
     assert d['stagione_proiezione']['revenue_rooms'] == pytest.approx(3000)
-    # il salvataggio parziale non perde gli altri valori
+    # le chiavi non salvate restano ai predefiniti
     assert client.get("/budget-previsione/parametri").json()['valori']['finestra_settimane'] == 2
-
-    assert client.put("/budget-previsione/parametri", json={'peso_moltiplicativo': 1.5}).status_code == 400
-    assert client.put("/budget-previsione/parametri", json={'peso_anni': [0, 0]}).status_code == 400
-    assert client.put("/budget-previsione/parametri", json={'tetto_coefficiente': ''}).status_code == 200
 
 
 # ===========================================================================
@@ -541,34 +569,13 @@ def test_parametri_algoritmo(client, test_engine):
 def test_confronto_mensile_raggruppa_per_mese(client):
     """Confronto mensile aggrega le settimane per mese_contabile."""
     # Apr: 1 sett, Mag: 2 sett
-    client.put("/budget/DPH/2026/2026-04-25", json={'occupancy': 50.0, 'adr': 60.0})
-    client.put("/budget/DPH/2026/2026-05-02", json={'occupancy': 55.0, 'adr': 70.0})
-    client.put("/budget/DPH/2026/2026-05-09", json={'occupancy': 60.0, 'adr': 80.0})
+    _metti(client, "/budget/DPH/2026/2026-04-25", {'occupancy': 50.0, 'adr': 60.0})
+    _metti(client, "/budget/DPH/2026/2026-05-02", {'occupancy': 55.0, 'adr': 70.0})
+    _metti(client, "/budget/DPH/2026/2026-05-09", {'occupancy': 60.0, 'adr': 80.0})
     resp = client.get("/budget/DPH/2026/confronto/mensile?version=v1")
     assert resp.status_code == 200
     mesi = resp.json()['mesi']
     assert len({m['mese_contabile'] for m in mesi}) >= 2
-
-
-# ===========================================================================
-# TEST BULK
-# ===========================================================================
-
-def test_bulk_salva_multiple_settimane(client):
-    """POST /bulk inserisce più settimane con KPI calcolati."""
-    payload = [
-        {'week_start': '2026-06-06', 'occupancy': 70.0, 'adr': 80.0, 'adr_fnb': 40.0},
-        {'week_start': '2026-06-13', 'occupancy': 60.0, 'adr': 75.0, 'adr_fnb': 35.0},
-        {'week_start': '2026-06-20', 'occupancy': 65.0, 'adr': 78.0},
-    ]
-    resp = client.post("/budget/DPH/2026/bulk", json=payload)
-    assert resp.status_code == 200
-    data = resp.json()
-    assert len(data) == 3
-    assert all(d['revenue_rooms'] is not None for d in data)
-    # Ordinate per week_start
-    wss = [d['week_start'] for d in data]
-    assert wss == sorted(wss)
 
 
 # ===========================================================================
@@ -613,70 +620,12 @@ def test_hotel_id_fk_rifiuta_id_non_valido(test_engine):
 
 
 # ===========================================================================
-# TEST PRECOMPILA DA ANNO PRECEDENTE
-# ===========================================================================
-
-def _stagione_dph_2027_e_actual_2026(test_engine):
-    """Stagione DPH 2027 (2 settimane) + consuntivo 2026 sulla settimana corrispondente alla prima."""
-    with test_engine.connect() as conn:
-        dph_id = conn.execute(text("SELECT id FROM hotels WHERE code='DPH'")).scalar()
-        # 2027-06-05 (sab) − 364gg = 2026-06-06 (sab)
-        conn.execute(text("""
-            INSERT INTO hotel_seasons (hotel_id, season_year, open_date, close_date, total_rooms)
-            VALUES (:hid, 2027, '2027-06-05', '2027-06-18', 43)
-        """), {'hid': dph_id})
-        for i in range(7):
-            conn.execute(text("""
-                INSERT INTO daily_revenue
-                  (hotel_code, hotel_id, data, rooms_sold, rooms_available, pax,
-                   revenue_rooms, revenue_fnb, revenue_extra, revenue_total, snapshot_date)
-                VALUES ('DPH', :hid, :data, 30, 43, 60, 3000, 900, 300, 4200, '2026-09-21')
-            """), {'hid': dph_id, 'data': date(2026, 6, 6) + timedelta(days=i)})
-        conn.commit()
-
-
-def test_precompila_anno_precedente(client, test_engine):
-    _stagione_dph_2027_e_actual_2026(test_engine)
-    resp = client.post("/budget/DPH/2027/precompila-anno-precedente?version=v1")
-    assert resp.status_code == 200
-    d = resp.json()
-    assert d['n_compilate'] == 1
-    assert d['settimane_senza_dati'] == ['2027-06-12']
-
-    b = client.get("/budget/DPH/2027/2027-06-05?version=v1").json()
-    assert b['occupancy'] == pytest.approx(30 / 43 * 100, abs=0.01)
-    assert b['adr'] == pytest.approx(100.0)
-    assert b['adr_fnb'] == pytest.approx(30.0)
-    assert b['adr_extra'] == pytest.approx(10.0)
-    assert b['camere_vendute'] == 210
-
-
-def test_precompila_non_sovrascrive_senza_flag(client, test_engine):
-    _stagione_dph_2027_e_actual_2026(test_engine)
-    client.put("/budget/DPH/2027/2027-06-05", json={'occupancy': 50.0, 'adr': 120.0})
-
-    d = client.post("/budget/DPH/2027/precompila-anno-precedente?version=v1").json()
-    assert d['n_compilate'] == 0
-    assert d['settimane_saltate'] == ['2027-06-05']
-    assert client.get("/budget/DPH/2027/2027-06-05?version=v1").json()['adr'] == pytest.approx(120.0)
-
-    d = client.post("/budget/DPH/2027/precompila-anno-precedente?version=v1&sovrascrivi=true").json()
-    assert d['n_compilate'] == 1
-    assert client.get("/budget/DPH/2027/2027-06-05?version=v1").json()['adr'] == pytest.approx(100.0)
-
-
-def test_precompila_senza_stagione_404(client):
-    resp = client.post("/budget/CLB/2027/precompila-anno-precedente")
-    assert resp.status_code == 404
-
-
-# ===========================================================================
 # TEST EXPORT TAB INSERIMENTO (reimportabile)
 # ===========================================================================
 
 def test_export_budget_formati_e_totale(client):
-    client.put("/budget/DPH/2026/2026-06-06", json={'occupancy': 60.0, 'adr': 100.0, 'adr_fnb': 20.0})
-    client.put("/budget/DPH/2026/2026-06-13", json={'occupancy': 100.0, 'adr': 200.0})
+    _metti(client, "/budget/DPH/2026/2026-06-06", {'occupancy': 60.0, 'adr': 100.0, 'adr_fnb': 20.0})
+    _metti(client, "/budget/DPH/2026/2026-06-13", {'occupancy': 100.0, 'adr': 200.0})
     for formato in ('xlsx', 'csv', 'pdf'):
         resp = client.get(f"/budget/DPH/2026/export?version=v1&formato={formato}")
         assert resp.status_code == 200, formato
@@ -700,18 +649,22 @@ def test_export_budget_formati_e_totale(client):
     assert tot[4] == f'=IF(H{n + 1}=0,"",SUMPRODUCT(H2:H{n},E2:E{n})/H{n + 1})'  # ADR sui totali
 
 
-def test_export_budget_reimport_identico(client):
-    client.put("/budget/DPH/2026/2026-06-06", json={'occupancy': 55.5, 'adr': 123.45,
-                                                    'adr_fnb': 30.0, 'adr_extra': 5.5,
-                                                    'notes': 'prova'})
-    xlsx = client.get("/budget/DPH/2026/export?version=v1&formato=xlsx").content
-    resp = client.post("/budget/DPH/2026/import-excel?version=v2",
-                       files={'file': ('b.xlsx', xlsx)})
-    d = resp.json()
-    # Solo la settimana compilata: TOTALE e settimane vuote ignorate senza errori
-    assert d['n_righe_salvate'] == 1
-    assert d['righe_non_parsate'] == []
-    v1 = client.get("/budget/DPH/2026/2026-06-06?version=v1").json()
-    v2 = client.get("/budget/DPH/2026/2026-06-06?version=v2").json()
-    for campo in ('occupancy', 'adr', 'adr_fnb', 'adr_extra', 'camere_vendute', 'revenue_total', 'notes'):
-        assert v2[campo] == v1[campo], campo
+# ===========================================================================
+# SCRITTURE PASSATE A HOTELOS V5 (23/12/2026): 410 con il rimando
+# ===========================================================================
+
+@pytest.mark.parametrize('metodo,url', [
+    ('put', "/budget/DPH/2026/2026-06-06"),
+    ('post', "/budget/DPH/2026"),
+    ('post', "/budget/DPH/2026/bulk"),
+    ('post', "/budget/DPH/2026/version"),
+    ('post', "/budget/DPH/2026/import-excel"),
+    ('post', "/budget/DPH/2026/precompila-anno-precedente"),
+    ('put', "/budget-previsione/parametri"),
+    ('put', "/budget-previsione/correttivi"),
+])
+def test_scritture_passate_a_v5(client, metodo, url):
+    r = getattr(client, metodo)(url, json={})
+    assert r.status_code == 410
+    assert 'hotelos5.kmdimare-hub.com/m/budget' in r.json()['detail']
+    assert client.get("/budget/DPH/2026").json() == []
