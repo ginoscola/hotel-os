@@ -21,12 +21,13 @@ più povero:
   vs PMS sull'intera stagione, mix trattamento/tipo ospite, heatmap occupancy per giorno di stagione.
   Tutto ciò che deriva dal costo del lavoro (Dipendenti/payroll) è qui, mai nell'endpoint pubblico —
   scelta esplicita dell'utente, non solo un raggruppamento per "quanto è interessante" il dato.
-- `GET|PUT /home/soglie` → cutoff rosso/arancio/verde dei tachimetri, tabella `dashboard_kpi_soglie`
+- `GET|PUT /home/soglie` (PUT chiuso dal 4.64.3, vedi sotto) → cutoff rosso/arancio/verde dei tachimetri, tabella `dashboard_kpi_soglie`
   (migrazione `home001_2026`, seed con le soglie di default). Ogni riga ha `direzione` (`alto_meglio`
   / `basso_meglio` / `target` — quest'ultima bidirezionale, per gauge centrati su un target come
   Δ RT-PMS o vs-budget). `hotel_code` nullable: NULL = default gruppo; il modello supporta override
   per singolo hotel ma in questa v1 sono seminate solo le righe di default, non ancora esposte
-  nell'admin per-hotel. Admin: `?s=home-soglie` → `AdminCruscottoSoglie.jsx`.
+  nell'admin per-hotel. **Dal 23/12/2026 (4.64.3) le soglie si modificano solo in HotelOS v5** (Home → Soglie):
+  qui `PUT /home/soglie/{id}` → 410 con il rimando, `GET` invariato; Admin `?s=home-soglie` mostra il rimando.
 - **Occupancy e ADR anche per mese** (`kpi_operativi.occupancy_per_mese`/`adr_per_mese`, blocco
   pubblico): un tachimetro per ogni mese solare con almeno una camera venduta (mesi senza vendite,
   tipicamente inizio/fine stagione, esclusi) — `_kpi_per_mese()` in `home.py`, un solo giro sulle

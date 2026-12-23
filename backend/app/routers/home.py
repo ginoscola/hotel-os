@@ -15,14 +15,14 @@ più povero:
   GET       /home/cruscotto/admin  (admin)         → costo del lavoro, Δ RT stagione, mix
                                      trattamento/tipo ospite, heatmap occupancy, margine di
                                      contribuzione parziale (usa dati Dipendenti/payroll)
-  GET|PUT   /home/soglie                           → cutoff rosso/arancio/verde dei tachimetri
+  GET       /home/soglie                           → cutoff rosso/arancio/verde dei tachimetri
+  PUT       /home/soglie/{id}                      → 410: le soglie si modificano in HotelOS v5
 """
 from collections import defaultdict
 from datetime import date, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -572,10 +572,8 @@ def cruscotto_admin(
 # Soglie tachimetri
 # ---------------------------------------------------------------------------
 
-class SogliaInput(BaseModel):
-    target: Optional[float] = None
-    soglia_rossa: float
-    soglia_arancione: float
+URL_SOGLIE_V5 = "https://hotelos5.kmdimare-hub.com/home/soglie"
+MESSAGGIO_SOGLIE_V5 = f"Le soglie della Home si modificano in HotelOS v5: {URL_SOGLIE_V5}"
 
 
 def _soglia_out(row: DashboardKpiSoglia) -> dict:
@@ -603,13 +601,6 @@ def lista_soglie(db: Session = Depends(get_db)):
 
 
 @router.put("/soglie/{soglia_id}", dependencies=[Depends(richiedi_admin)])
-def aggiorna_soglia(soglia_id: int, body: SogliaInput, db: Session = Depends(get_db)):
-    row = db.query(DashboardKpiSoglia).filter(DashboardKpiSoglia.id == soglia_id).first()
-    if not row:
-        raise HTTPException(404, "Soglia non trovata")
-    row.target = body.target
-    row.soglia_rossa = body.soglia_rossa
-    row.soglia_arancione = body.soglia_arancione
-    db.commit()
-    db.refresh(row)
-    return _soglia_out(row)
+def aggiorna_soglia(soglia_id: int):
+    """Spostata in HotelOS v5 (23/12/2026): le soglie si modificano solo lì, qui restano in lettura."""
+    raise HTTPException(status_code=410, detail=MESSAGGIO_SOGLIE_V5)

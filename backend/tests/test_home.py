@@ -208,9 +208,7 @@ def test_soglie_get_e_put(client):
     assert any(s["kpi_code"] == "occupancy" for s in soglie)
     occ_id = next(s["id"] for s in soglie if s["kpi_code"] == "occupancy")
 
+    # La modifica è passata a HotelOS v5 (23/12/2026): qui 410 con il rimando, la lettura resta
     r2 = client.put(f"/home/soglie/{occ_id}", json={"soglia_rossa": 50, "soglia_arancione": 65})
-    assert r2.status_code == 200
-    assert r2.json()["soglia_rossa"] == 50.0
-
-    r3 = client.put("/home/soglie/999999", json={"soglia_rossa": 1, "soglia_arancione": 2})
-    assert r3.status_code == 404
+    assert r2.status_code == 410
+    assert "hotelos5" in r2.json()["detail"]

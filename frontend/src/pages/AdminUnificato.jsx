@@ -4,7 +4,6 @@ import { useSearchParams } from 'react-router-dom'
 import AdminUtenti from './AdminUtenti.jsx'
 import AdminCentriDiCosto from './AdminCentriDiCosto.jsx'
 import AdminBackup from './admin/AdminBackup.jsx'
-import AdminCruscottoSoglie from './admin/AdminCruscottoSoglie.jsx'
 import AdminUiKit from './admin/AdminUiKit.jsx'
 import AdminUsaliCategorieKpi from './admin/AdminUsaliCategorieKpi.jsx'
 import AdminBudgetPrevisione from './admin/AdminBudgetPrevisione.jsx'
@@ -221,7 +220,11 @@ function Contenuto({ sezione }) {
   if (sezione === 'stagioni')      return <GestioneStagioni />
   if (sezione === 'hotel-camere')  return <AdminHotelCamere />
   if (sezione === 'moduli')        return <GestioneModuli />
-  if (sezione === 'home-soglie')   return <AdminCruscottoSoglie />
+  if (sezione === 'home-soglie')   return (
+    <SpostatoInV5 titolo="Soglie tachimetri" url="https://hotelos5.kmdimare-hub.com/home/soglie"
+      etichetta="Apri le soglie in HotelOS v5"
+      messaggio={<>Le soglie della Home si modificano in <strong>HotelOS v5</strong> dal 23/12/2026 (Home → Soglie). I tachimetri di questa versione continuano a usare le stesse soglie.</>} />
+  )
   if (sezione === 'revenue-import') return <RevenueImportMassivo />
   if (sezione === 'revenue-test')  return <RevenueDatiTest />
   if (sezione === 'budget-previsione') return <AdminBudgetPrevisione />
