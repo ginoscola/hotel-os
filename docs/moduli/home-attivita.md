@@ -44,6 +44,10 @@ più povero:
   già presente su `hotel_code` da solo in `home001_2026`), i semi sono scritti a mano nelle
   migrazioni, non da input utente diretto.
 
+- **Righe `revpar`** (migrazione `home004_2026`, 23/12/2026, solo dati): soglie del RevPAR di stagione e
+  maggio–settembre usate **solo dalla Home di HotelOS v5**; la Home classica non le legge (in Admin compaiono come
+  `revpar`).
+
 **Non duplica logica**: `routers/home.py` chiama direttamente funzioni già esistenti negli altri
 router — molte sono semplici funzioni Python decorate `@router.get(...)` (il decoratore restituisce
 la funzione invariata), quindi chiamabili come funzioni normali passando `db` esplicito, stesso
