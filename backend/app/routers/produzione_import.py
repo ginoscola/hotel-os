@@ -1,14 +1,11 @@
 """Sotto-router Statistiche Produzione — import StatisticheProduzione.xlsx.
 
-Endpoint (montati sotto /produzione dall'aggregatore produzione.py):
-  POST   /import           → upload file Excel
-  GET    /import/storico   → storico sessioni import
-  DELETE /import/{id}      → elimina import (solo is_test=true)
+L'import è passato a HotelOS v5 il 23/12/2026 (un modulo, un proprietario): POST /import e DELETE /import/{id}
+restano e rispondono 410 con il rimando; GET /import/storico resta in lettura. `importa_file()` tiene la logica
+per i test che caricano dati (stessa logica copiata in v5, `app/modules/produzione/importazione.py`).
 """
-import os
-import tempfile
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -36,35 +33,28 @@ def _fmt_import(imp: ProdImport) -> dict:
     }
 
 
+URL_IMPORT_V5 = "https://hotelos5.kmdimare-hub.com/m/produzione/import"
+MESSAGGIO_SPOSTATO = f"L'importazione Statistiche Produzione è passata a HotelOS v5: {URL_IMPORT_V5}"
+
+
 @router.post("/import")
-def importa_xlsx(
-    file: UploadFile = File(...),
-    is_test: bool = Query(False),
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """Carica StatisticheProduzione.xlsx e importa tutte le righe analitiche.
+def importa_xlsx(_=Depends(richiedi_admin)):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_SPOSTATO)
+
+
+def importa_file(db: Session, percorso: str, nome_file: str, is_test: bool, utente_id) -> dict:
+    """Importa StatisticheProduzione.xlsx (logica dell'endpoint fino al 23/12/2026, oggi usata dai test).
 
     Idempotente: righe già presenti (stessa chiave anti-duplicati) vengono
     saltate con ON CONFLICT DO NOTHING.
     """
-    if not file.filename.lower().endswith(('.xlsx', '.xls')):
-        raise HTTPException(status_code=400, detail="Solo file Excel (.xlsx) accettati")
-
-    with tempfile.NamedTemporaryFile(suffix='.xlsx', delete=False) as tmp:
-        tmp.write(file.file.read())
-        tmp_path = tmp.name
-
     try:
-        risultato = parse_xlsx(tmp_path, db)
+        risultato = parse_xlsx(percorso, db)
     except Exception as exc:
-        os.unlink(tmp_path)
         raise HTTPException(status_code=422, detail=f"Errore parser: {exc}")
-    else:
-        os.unlink(tmp_path)
 
     esistente = db.query(ProdImport).filter(
-        ProdImport.nome_file == file.filename,
+        ProdImport.nome_file == nome_file,
         ProdImport.data_da == risultato['data_da'],
         ProdImport.data_a == risultato['data_a'],
     ).first()
@@ -76,7 +66,7 @@ def importa_xlsx(
         )
 
     imp = ProdImport(
-        nome_file=file.filename,
+        nome_file=nome_file,
         data_da=risultato['data_da'],
         data_a=risultato['data_a'],
         strutture_presenti=sorted(risultato['strutture_trovate']),
@@ -85,7 +75,7 @@ def importa_xlsx(
         n_righe_riassetto=risultato['n_riassetto'],
         n_righe_escluse=risultato['n_escluse'],
         is_test=is_test,
-        imported_by=utente.id,
+        imported_by=utente_id,
     )
     db.add(imp)
     db.flush()  # ottiene imp.id
@@ -139,25 +129,6 @@ def storico_import(
 
 
 @router.delete("/import/{import_id}")
-def elimina_import(
-    import_id: int,
-    conferma: bool = Query(False),
-    db: Session = Depends(get_db),
-    _=Depends(richiedi_admin),
-):
-    """Elimina una sessione di import (test o reale) e tutte le righe collegate (CASCADE).
-
-    Stesso comportamento di Corrispettivi: nessuna restrizione a is_test, solo la conferma
-    esplicita in query string protegge da cancellazioni accidentali.
-    """
-    if not conferma:
-        raise HTTPException(status_code=400,
-                             detail="Aggiungere ?conferma=true per confermare l'eliminazione")
-
-    imp = db.query(ProdImport).filter(ProdImport.id == import_id).first()
-    if not imp:
-        raise HTTPException(status_code=404, detail="Import non trovato")
-
-    db.delete(imp)  # cascade su prod_righe (ondelete=CASCADE)
-    db.commit()
-    return {'eliminato': import_id}
+def elimina_import(import_id: int, _=Depends(richiedi_admin)):
+    """Passato a HotelOS v5 con l'import (lì anche "Dati di test")."""
+    raise HTTPException(status_code=410, detail=MESSAGGIO_SPOSTATO)

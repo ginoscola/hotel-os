@@ -70,7 +70,8 @@ CATALOGO = [
              link="/corrispettivi?tab=cassa", nota="Tab Cassa: fatta se c'è un versamento nella settimana."),
     # ── Ogni mese ──
     Attivita("produzione", "Statistiche Produzione del mese prima", "Statistiche Produzione", "mensile", giorno=5,
-             mesi=DOPO_ESTATE, link="/statistiche-produzione?tab=prod-import"),
+             mesi=DOPO_ESTATE, link="/statistiche-produzione?tab=prod-import",
+             nota="Si importa in HotelOS v5 (Produzione → Import)."),
     Attivita("analisi_ricavi", "Analisi Ricavi (Passbi) del mese prima", "Corrispettivi", "mensile", giorno=5,
              mesi=DOPO_ESTATE, link="/corrispettivi?tab=analisi"),
     Attivita("prenotazioni", "Prenotazioni Welcome: disdette e non disdette", "Forecast", "mensile", giorno=5,

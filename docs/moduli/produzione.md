@@ -4,6 +4,14 @@ Route `/statistiche-produzione`, modulo `produzione`. Import analitico riga per 
 (Welcome): un record per addebito. Registro **gestionale**, distinto da quello fiscale di Corrispettivi (nessun
 controllo incrociato). **Questo file = regole valide oggi.** Storie dei bug e prove: `produzione-diario.md`.
 
+## Importazione spostata in HotelOS v5 (v4.64.0, 23/12/2026)
+L'import di StatisticheProduzione.xlsx e i dati di test si fanno **solo in HotelOS v5** (Produzione → Import /
+Dati di test). Qui `POST /produzione/import` e `DELETE /produzione/import/{id}` rispondono **410** con il rimando
+(`MESSAGGIO_SPOSTATO` in `produzione_import.py`); le schede Import (rimando + storico in lettura) e Dati di test
+(rimando). La logica resta in `importa_file()`, usata dai test per caricare i dati. Restano scrivibili qui, per ora,
+categorie, mapping, ricalcolo e Occupazione e Consumo (il PUT serve anche alla chiave API degli agenti per le utenze,
+fino ai token di v5).
+
 ## Struttura
 - `StatisticheProduzione.jsx` = tab router: Import, Produzione giornaliera, Analisi canali, Analisi trattamenti,
   Analisi tipo ospite, Report mensile, Conteggio pasti, Ricavi camere, Occupazione e Consumo, Dati di test. Toggle IVA

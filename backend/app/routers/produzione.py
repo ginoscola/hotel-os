@@ -4,7 +4,7 @@ Import analitico riga-per-riga da StatisticheProduzione.xlsx (Welcome PMS), dist
 registro fiscale di Corrispettivi (listaConti.xlsx) — nessun controllo incrociato tra i due.
 
   produzione_shared.py  → costanti e helper condivisi (query_report, aggrega)
-  produzione_import.py  → upload Excel, storico, delete import (solo test)
+  produzione_import.py  → storico import (caricamento ed eliminazione passati a HotelOS v5: 410)
   produzione_report.py  → report giornaliero/settimanale/mensile/canali/trattamenti/tipo-ospite
                           + liste valori distinti per i filtri UI
   produzione_export.py  → export xlsx/csv/pdf

@@ -38,7 +38,6 @@ export default function StatisticheProduzione() {
     const v = localStorage.getItem(LS_LORDO)
     return v === null ? true : v === 'true'
   })
-  const [refreshKey, setRefreshKey] = useState(0)
 
   const cambiaTab = (id) => {
     setTab(id)
@@ -58,16 +57,16 @@ export default function StatisticheProduzione() {
 
       <Tabs tabs={tabsDisponibili} value={tab} onChange={cambiaTab} />
 
-      {tab === 'prod-import' && <TabImport onImportato={() => setRefreshKey(k => k + 1)} />}
-      {tab === 'prod-giornaliera' && <TabGiornaliera lordo={lordo} key={refreshKey} />}
-      {tab === 'prod-canali' && <TabCanali lordo={lordo} key={refreshKey} />}
-      {tab === 'prod-trattamenti' && <TabTrattamenti lordo={lordo} key={refreshKey} />}
-      {tab === 'prod-tipo-ospite' && <TabTipoOspite lordo={lordo} key={refreshKey} />}
-      {tab === 'prod-mensile' && <TabReportMensile lordo={lordo} key={refreshKey} />}
-      {tab === 'prod-conteggio-pasti' && <TabConteggioPasti key={refreshKey} />}
-      {tab === 'prod-ricavi-camere' && <TabRicaviCamere lordo={lordo} key={refreshKey} />}
-      {tab === 'prod-occupazione' && <TabOccupazioneConsumi key={refreshKey} />}
-      {tab === 'prod-test' && isAdmin() && <TabTest onPulito={() => setRefreshKey(k => k + 1)} />}
+      {tab === 'prod-import' && <TabImport />}
+      {tab === 'prod-giornaliera' && <TabGiornaliera lordo={lordo} />}
+      {tab === 'prod-canali' && <TabCanali lordo={lordo} />}
+      {tab === 'prod-trattamenti' && <TabTrattamenti lordo={lordo} />}
+      {tab === 'prod-tipo-ospite' && <TabTipoOspite lordo={lordo} />}
+      {tab === 'prod-mensile' && <TabReportMensile lordo={lordo} />}
+      {tab === 'prod-conteggio-pasti' && <TabConteggioPasti />}
+      {tab === 'prod-ricavi-camere' && <TabRicaviCamere lordo={lordo} />}
+      {tab === 'prod-occupazione' && <TabOccupazioneConsumi />}
+      {tab === 'prod-test' && isAdmin() && <TabTest />}
     </div>
   )
 }

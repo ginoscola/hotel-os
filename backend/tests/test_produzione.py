@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from starlette.testclient import TestClient
@@ -22,6 +23,7 @@ from app.database import Base, get_db
 from app.main import app
 from app.models.produzione import ProdCategoria, ProdDettaglioCategoria, ProdImport, ProdRiga  # noqa: F401
 from app.models.rooms import Room  # noqa: F401
+from app.routers.produzione_import import importa_file
 from app.services.prod_parser import _carica_mapping_dettagli, _categoria_da_prezzo, parse_xlsx
 from app.utils.struttura_resolver import carica_mappa_rooms, struttura_da_camera
 
@@ -129,14 +131,26 @@ def pulisci_tabelle(test_engine):
         conn.commit()
 
 
-def _importa_file_test(client, is_test=True):
-    with open(FILE_TEST, 'rb') as f:
-        return client.post(
-            "/produzione/import",
-            files={'file': ('StatisticheProduzione.xlsx', f,
-                            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')},
-            params={'is_test': is_test},
-        )
+class _Risposta:
+    """Risultato di `importa_file` con la forma di una risposta HTTP, per i test scritti sull'endpoint."""
+
+    def __init__(self, status_code, corpo):
+        self.status_code = status_code
+        self._corpo = corpo
+
+    def json(self):
+        return self._corpo
+
+
+def _importa_file_test(client, is_test=True, nome_file='StatisticheProduzione.xlsx'):
+    """Carica il file di test con la logica di import (l'endpoint è passato a HotelOS v5 e risponde 410)."""
+    db = next(app.dependency_overrides[get_db]())
+    try:
+        return _Risposta(200, importa_file(db, FILE_TEST, nome_file, is_test, None))
+    except HTTPException as e:
+        return _Risposta(e.status_code, {'detail': e.detail})
+    finally:
+        db.close()
 
 
 # ---------------------------------------------------------------------------
@@ -291,13 +305,7 @@ class TestImport:
         r1 = _importa_file_test(client)
         assert r1.json()['n_inserite'] == 487
 
-        with open(FILE_TEST, 'rb') as f:
-            r2 = client.post(
-                "/produzione/import",
-                files={'file': ('nome_diverso.xlsx', f,
-                                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')},
-                params={'is_test': True},
-            )
+        r2 = _importa_file_test(client, nome_file='nome_diverso.xlsx')
         assert r2.status_code == 200
         body2 = r2.json()
         assert body2['n_inserite'] == 0
@@ -318,28 +326,17 @@ class TestImport:
         oid_vuoti = [x['oid_welcome'] for x in vuoti]
         assert len(oid_vuoti) == len(set(oid_vuoti))  # tutti distinti, nessuna collisione
 
-    def test_import_test_eliminabile(self, client):
+    def test_caricamento_ed_eliminazione_spostati_in_v5(self, client):
+        """Import passato a HotelOS v5 il 23/12/2026: gli indirizzi rispondono 410 con il rimando, lo storico resta."""
         r = _importa_file_test(client, is_test=True)
-        import_id = r.json()['id']
-
-        d = client.delete(f"/produzione/import/{import_id}", params={'conferma': True})
-        assert d.status_code == 200
-
+        with open(FILE_TEST, 'rb') as f:
+            up = client.post("/produzione/import", files={'file': ('StatisticheProduzione.xlsx', f)})
+        assert up.status_code == 410
+        assert "hotelos5" in up.json()['detail']
+        d = client.delete(f"/produzione/import/{r.json()['id']}", params={'conferma': True})
+        assert d.status_code == 410
         storico = client.get("/produzione/import/storico", params={'is_test': True}).json()
-        assert all(i['id'] != import_id for i in storico)
-
-    def test_import_reale_eliminabile(self, client):
-        """Come Corrispettivi: anche un import reale (non solo di test) è eliminabile con
-        ?conferma=true, con cascade sulle righe collegate — utile per correggere import
-        con dati sbagliati senza dover intervenire a mano sul database."""
-        r = _importa_file_test(client, is_test=False)
-        import_id = r.json()['id']
-
-        d = client.delete(f"/produzione/import/{import_id}", params={'conferma': True})
-        assert d.status_code == 200
-
-        storico = client.get("/produzione/import/storico", params={'is_test': False}).json()
-        assert all(i['id'] != import_id for i in storico)
+        assert any(i['id'] == r.json()['id'] for i in storico)
 
 
 class TestRicalcolaCategorie:
