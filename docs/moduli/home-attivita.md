@@ -48,6 +48,9 @@ più povero:
 - **Righe `revpar`** (migrazione `home004_2026`, 23/12/2026, solo dati): soglie del RevPAR di stagione e
   maggio–settembre usate **solo dalla Home di HotelOS v5**; la Home classica non le legge (in Admin compaiono come
   `revpar`).
+- **Luglio e agosto** (migrazione `home005_2026`, 23/12/2026, solo dati): soglie del gruppo alzate (ADR, RevPAR, e
+  Occupancy di agosto) e **soglie per struttura** di ADR e RevPAR (DPH ha un ADR circa doppio di CLB/INT); giudizio
+  dell'utente sul 2026: agosto negativo ovunque, luglio negativo per CLB/INT. Valgono per ogni anno (nessuna colonna anno).
 
 **Non duplica logica**: `routers/home.py` chiama direttamente funzioni già esistenti negli altri
 router — molte sono semplici funzioni Python decorate `@router.get(...)` (il decoratore restituisce
