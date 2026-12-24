@@ -53,6 +53,9 @@ Sklum, Metro.de…).
   `cella_importo()`/`cella_data()` per gli export). Sotto-router: `_import`, `_movimenti`, `_config`, `_report`, `_kpi`,
   `_scadenzario`, `_scadenzario_report`, `_abbinamenti`, `_impegni`, `_impegni_abbina`, `_piani`, `_previsione`,
   `_caparre`, `_fatture`, `_fatture_pdf`, `_fatture_stato`, `_iva`, `_documenti`, `_fornitori`, `_contanti`, `_carte`, `_carte_fornitori`, `_isa`.
+- ⚠️ **Copia in HotelOS v5**: `services/tesoreria_caparre.py`, `aggiorna_caparre()` e `indice_welcome()` sono copiati
+  in v5 (`app/modules/tesoreria/caparre.py`), che li chiama dopo l'import Welcome (passato a v5 il 24/12/2026):
+  **modificare entrambe**; in v5 `test_caparre_uguali_alla_classica` confronta le funzioni con questo progetto.
 - Servizi puri `services/tesoreria_*.py`: `parser` (CBI), `classificatore`, `saldi`, `report`, `passcom_parser`,
   `scadenzario`, `abbinamento`, `calendario`, `tari_parser`, `piani`, `previsione`, `caparre`, `fatture_parser`,
   `fatture`, `fatture_vista`, `fatture_pdf`, `iva`, `spese_straordinarie`, `documenti_parser`, `estratto`, `carte_parser`, `carte_attribuzione`, `isa`.

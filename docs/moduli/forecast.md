@@ -2,6 +2,16 @@
 
 **Questo file = regole valide oggi.** Storie dei bug, prove e scelte scartate: `forecast-diario.md`.
 
+## Scritture spostate in HotelOS v5 (v4.66.0, 24/12/2026)
+Import Welcome (disdette e non disdette), eliminazione degli import, correzioni ed eliminazioni delle prenotazioni,
+ripristino delle escluse, dati di test delle prenotazioni e **Maturato** si fanno **solo in HotelOS v5**
+(`/m/forecast`). Nella classica `POST /prenotazioni-cancellate/import`, `DELETE /import/{id}`, `PUT|DELETE /{id}`,
+`DELETE /escluse/{id}`, `DELETE /admin/test-data` e `PUT|DELETE /forecast/maturato` rispondono **410** con il rimando
+(`MESSAGGIO_PRENOTAZIONI_V5`, `MESSAGGIO_FORECAST_V5`); letture, report, Pace e Riepilogo restano. Schede Maturato e
+Importa Welcome in sola lettura con il link a v5; dettaglio Cancellazioni senza modifica/eliminazione. Budget mensile
+e pickup % del Riepilogo restano modificabili qui (v5 non li usa: il forecast di v5 viene dal modulo Budget).
+Il parser `services/prenotazioni_parser.py` resta (copiato in v5); le regole sotto valgono anche per v5.
+
 ## Forecast e OTB
 - OTB da `daily_revenue` (per `snapshot_date`); Consuntivo = snapshot più recente per ogni data.
 - Maturato = override manuale dell'OTB, un record per (hotel_id, anno, mese); Pickup = % su base (maturato se

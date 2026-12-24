@@ -33,6 +33,10 @@ from app.utils.locale_it import MESI_IT
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
 
+# Il Maturato si inserisce in HotelOS v5 dal 24/12/2026: PUT/DELETE /forecast/maturato rispondono 410 con il rimando.
+URL_FORECAST_V5 = "https://hotelos5.kmdimare-hub.com/m/forecast/maturato"
+MESSAGGIO_FORECAST_V5 = f"Il Maturato si inserisce in HotelOS v5: {URL_FORECAST_V5}"
+
 
 # ---------------------------------------------------------------------------
 # Schemi Pydantic
@@ -100,17 +104,6 @@ class PaceGruppoResponse(BaseModel):
     mese: int
     mese_label: str
     strutture: List[PaceStruttura]
-
-
-
-class MaturatInput(BaseModel):
-    hotel_code: str
-    anno: int
-    mese: int
-    data_riferimento: date
-    maturato_revenue: float
-    maturato_room_nights: Optional[int] = None
-    note: Optional[str] = None
 
 
 class MaturatRead(BaseModel):
@@ -571,52 +564,13 @@ def lista_maturato(
 
 
 @router.put("/maturato", dependencies=[Depends(richiedi_admin)])
-def salva_maturato(payload: MaturatInput, db: Session = Depends(get_db)):
-    """Upsert maturato mensile per hotel + anno + mese."""
-    hotel = _get_hotel_o_404(payload.hotel_code, db)
-
-    stmt = pg_insert(ForecastMaturato).values(
-        hotel_id=hotel.id,
-        anno=payload.anno,
-        mese=payload.mese,
-        data_riferimento=payload.data_riferimento,
-        maturato_revenue=round(payload.maturato_revenue, 2),
-        maturato_room_nights=payload.maturato_room_nights,
-        note=payload.note,
-    )
-    stmt = stmt.on_conflict_do_update(
-        constraint="uq_forecast_maturato_hotel_anno_mese",
-        set_={
-            "data_riferimento": payload.data_riferimento,
-            "maturato_revenue": round(payload.maturato_revenue, 2),
-            "maturato_room_nights": payload.maturato_room_nights,
-            "note": payload.note,
-            "updated_at": func.now(),
-        },
-    )
-    db.execute(stmt)
-    db.commit()
-
-    return {
-        "ok": True,
-        "hotel_code": hotel.code,
-        "anno": payload.anno,
-        "mese": payload.mese,
-        "mese_label": MESI_IT[payload.mese - 1],
-        "maturato_revenue": payload.maturato_revenue,
-        "data_riferimento": payload.data_riferimento.isoformat(),
-    }
+def salva_maturato():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_FORECAST_V5)
 
 
 @router.delete("/maturato/{id}", dependencies=[Depends(richiedi_admin)])
-def elimina_maturato(id: int, db: Session = Depends(get_db)):
-    """Elimina un record maturato."""
-    riga = db.query(ForecastMaturato).filter(ForecastMaturato.id == id).first()
-    if not riga:
-        raise HTTPException(status_code=404, detail="Record maturato non trovato")
-    db.delete(riga)
-    db.commit()
-    return {"ok": True}
+def elimina_maturato(id: int):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_FORECAST_V5)
 
 
 # ---------------------------------------------------------------------------

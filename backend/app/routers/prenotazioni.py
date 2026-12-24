@@ -10,20 +10,22 @@ univoco, nessuna data di cancellazione — vedi models/prenotazioni.py).
 from datetime import date, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
-from pydantic import BaseModel
-from sqlalchemy import String, cast, func, or_, tuple_
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import String, cast, func, or_
 from sqlalchemy.orm import Session
 
 from app.auth import richiedi_admin, richiedi_utente_attivo
 from app.database import get_db
 from app.models.prenotazioni import PrenotazioneCancellata, PrenotazioneCancellataImport, PrenotazioneEsclusa
-from app.routers.tesoreria_shared import aggiorna_caparre
-from app.services.prenotazioni_parser import parse_csv
 from app.utils.locale_it import MESI_IT
 
 router = APIRouter(prefix="/prenotazioni-cancellate", tags=["prenotazioni-cancellate"])
+
+# Import Welcome, correzioni ed eliminazioni delle prenotazioni, ripristino delle escluse e dati di test sono passati a
+# HotelOS v5 il 24/12/2026 (un modulo, un proprietario): rispondono 410 con il rimando, le letture restano.
+# La logica è in v5 (`app/modules/forecast/prenotazioni.py`, parser copiato in `parser.py`).
+URL_PRENOTAZIONI_V5 = "https://hotelos5.kmdimare-hub.com/m/forecast/import"
+MESSAGGIO_PRENOTAZIONI_V5 = f"L'import Welcome e le correzioni delle prenotazioni si fanno in HotelOS v5: {URL_PRENOTAZIONI_V5}"
 
 # La stagione operativa va maggio-settembre (vedi hotel_seasons): le prenotazioni fatte a
 # ottobre/novembre/dicembre sono quasi sempre per la stagione SUCCESSIVA (chi prenota con largo
@@ -53,171 +55,9 @@ def _fmt_import(imp: PrenotazioneCancellataImport) -> dict:
 # Import
 # ---------------------------------------------------------------------------
 
-# Campi aggiornati su una prenotazione già presente quando on_conflict=aggiorna — esclude
-# gli 3 campi identità (hotel_code, numero_prenotazione, tipo_camera, già uguali per costruzione,
-# vedi _identita_riga) e data_rilevata (resta la data della prima osservazione, non quella del
-# reimport).
-_CAMPI_AGGIORNABILI = [
-    "canale", "canale_vendita", "codice_ota", "data_cancellazione", "data_prenotazione",
-    "arrivo", "partenza", "notti", "pax", "cliente", "email", "trattamento", "mercato", "importo",
-    "dati_grezzi", "cancellata",
-]
-
-
-def _identita_riga(r: dict):
-    return (r["hotel_code"], r["numero_prenotazione"], r["tipo_camera"])
-
-
 @router.post("/import")
-def importa_csv(
-    mese: Optional[int] = Query(
-        default=None, ge=1, le=12,
-        description="Mese di prenotazione dichiarato per questo file — solo etichetta per 'Elenco "
-        "Prenotazioni' (le date reali sono lette riga per riga); omesso = import di più mesi/intera "
-        "stagione in un colpo solo",
-    ),
-    anno: int = Query(...),
-    tipo: str = Query(
-        "disdetta", pattern="^(disdetta|non_disdetta)$",
-        description="Welcome non permette di esportare in un file solo tutte le prenotazioni con "
-        "lo stato incluso: 'disdetta' per il file delle cancellazioni (comportamento storico), "
-        "'non_disdetta' per il file delle prenotazioni ancora valide. Determina il valore scritto "
-        "in cancellata per tutte le righe di questo import.",
-    ),
-    is_test: bool = Query(False),
-    on_conflict: str = Query(
-        "salta", pattern="^(salta|aggiorna)$",
-        description="'aggiorna' sovrascrive le prenotazioni già presenti ma MAI modificate a mano "
-        "(vedi modificato_manualmente); 'salta' (default) non tocca nulla di già presente",
-    ),
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    if not file.filename.lower().endswith((".csv", ".xlsx")):
-        raise HTTPException(status_code=422, detail="Il file deve essere un CSV o un XLSX")
-
-    esistente = db.query(PrenotazioneCancellataImport).filter_by(
-        mese=mese, anno=anno, nome_file=file.filename, tipo=tipo,
-    ).first()
-    if esistente:
-        label = f"mese {mese:02d}/{anno}" if mese else f"intera stagione {anno}"
-        raise HTTPException(
-            status_code=409,
-            detail=f"Import già presente per {file.filename} ({label})",
-        )
-
-    raw = file.file.read()
-    try:
-        risultato = parse_csv(
-            raw, mese_atteso=mese or 0, anno_atteso=anno, data_rilevata=date.today(),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-    imp = PrenotazioneCancellataImport(
-        nome_file=file.filename,
-        mese=mese,
-        anno=anno,
-        tipo=tipo,
-        n_righe_totali=risultato["n_righe_totali"],
-        n_righe_valide=risultato["n_righe_valide"],
-        n_righe_fuori_mese=risultato["n_righe_fuori_mese"],
-        is_test=is_test,
-        imported_by=utente.id if hasattr(utente, "id") else None,
-    )
-    db.add(imp)
-    db.flush()
-
-    righe = risultato["righe"]
-    cancellata_valore = (tipo == "disdetta")
-    for r in righe:
-        r["cancellata"] = cancellata_valore
-    # Solo le righe con un ID prenotazione nativo (formato "Elenco Prenotazioni") possono essere
-    # riconosciute come "la stessa prenotazione già presente" tra import diversi — il vecchio
-    # formato "PrenotazioniWeb" non ha un ID affidabile e resta sul comportamento storico
-    # (inserimento diretto, scarto silenzioso solo se identica su tutti i campi della UNIQUE).
-    con_identita = [r for r in righe if r.get("numero_prenotazione")]
-    senza_identita = [r for r in righe if not r.get("numero_prenotazione")]
-
-    # Prenotazioni cancellate a mano (prove in Welcome…): una disdetta resta per sempre negli export, va scartata
-    escluse = {
-        (e.hotel_code, e.numero_prenotazione, e.tipo_camera)
-        for e in db.query(PrenotazioneEsclusa).filter(PrenotazioneEsclusa.is_test == is_test)
-    }
-    n_escluse = sum(1 for r in con_identita if _identita_riga(r) in escluse)
-    con_identita = [r for r in con_identita if _identita_riga(r) not in escluse]
-
-    esistenti = {}
-    chiavi = {_identita_riga(r) for r in con_identita}
-    if chiavi:
-        for row in db.query(PrenotazioneCancellata).filter(
-            PrenotazioneCancellata.is_test == is_test,
-            tuple_(
-                PrenotazioneCancellata.hotel_code,
-                PrenotazioneCancellata.numero_prenotazione,
-                PrenotazioneCancellata.tipo_camera,
-            ).in_(chiavi),
-        ):
-            esistenti[(row.hotel_code, row.numero_prenotazione, row.tipo_camera)] = row
-
-    da_inserire = list(senza_identita)
-    da_aggiornare = []
-    messaggi_bloccate = []
-    n_saltate_esistenti = 0
-
-    for r in con_identita:
-        riga_esistente = esistenti.get(_identita_riga(r))
-        if riga_esistente is None:
-            da_inserire.append(r)
-        elif riga_esistente.modificato_manualmente:
-            messaggi_bloccate.append(
-                f"La prenotazione {r['numero_prenotazione']} ({r['tipo_camera']}, {r['hotel_code']}) "
-                "non è stata inserita perché è già presente ed è stata modificata manualmente."
-            )
-        elif on_conflict == "aggiorna":
-            da_aggiornare.append((riga_esistente, r))
-        else:
-            n_saltate_esistenti += 1
-
-    CHUNK_SIZE = 500
-    n_inserite = 0
-    n_aggiornate = 0
-    try:
-        for i in range(0, len(da_inserire), CHUNK_SIZE):
-            blocco = da_inserire[i:i + CHUNK_SIZE]
-            valori = [dict(import_id=imp.id, is_test=is_test, **riga) for riga in blocco]
-            stmt = pg_insert(PrenotazioneCancellata).values(valori)
-            stmt = stmt.on_conflict_do_nothing(constraint="uq_prenotazione_cancellata_dedup")
-            res = db.execute(stmt)
-            n_inserite += res.rowcount or 0
-
-        for riga_esistente, nuovi_valori in da_aggiornare:
-            for campo in _CAMPI_AGGIORNABILI:
-                setattr(riga_esistente, campo, nuovi_valori[campo])
-            riga_esistente.import_id = imp.id
-            n_aggiornate += 1
-
-        db.flush()
-        if not is_test:
-            aggiorna_caparre(db)    # Tesoreria: bonifici da clienti abbinati agli ospiti per mese di arrivo
-        db.commit()
-    except Exception as exc:
-        db.rollback()
-        raise HTTPException(status_code=500, detail=f"Errore DB: {exc}")
-
-    return {
-        "id": imp.id,
-        "n_inserite": n_inserite,
-        "n_aggiornate": n_aggiornate,
-        "n_saltate": (len(da_inserire) - n_inserite) + n_saltate_esistenti,
-        "n_escluse": n_escluse,
-        "n_bloccate_modificate": len(messaggi_bloccate),
-        "messaggi_bloccate": messaggi_bloccate,
-        "n_righe_totali": risultato["n_righe_totali"],
-        "n_righe_fuori_mese": risultato["n_righe_fuori_mese"],
-        "warning": risultato["warning"],
-    }
+def importa_csv():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_PRENOTAZIONI_V5)
 
 
 @router.get("/import/storico", dependencies=[Depends(richiedi_utente_attivo)])
@@ -232,17 +72,8 @@ def storico_import(is_test: bool = Query(False), db: Session = Depends(get_db)):
 
 
 @router.delete("/import/{import_id}", dependencies=[Depends(richiedi_admin)])
-def elimina_import(import_id: int, conferma: bool = Query(False), db: Session = Depends(get_db)):
-    if not conferma:
-        raise HTTPException(status_code=400, detail="Aggiungere ?conferma=true per confermare l'eliminazione")
-    imp = db.query(PrenotazioneCancellataImport).filter(PrenotazioneCancellataImport.id == import_id).first()
-    if not imp:
-        raise HTTPException(status_code=404, detail="Import non trovato")
-    db.delete(imp)
-    db.flush()
-    aggiorna_caparre(db)
-    db.commit()
-    return {"eliminato": import_id}
+def elimina_import(import_id: int):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_PRENOTAZIONI_V5)
 
 
 # ---------------------------------------------------------------------------
@@ -596,72 +427,14 @@ def lista_righe(
     }
 
 
-class PrenotazioneCancellataUpdate(BaseModel):
-    hotel_code: str
-    canale: str
-    canale_vendita: str = ""
-    codice_ota: str = ""
-    numero_prenotazione: Optional[str] = None
-    data_cancellazione: Optional[date] = None
-    data_prenotazione: date
-    arrivo: date
-    partenza: date
-    pax: int = 0
-    cliente: str = ""
-    email: Optional[str] = None
-    tipo_camera: str = ""
-    trattamento: Optional[str] = None
-    mercato: Optional[str] = None
-    importo: float = 0.0
-    cancellata: bool = True
-
-
 @router.put("/{riga_id}", dependencies=[Depends(richiedi_admin)])
-def modifica_riga(riga_id: int, dati: PrenotazioneCancellataUpdate, db: Session = Depends(get_db)):
-    riga = db.query(PrenotazioneCancellata).filter(PrenotazioneCancellata.id == riga_id).first()
-    if not riga:
-        raise HTTPException(status_code=404, detail="Prenotazione non trovata")
-    if dati.partenza <= dati.arrivo:
-        raise HTTPException(status_code=422, detail="La data di partenza deve essere successiva all'arrivo")
-
-    for campo, valore in dati.model_dump().items():
-        setattr(riga, campo, valore)
-    riga.notti = (dati.partenza - dati.arrivo).days
-    riga.modificato_manualmente = True
-    db.commit()
-    db.refresh(riga)
-    return _fmt_riga(riga)
+def modifica_riga(riga_id: int):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_PRENOTAZIONI_V5)
 
 
 @router.delete("/{riga_id}")
-def elimina_riga(riga_id: int, conferma: bool = Query(False), db: Session = Depends(get_db),
-                 utente=Depends(richiedi_admin)):
-    """Elimina la prenotazione e, se ha il codice Welcome, la mette tra le escluse: gli import successivi la
-    scartano (altrimenti tornerebbe al prossimo export). Si ripristina da DELETE /escluse/{id}."""
-    if not conferma:
-        raise HTTPException(status_code=400, detail="Aggiungere ?conferma=true per confermare l'eliminazione")
-    riga = db.query(PrenotazioneCancellata).filter(PrenotazioneCancellata.id == riga_id).first()
-    if not riga:
-        raise HTTPException(status_code=404, detail="Prenotazione non trovata")
-    esclusa = False
-    if riga.numero_prenotazione:
-        gia = db.query(PrenotazioneEsclusa).filter_by(
-            is_test=riga.is_test, hotel_code=riga.hotel_code,
-            numero_prenotazione=riga.numero_prenotazione, tipo_camera=riga.tipo_camera,
-        ).first()
-        if not gia:
-            db.add(PrenotazioneEsclusa(
-                is_test=riga.is_test, hotel_code=riga.hotel_code, numero_prenotazione=riga.numero_prenotazione,
-                tipo_camera=riga.tipo_camera, cliente=riga.cliente, arrivo=riga.arrivo, importo=riga.importo,
-                canale=riga.canale, escluso_da=getattr(utente, "id", None),
-            ))
-        esclusa = True
-    db.delete(riga)
-    db.flush()
-    if not riga.is_test:
-        aggiorna_caparre(db)    # l'ospite eliminato non deve più abbinare bonifici
-    db.commit()
-    return {"eliminato": riga_id, "esclusa": esclusa}
+def elimina_riga(riga_id: int):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_PRENOTAZIONI_V5)
 
 
 @router.get("/escluse", dependencies=[Depends(richiedi_admin)])
@@ -677,16 +450,8 @@ def elenco_escluse(is_test: bool = Query(False), db: Session = Depends(get_db)):
 
 
 @router.delete("/escluse/{esclusa_id}", dependencies=[Depends(richiedi_admin)])
-def ripristina_esclusa(esclusa_id: int, conferma: bool = Query(False), db: Session = Depends(get_db)):
-    """Toglie la prenotazione dalle escluse: rientra al prossimo import che la contiene."""
-    if not conferma:
-        raise HTTPException(status_code=400, detail="Aggiungere ?conferma=true per confermare")
-    e = db.query(PrenotazioneEsclusa).filter(PrenotazioneEsclusa.id == esclusa_id).first()
-    if not e:
-        raise HTTPException(status_code=404, detail="Prenotazione esclusa non trovata")
-    db.delete(e)
-    db.commit()
-    return {"ripristinata": esclusa_id}
+def ripristina_esclusa(esclusa_id: int):
+    raise HTTPException(status_code=410, detail=MESSAGGIO_PRENOTAZIONI_V5)
 
 
 # ---------------------------------------------------------------------------
@@ -705,12 +470,5 @@ def test_stats(db: Session = Depends(get_db)):
 
 
 @router.delete("/admin/test-data", dependencies=[Depends(richiedi_admin)])
-def elimina_test_data(db: Session = Depends(get_db)):
-    imports = db.query(PrenotazioneCancellataImport).filter(
-        PrenotazioneCancellataImport.is_test == True  # noqa: E712
-    ).all()
-    n = len(imports)
-    for imp in imports:
-        db.delete(imp)
-    db.commit()
-    return {"ok": True, "eliminati": n}
+def elimina_test_data():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_PRENOTAZIONI_V5)

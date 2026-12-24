@@ -75,7 +75,7 @@ CATALOGO = [
     Attivita("analisi_ricavi", "Analisi Ricavi (Passbi) del mese prima", "Corrispettivi", "mensile", giorno=5,
              mesi=DOPO_ESTATE, link="/corrispettivi?tab=analisi"),
     Attivita("prenotazioni", "Prenotazioni Welcome: disdette e non disdette", "Forecast", "mensile", giorno=5,
-             parti=("disdetta", "non_disdetta"), link="/forecast?tab=importa-cancellazioni", nota="Forecast → Importa Welcome, due file."),
+             parti=("disdetta", "non_disdetta"), link="/forecast?tab=importa-cancellazioni", nota="HotelOS v5 → Forecast → Importa Welcome, due file (la scheda della classica rimanda lì)."),
     Attivita("previsione", "Salva previsione di cassa", "Cash Flow", "mensile", giorno=5, link="/tesoreria?tab=previsione",
              nota="Si salva da sola al primo estratto conto che arriva a fine mese prima; altrimenti Previsione → Salva previsione."),
     Attivita("passcom", "Scadenzario fornitori Passcom", "Cash Flow", "mensile", giorno=5, link="/tesoreria?tab=import&sez=passcom",

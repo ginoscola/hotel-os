@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import api from '../api/client.js'
-import { formatEuro, formatDataIt, mostraErrore, oggiIso, erroreDaSegnalare } from '../utils/format.js'
+import { formatEuro, formatDataIt, mostraErrore, erroreDaSegnalare } from '../utils/format.js'
 import {
   LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
   ReferenceLine, ResponsiveContainer,
@@ -8,9 +8,9 @@ import {
 import pastReferenceArea from '../components/PastReferenceArea.jsx'
 import { isAdmin } from '../utils/auth.js'
 import {
-  Badge, Button, Card, Checkbox, Field, HotelTag, Input, KpiTile, Loading, Messaggio, Modal,
+  Badge, Button, Card, Field, HotelTag, Input, KpiTile, Loading, Messaggio,
   PageHeader, Paginazione, SectionTitle, SegmentedControl, Select, StatoVuoto, Table, Tabs, Td,
-  Textarea, Th, ThOrdinabile, useAvvisi, useConferma,
+  Th, ThOrdinabile, useAvvisi,
 } from '../components/ui'
 import { colors } from '../styles/tokens.js'
 import { schedaRichiesta, useSchedaDaUrl } from '../hooks/useSchedaDaUrl.js'
@@ -25,6 +25,9 @@ const MESI_LABEL = [
 ]
 
 const ANNI = [2024, 2025, 2026, 2027]
+
+// Dal 24/12/2026 import Welcome, correzioni delle prenotazioni e Maturato si fanno in HotelOS v5 (qui consultazione)
+const URL_FORECAST_V5 = 'https://hotelos5.kmdimare-hub.com/m/forecast'
 
 // Colori con significato in questa pagina:
 //   accent (viola)  = valore derivato dal Maturato inserito a mano (override dell'OTB)
@@ -116,12 +119,7 @@ export default function Forecast() {
         />
       )}
       {tabAttiva === 'maturato' && (
-        <TabMaturato
-          anno={anno}
-          hotels={hotels}
-          hotelSelezionato={hotelSelezionato}
-          onAggiornato={caricaSummary}
-        />
+        <TabMaturato anno={anno} hotelSelezionato={hotelSelezionato} />
       )}
       {tabAttiva === 'cancellazioni' && (
         <TabCancellazioni anno={anno} hotelCode={hotelSelezionato} hotels={hotels} />
@@ -471,21 +469,10 @@ function TabPace({ anno, hotels, hotelIniziale }) {
 // Tab 3 — Maturato manuale
 // ---------------------------------------------------------------------------
 
-function TabMaturato({ anno, hotels, hotelSelezionato, onAggiornato }) {
-  // Form inserimento
-  const [formHotel, setFormHotel] = useState(hotelSelezionato !== 'all' ? hotelSelezionato : '')
-  const [formMese, setFormMese] = useState(new Date().getMonth() + 1)
-  const [formData, setFormData] = useState(oggiIso)
-  const [formRevenue, setFormRevenue] = useState('')
-  const [formRoomNights, setFormRoomNights] = useState('')
-  const [formNote, setFormNote] = useState('')
-  const [salvando, setSalvando] = useState(false)
-  const avvisi = useAvvisi()
-  const conferma = useConferma()
-
-  // Lista maturati inseriti
+function TabMaturato({ anno, hotelSelezionato }) {
+  // Dal 24/12/2026 il maturato si inserisce in HotelOS v5: qui resta la consultazione
   const [lista, setLista] = useState([])
-  const [eliminando, setEliminando] = useState(null)
+  const avvisi = useAvvisi()
 
   const caricaLista = useCallback(async () => {
     try {
@@ -498,146 +485,50 @@ function TabMaturato({ anno, hotels, hotelSelezionato, onAggiornato }) {
 
   useEffect(() => { caricaLista() }, [caricaLista])
 
-  async function handleSalva(e) {
-    e.preventDefault()
-    const revenue = parseFloat(String(formRevenue).replace(',', '.'))
-    if (!formHotel || isNaN(revenue) || !formData) return
-    setSalvando(true)
-    try {
-      const r = await api.put('/forecast/maturato', {
-        hotel_code: formHotel,
-        anno,
-        mese: formMese,
-        data_riferimento: formData,
-        maturato_revenue: revenue,
-        maturato_room_nights: formRoomNights ? parseInt(formRoomNights) : null,
-        note: formNote || null,
-      })
-      avvisi.successo(`Salvato: ${r.data.mese_label} ${anno} · ${formatEuro(r.data.maturato_revenue)} al ${formatDataIt(r.data.data_riferimento)}`)
-      setFormRevenue('')
-      setFormRoomNights('')
-      setFormNote('')
-      caricaLista()
-      onAggiornato()
-    } catch (err) {
-      avvisi.errore(mostraErrore(err, 'Errore durante il salvataggio'))
-    } finally {
-      setSalvando(false)
-    }
-  }
-
-  async function handleElimina(id) {
-    if (!(await conferma({ titolo: 'Eliminare questo record maturato?', pericolo: true }))) return
-    setEliminando(id)
-    try {
-      await api.delete(`/forecast/maturato/${id}`)
-      caricaLista()
-      onAggiornato()
-    } catch (err) {
-      avvisi.errore(mostraErrore(err, 'Errore durante l\'eliminazione'))
-    } finally {
-      setEliminando(null)
-    }
-  }
-
-  const pieno = { width: '100%' }
-
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '360px 1fr', gap: 40 }}>
+    <div>
+      <Messaggio tipo="info">
+        Dal 24/12/2026 il maturato si inserisce e si elimina in <strong>HotelOS v5</strong>; qui resta la
+        consultazione.{' '}
+        <a href={`${URL_FORECAST_V5}/maturato?anno=${anno}${hotelSelezionato !== 'all' ? `&hotel=${hotelSelezionato}` : ''}`}
+          target="_blank" rel="noopener noreferrer">Apri il Maturato in HotelOS v5</a>
+      </Messaggio>
+      <SectionTitle as="h3">Maturati inseriti — {anno}</SectionTitle>
 
-      {/* Form inserimento */}
-      <div>
-        <SectionTitle as="h3">Inserisci maturato</SectionTitle>
-        <p className="ui-text-muted" style={{ marginTop: 0, marginBottom: 16, lineHeight: 1.5 }}>
-          Il maturato è la revenue confermata su un mese fino alla data indicata.
-          Sostituisce l'OTB calcolato automaticamente nel calcolo del forecast.
-        </p>
-
-        <form onSubmit={handleSalva} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <Field label="Hotel *" style={pieno}>
-            <Select value={formHotel} onChange={e => setFormHotel(e.target.value)} style={pieno} required>
-              <option value="">— seleziona —</option>
-              {hotels.map(h => <option key={h.code} value={h.code}>{h.name}</option>)}
-            </Select>
-          </Field>
-
-          <Field label="Mese *" style={pieno}>
-            <Select value={formMese} onChange={e => setFormMese(Number(e.target.value))} style={pieno}>
-              {MESI_LABEL.map((nome, i) => <option key={i + 1} value={i + 1}>{nome}</option>)}
-            </Select>
-          </Field>
-
-          <Field label="Al giorno *" style={pieno}>
-            <Input type="date" value={formData} onChange={e => setFormData(e.target.value)} required style={pieno} />
-          </Field>
-
-          <Field label="Revenue maturata (€) *" style={pieno}>
-            <Input type="text" inputMode="decimal" placeholder="es. 45000.00" value={formRevenue}
-              onChange={e => setFormRevenue(e.target.value)} required style={pieno} />
-          </Field>
-
-          <Field label="Room nights (opzionale)" style={pieno}>
-            <Input type="number" min="0" placeholder="es. 312" value={formRoomNights}
-              onChange={e => setFormRoomNights(e.target.value)} style={pieno} />
-          </Field>
-
-          <Field label="Note (opzionale)" style={pieno}>
-            <Textarea rows={2} value={formNote} onChange={e => setFormNote(e.target.value)}
-              placeholder="es. Dato estratto dal PMS il 10/06" style={pieno} />
-          </Field>
-
-          <Button type="submit" disabled={salvando || !formHotel || !formRevenue}>
-            {salvando ? 'Salvataggio…' : 'Salva maturato'}
-          </Button>
-        </form>
-      </div>
-
-      {/* Lista maturati */}
-      <div>
-        <SectionTitle as="h3">Maturati inseriti — {anno}</SectionTitle>
-
-        {lista.length === 0 ? (
-          <StatoVuoto>Nessun maturato inserito per {anno}.</StatoVuoto>
-        ) : (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Hotel</Th>
-                <Th>Mese</Th>
-                <Th center>Al giorno</Th>
-                <Th num>Revenue</Th>
-                <Th num>RN</Th>
-                <Th>Note</Th>
-                <Th center>Azioni</Th>
+      {lista.length === 0 ? (
+        <StatoVuoto>Nessun maturato inserito per {anno}.</StatoVuoto>
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <Th>Hotel</Th>
+              <Th>Mese</Th>
+              <Th center>Al giorno</Th>
+              <Th num>Revenue</Th>
+              <Th num>RN</Th>
+              <Th>Note</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {lista.map(r => (
+              <tr key={r.id}>
+                <Td><HotelTag code={r.hotel_code} /></Td>
+                <Td>{r.mese_label}</Td>
+                <Td center style={{ color: colors.textMuted }}>{formatDataIt(r.data_riferimento)}</Td>
+                <Td num style={{ fontWeight: 700, color: COLORE_MATURATO }}>{formatEuro(r.maturato_revenue)}</Td>
+                <Td num style={{ color: colors.textMuted }}>{r.maturato_room_nights ?? '—'}</Td>
+                <Td muted style={{ maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.note || ''}>
+                  {r.note || '—'}
+                </Td>
               </tr>
-            </thead>
-            <tbody>
-              {lista.map(r => (
-                <tr key={r.id}>
-                  <Td><HotelTag code={r.hotel_code} /></Td>
-                  <Td>{r.mese_label}</Td>
-                  <Td center style={{ color: colors.textMuted }}>{formatDataIt(r.data_riferimento)}</Td>
-                  <Td num style={{ fontWeight: 700, color: COLORE_MATURATO }}>{formatEuro(r.maturato_revenue)}</Td>
-                  <Td num style={{ color: colors.textMuted }}>{r.maturato_room_nights ?? '—'}</Td>
-                  <Td muted style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.note || ''}>
-                    {r.note || '—'}
-                  </Td>
-                  <Td center>
-                    <Button variant="danger-soft" size="sm" onClick={() => handleElimina(r.id)} disabled={eliminando === r.id} title="Elimina">
-                      {eliminando === r.id ? '…' : '🗑'}
-                    </Button>
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
+            ))}
+          </tbody>
+        </Table>
+      )}
 
-        <p className="ui-text-muted" style={{ marginTop: 16 }}>
-          Il maturato sovrascrive l'OTB calcolato da daily_revenue nel tab Riepilogo.
-          Inserendo un nuovo valore per lo stesso hotel/mese si aggiorna il precedente.
-        </p>
-      </div>
+      <p className="ui-text-muted" style={{ marginTop: 16 }}>
+        Il maturato sovrascrive l'OTB calcolato da daily_revenue nel tab Riepilogo.
+      </p>
     </div>
   )
 }
@@ -662,14 +553,10 @@ function TabCancellazioni({ anno, hotelCode, hotels }) {
   const [pagina, setPagina] = useState(1)
   const [errore, setErrore] = useState(null)
   const [caricandoDati, setCaricandoDati] = useState(false)
-  const [rigaInModifica, setRigaInModifica] = useState(null)
-  const [eliminandoId, setEliminandoId] = useState(null)
   const [ordinaPer, setOrdinaPer] = useState('data_prenotazione')
   const [direzione, setDirezione] = useState('desc')
   const [vistaPeriodo, setVistaPeriodo] = useState(() => localStorage.getItem('cancellazioni_vista_periodo') || 'mensile')
   const [vistaMetrica, setVistaMetrica] = useState(() => localStorage.getItem('cancellazioni_vista_metrica') || 'prenotazioni')
-  const avvisi = useAvvisi()
-  const conferma = useConferma()
 
   useEffect(() => {
     localStorage.setItem('cancellazioni_vista_periodo', vistaPeriodo)
@@ -751,26 +638,6 @@ function TabCancellazioni({ anno, hotelCode, hotels }) {
   useEffect(() => { caricaTasso() }, [caricaTasso])
   useEffect(() => { caricaRighe() }, [caricaRighe])
   useEffect(() => { setPagina(1) }, [canaliSelezionati, arrivoDa, arrivoA, prenotazioneDa, prenotazioneA, anno, hotelFiltro, ricerca, ordinaPer, direzione])
-
-  async function handleElimina(riga) {
-    if (!(await conferma({
-      titolo: 'Eliminare la prenotazione?',
-      messaggio: `Prenotazione ${riga.numero_prenotazione || riga.id} (${riga.cliente || 'senza nome'}, ${riga.hotel_code}).`
-        + (riga.numero_prenotazione
-          ? ' Finisce tra le prenotazioni escluse: gli import successivi la scartano (si ripristina da Import).'
-          : ' L\'operazione non è reversibile.'),
-      pericolo: true,
-    }))) return
-    setEliminandoId(riga.id)
-    try {
-      await api.delete(`/prenotazioni-cancellate/${riga.id}?conferma=true`)
-      caricaRighe()
-    } catch (e) {
-      avvisi.errore(mostraErrore(e))
-    } finally {
-      setEliminandoId(null)
-    }
-  }
 
   const datiGrafico = dati ? dati.per_mese.map(m => ({ mese: m.mese_label, n: m.n, importo: m.importo })) : []
   const datiGraficoArrivo = dati ? dati.per_mese_arrivo.map(m => ({ mese: m.mese_label, n: m.n, importo: m.importo })) : []
@@ -980,7 +847,6 @@ function TabCancellazioni({ anno, hotelCode, hotels }) {
                     <ThOrdinabile campo="cliente" {...sp}>Cliente</ThOrdinabile>
                     <ThOrdinabile campo="tipo_camera" {...sp}>Camera</ThOrdinabile>
                     <ThOrdinabile campo="importo" num {...sp}>Importo</ThOrdinabile>
-                    <Th center>Azioni</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1007,18 +873,6 @@ function TabCancellazioni({ anno, hotelCode, hotels }) {
                       <Td>{r.cliente}</Td>
                       <Td>{r.tipo_camera}</Td>
                       <Td num style={{ fontWeight: 600 }}>{formatEuro(r.importo)}</Td>
-                      <Td center style={{ whiteSpace: 'nowrap' }}>
-                        {isAdmin() && (
-                          <>
-                            <Button variant="secondary" size="sm" onClick={() => setRigaInModifica(r)} title="Modifica" style={{ marginRight: 4 }}>
-                              ✏️
-                            </Button>
-                            <Button variant="danger-soft" size="sm" onClick={() => handleElimina(r)} disabled={eliminandoId === r.id} title="Elimina">
-                              {eliminandoId === r.id ? '…' : '🗑'}
-                            </Button>
-                          </>
-                        )}
-                      </Td>
                     </tr>
                   ))}
                 </tbody>
@@ -1029,14 +883,6 @@ function TabCancellazioni({ anno, hotelCode, hotels }) {
         </>
       )}
 
-      {rigaInModifica && (
-        <ModaleModificaCancellazione
-          riga={rigaInModifica}
-          hotels={hotels}
-          onClose={() => setRigaInModifica(null)}
-          onSalvato={() => { setRigaInModifica(null); caricaRighe() }}
-        />
-      )}
     </div>
   )
 }
@@ -1044,145 +890,13 @@ function TabCancellazioni({ anno, hotelCode, hotels }) {
 // ---------------------------------------------------------------------------
 // Modale — modifica prenotazione cancellata
 // ---------------------------------------------------------------------------
-
-function ModaleModificaCancellazione({ riga, hotels, onClose, onSalvato }) {
-  const [form, setForm] = useState({
-    hotel_code: riga.hotel_code || '',
-    canale: riga.canale || '',
-    canale_vendita: riga.canale_vendita || '',
-    codice_ota: riga.codice_ota || '',
-    numero_prenotazione: riga.numero_prenotazione || '',
-    data_cancellazione: riga.data_cancellazione || '',
-    data_prenotazione: riga.data_prenotazione || '',
-    arrivo: riga.arrivo || '',
-    partenza: riga.partenza || '',
-    pax: riga.pax ?? 0,
-    cliente: riga.cliente || '',
-    email: riga.email || '',
-    tipo_camera: riga.tipo_camera || '',
-    trattamento: riga.trattamento || '',
-    mercato: riga.mercato || '',
-    importo: riga.importo ?? 0,
-    cancellata: riga.cancellata ?? true,
-  })
-  const [salvando, setSalvando] = useState(false)
-  const [errore, setErrore] = useState(null)
-
-  function set(campo, valore) { setForm(f => ({ ...f, [campo]: valore })) }
-
-  async function salva() {
-    setSalvando(true)
-    setErrore(null)
-    try {
-      await api.put(`/prenotazioni-cancellate/${riga.id}`, {
-        ...form,
-        data_cancellazione: form.data_cancellazione || null,
-        email: form.email || null,
-        trattamento: form.trattamento || null,
-        mercato: form.mercato || null,
-        numero_prenotazione: form.numero_prenotazione || null,
-        pax: Number(form.pax) || 0,
-        importo: Number(form.importo) || 0,
-      })
-      onSalvato()
-    } catch (e) {
-      setErrore(mostraErrore(e))
-    } finally {
-      setSalvando(false)
-    }
-  }
-
-  const campo = (label, key, tipo = 'text') => (
-    <Field label={label} style={{ width: '100%' }}>
-      <Input type={tipo} value={form[key]} onChange={e => set(key, e.target.value)} style={{ width: '100%' }} />
-    </Field>
-  )
-
-  return (
-    <Modal
-      titolo="Modifica prenotazione cancellata"
-      onChiudi={salvando ? undefined : onClose}
-      larghezza={660}
-      chiudiSuSfondo={false}
-      footer={<>
-        <Button variant="secondary" onClick={onClose} disabled={salvando}>Annulla</Button>
-        <Button onClick={salva} disabled={salvando}>{salvando ? 'Salvataggio…' : 'Salva'}</Button>
-      </>}
-    >
-      <div style={{ whiteSpace: 'normal' }}>
-        <Checkbox
-          checked={form.cancellata}
-          onChange={v => set('cancellata', v)}
-          label="Prenotazione cancellata (se disattivato, conta come prenotazione ancora valida nel tasso di cancellazione)"
-          style={{ marginBottom: 16 }}
-        />
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
-          <Field label="Hotel" style={{ width: '100%' }}>
-            <Select value={form.hotel_code} onChange={e => set('hotel_code', e.target.value)} style={{ width: '100%' }}>
-              {hotels.map(h => <option key={h.code} value={h.code}>{h.name}</option>)}
-            </Select>
-          </Field>
-          {campo('Codice Prenotazione', 'numero_prenotazione')}
-          {campo('Canale', 'canale')}
-          {campo('Canale vendita', 'canale_vendita')}
-          {campo('Codice OTA', 'codice_ota')}
-          {campo('Camera', 'tipo_camera')}
-          {campo('Data prenotazione', 'data_prenotazione', 'date')}
-          {campo('Data cancellazione', 'data_cancellazione', 'date')}
-          {campo('Arrivo', 'arrivo', 'date')}
-          {campo('Partenza', 'partenza', 'date')}
-          {campo('Pax', 'pax', 'number')}
-          {campo('Importo (€)', 'importo', 'number')}
-          {campo('Cliente', 'cliente')}
-          {campo('Email', 'email')}
-          {campo('Trattamento', 'trattamento')}
-          {campo('Mercato', 'mercato')}
-        </div>
-
-        {riga.dati_grezzi && Object.keys(riga.dati_grezzi).length > 0 && (
-          <details style={{ marginBottom: 16 }}>
-            <summary style={{ cursor: 'pointer', fontSize: 'var(--fs-base)', color: colors.textMuted, fontWeight: 600 }}>
-              Dati grezzi dal file (sola lettura, {Object.keys(riga.dati_grezzi).length} campi)
-            </summary>
-            <Table compact style={{ marginTop: 10 }}>
-              <tbody>
-                {Object.entries(riga.dati_grezzi).map(([k, v]) => (
-                  <tr key={k}>
-                    <Td style={{ color: colors.textMuted, fontWeight: 600, whiteSpace: 'nowrap' }}>{k}</Td>
-                    <Td>{v === null || v === '' ? '—' : String(v)}</Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          </details>
-        )}
-
-        <Messaggio tipo="err">{errore}</Messaggio>
-      </div>
-    </Modal>
-  )
-}
-
-// ---------------------------------------------------------------------------
 // Tab 5 — Importa Welcome
 // ---------------------------------------------------------------------------
 
 function TabImportaCancellazioni() {
-  const [meseUpload, setMeseUpload] = useState('') // '' = intera stagione (nessun filtro/etichetta di mese)
-  const [annoUpload, setAnnoUpload] = useState(new Date().getFullYear())
-  const [tipoImport, setTipoImport] = useState('disdetta')
-  const [sovrascrivi, setSovrascrivi] = useState(false)
-  const [caricando, setCaricando] = useState(false)
-  const [esitoImport, setEsitoImport] = useState(null)
-  const inputRef = useRef(null)
-  const avvisi = useAvvisi()
-  const conferma = useConferma()
-
+  // Dal 24/12/2026 import Welcome, eliminazione degli import e ripristino delle escluse si fanno in HotelOS v5
   const [storico, setStorico] = useState(null)
-  const [eliminando, setEliminando] = useState(null)
   const [escluse, setEscluse] = useState(null)
-  const [ripristinando, setRipristinando] = useState(null)
 
   const caricaStorico = useCallback(async () => {
     try {
@@ -1201,127 +915,18 @@ function TabImportaCancellazioni() {
   useEffect(() => { caricaStorico() }, [caricaStorico])
   useEffect(() => { caricaEscluse() }, [caricaEscluse])
 
-  async function handleRipristina(e) {
-    if (!(await conferma({
-      titolo: 'Ripristinare la prenotazione?',
-      messaggio: `Prenotazione ${e.numero_prenotazione} (${e.hotel_code}): rientrerà al prossimo import che la contiene.`,
-    }))) return
-    setRipristinando(e.id)
-    try {
-      await api.delete(`/prenotazioni-cancellate/escluse/${e.id}?conferma=true`)
-      caricaEscluse()
-    } catch (err) {
-      avvisi.errore(mostraErrore(err))
-    } finally {
-      setRipristinando(null)
-    }
-  }
-
-  async function handleUpload(file) {
-    if (!file) return
-    if (!file.name.toLowerCase().match(/\.(csv|xlsx)$/)) {
-      setEsitoImport({ ok: false, msg: 'Seleziona un file CSV o XLSX' })
-      return
-    }
-    setCaricando(true)
-    setEsitoImport(null)
-    const form = new FormData()
-    form.append('file', file)
-    try {
-      const qsMese = meseUpload ? `&mese=${meseUpload}` : ''
-      const onConflict = sovrascrivi ? 'aggiorna' : 'salta'
-      const { data } = await api.post(
-        `/prenotazioni-cancellate/import?anno=${annoUpload}&tipo=${tipoImport}&on_conflict=${onConflict}${qsMese}`,
-        form, { headers: { 'Content-Type': 'multipart/form-data' } }
-      )
-      setEsitoImport({
-        ok: true,
-        msg: `Importate ${data.n_inserite} righe`
-          + (data.n_aggiornate ? `, aggiornate ${data.n_aggiornate}` : '')
-          + ` (${data.n_saltate} già presenti, non toccate).`
-          + (data.n_escluse ? ` ${data.n_escluse} prenotazioni escluse a mano, saltate.` : '')
-          + (data.warning.length ? ' ' + data.warning.join(' ') : ''),
-        bloccate: data.messaggi_bloccate || [],
-      })
-      caricaStorico()
-    } catch (err) {
-      setEsitoImport({ ok: false, msg: mostraErrore(err) })
-    } finally {
-      setCaricando(false)
-      if (inputRef.current) inputRef.current.value = ''
-    }
-  }
-
-  async function handleElimina(id) {
-    if (!(await conferma({ titolo: 'Eliminare questo import?', messaggio: 'Verranno eliminate anche tutte le righe collegate.', pericolo: true }))) return
-    setEliminando(id)
-    try {
-      await api.delete(`/prenotazioni-cancellate/import/${id}?conferma=true`)
-      caricaStorico()
-    } catch (err) {
-      avvisi.errore(mostraErrore(err))
-    } finally {
-      setEliminando(null)
-    }
-  }
-
   if (!isAdmin()) {
     return <StatoVuoto>Sezione riservata agli amministratori.</StatoVuoto>
   }
 
   return (
     <div>
-      <p className="ui-text-muted" style={{ marginTop: 0, marginBottom: 16, lineHeight: 1.5, fontSize: 'var(--fs-base)' }}>
-        Carica qui l'export Welcome "Elenco Prenotazioni" (o, in formato legacy, "PrenotazioniWeb"
-        foglio DISDETTE). Welcome non permette di esportare in un solo file sia le prenotazioni
-        cancellate sia quelle ancora valide: per calcolare il tasso di cancellazione servono
-        entrambi i file, caricati separatamente con il tipo giusto qui sotto. Ogni riga porta già
-        le proprie date reali: "Mese" qui sotto è solo un'etichetta per lo storico import,
-        lascialo su "Intera stagione" per un file che copre più mesi o tutti gli hotel insieme.
-      </p>
-
-      <Card title="Importa export Welcome" style={{ marginBottom: 32 }}>
-        <div style={{ marginBottom: 12 }}>
-          <SegmentedControl value={tipoImport} onChange={setTipoImport}
-            options={[{ value: 'disdetta', label: 'Disdette' }, { value: 'non_disdetta', label: 'Prenotazioni non disdette' }]} />
-        </div>
-        <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-          <Field label="Mese (etichetta, opzionale)">
-            <Select value={meseUpload} onChange={e => setMeseUpload(e.target.value ? Number(e.target.value) : '')}>
-              <option value="">Intera stagione</option>
-              {MESI_LABEL.map((nome, i) => <option key={i + 1} value={i + 1}>{nome}</option>)}
-            </Select>
-          </Field>
-          <Field label="Stagione di riferimento">
-            <Select value={annoUpload} onChange={e => setAnnoUpload(Number(e.target.value))}>
-              {ANNI.map(a => <option key={a} value={a}>{a}</option>)}
-            </Select>
-          </Field>
-          <label className="ui-btn ui-btn-primary" style={caricando ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}>
-            {caricando ? 'Caricamento…' : 'Scegli file CSV / XLSX…'}
-            <input ref={inputRef} type="file" accept=".csv,.xlsx" onChange={e => handleUpload(e.target.files[0])} disabled={caricando} style={{ display: 'none' }} />
-          </label>
-        </div>
-        <Checkbox
-          checked={sovrascrivi}
-          onChange={setSovrascrivi}
-          label="Sovrascrivi prenotazioni già presenti (solo quelle mai modificate a mano — le modificate non vengono mai toccate)"
-          style={{ marginTop: 12 }}
-        />
-        {esitoImport && (
-          <div style={{ marginTop: 12 }}>
-            <Messaggio tipo={esitoImport.ok ? 'ok' : 'err'} onChiudi={() => setEsitoImport(null)}>{esitoImport.msg}</Messaggio>
-          </div>
-        )}
-        {esitoImport?.bloccate?.length > 0 && (
-          <Messaggio tipo="warn">
-            <strong>{esitoImport.bloccate.length} prenotazioni non importate perché già modificate a mano:</strong>
-            <ul style={{ margin: '6px 0 0', paddingLeft: 20 }}>
-              {esitoImport.bloccate.map((m, i) => <li key={i}>{m}</li>)}
-            </ul>
-          </Messaggio>
-        )}
-      </Card>
+      <Messaggio tipo="info">
+        Dal 24/12/2026 gli export Welcome («Elenco Prenotazioni», disdette e non disdette) si caricano in{' '}
+        <strong>HotelOS v5</strong>, insieme all'eliminazione degli import, alle correzioni delle prenotazioni e al
+        ripristino delle escluse; qui resta la consultazione.{' '}
+        <a href={`${URL_FORECAST_V5}/import`} target="_blank" rel="noopener noreferrer">Apri Importa Welcome in HotelOS v5</a>
+      </Messaggio>
 
       <SectionTitle as="h3">Import effettuati</SectionTitle>
       {storico && (
@@ -1332,7 +937,7 @@ function TabImportaCancellazioni() {
             <thead>
               <tr>
                 <Th>File</Th><Th>Tipo</Th><Th>Mese prenotazione</Th><Th num>Righe valide</Th>
-                <Th num>Fuori mese</Th><Th center>Caricato il</Th><Th center>Azioni</Th>
+                <Th num>Fuori mese</Th><Th center>Caricato il</Th>
               </tr>
             </thead>
             <tbody>
@@ -1346,11 +951,6 @@ function TabImportaCancellazioni() {
                     {imp.n_righe_fuori_mese || '—'}
                   </Td>
                   <Td center style={{ color: colors.textMuted }}>{formatDataIt(imp.created_at)}</Td>
-                  <Td center>
-                    <Button variant="danger-soft" size="sm" onClick={() => handleElimina(imp.id)} disabled={eliminando === imp.id} title="Elimina import">
-                      {eliminando === imp.id ? '…' : '🗑'}
-                    </Button>
-                  </Td>
                 </tr>
               ))}
             </tbody>
@@ -1362,13 +962,13 @@ function TabImportaCancellazioni() {
         <>
           <SectionTitle as="h3">Prenotazioni escluse</SectionTitle>
           <p className="ui-text-muted" style={{ marginTop: 0, fontSize: 'var(--fs-base)' }}>
-            Eliminate a mano (prove, errori): gli import le scartano. "Ripristina" le fa rientrare al prossimo import.
+            Eliminate a mano (prove, errori): gli import le scartano. Si ripristinano in HotelOS v5.
           </p>
           <Table>
             <thead>
               <tr>
                 <Th>Hotel</Th><Th>Codice</Th><Th>Camera</Th><Th>Cliente</Th><Th>Canale</Th>
-                <Th center>Arrivo</Th><Th num>Importo</Th><Th center>Esclusa il</Th><Th center>Azioni</Th>
+                <Th center>Arrivo</Th><Th num>Importo</Th><Th center>Esclusa il</Th>
               </tr>
             </thead>
             <tbody>
@@ -1382,11 +982,6 @@ function TabImportaCancellazioni() {
                   <Td center>{e.arrivo ? formatDataIt(e.arrivo) : '—'}</Td>
                   <Td num>{formatEuro(e.importo)}</Td>
                   <Td center style={{ color: colors.textMuted }}>{formatDataIt(e.created_at)}</Td>
-                  <Td center>
-                    <Button variant="secondary" size="sm" onClick={() => handleRipristina(e)} disabled={ripristinando === e.id}>
-                      {ripristinando === e.id ? '…' : 'Ripristina'}
-                    </Button>
-                  </Td>
                 </tr>
               ))}
             </tbody>

@@ -147,7 +147,7 @@ class PrenotazioneCancellata(Base):
 class PrenotazioneEsclusa(Base):
     """Prenotazione cancellata a mano in HotelOS (es. prove fatte in Welcome): gli import successivi la scartano.
     Senza questo elenco tornerebbe a ogni export, perché una disdetta resta per sempre nell'elenco di Welcome.
-    Solo righe con codice prenotazione (formato "Elenco Prenotazioni"); identità come `_identita_riga()` del router."""
+    Solo righe con codice prenotazione (formato "Elenco Prenotazioni"); identità (hotel, codice, camera) come `_identita_riga()` di HotelOS v5."""
 
     __tablename__ = "prenotazioni_escluse"
 
