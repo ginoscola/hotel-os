@@ -162,17 +162,24 @@ def test_usali_penali_per_competenza(TestSession, dati):
         db.close()
 
 
-# ── Correzione manuale ──────────────────────────────────────────────────────────────────────────────
-def test_correzione_manuale_data_competenza(client, TestSession, dati):
+# ── Scritture passate a v5 ──────────────────────────────────────────────────────────────────────────
+def test_scritture_del_registro_rispondono_410(client, TestSession, dati):
+    """Import, correzioni, incassi MMS/BON, pregresso e dati di test si fanno in HotelOS v5 (correzione della data
+    di competenza testata lì): qui 410 col rimando, i documenti non cambiano."""
     db = TestSession()
     doc_id = db.query(CorrispettiviDocumento.id).filter(CorrispettiviDocumento.numero == 1).scalar()
     db.close()
-
-    r = client.put(f'/corrispettivi/documenti/{doc_id}', json={'data_competenza': '2027-06-10'})
-    assert r.status_code == 200
-    assert r.json()['data_competenza'] == '2027-06-10' and r.json()['modificato_manualmente'] is True
-
-    # uguale alla data del documento o vuota = nessuno spostamento
-    r = client.put(f'/corrispettivi/documenti/{doc_id}', json={'data_competenza': '2026-07-10'})
-    assert r.json()['data_competenza'] is None
-    assert client.put(f'/corrispettivi/documenti/{doc_id}', json={'data_competenza': 'xx'}).status_code == 422
+    chiamate = [
+        client.put(f'/corrispettivi/documenti/{doc_id}', json={'data_competenza': '2027-06-10'}),
+        client.post('/corrispettivi/import', files={'file': ('a.xlsx', b'x', 'application/octet-stream')}),
+        client.delete('/corrispettivi/import/1', params={'conferma': True}),
+        client.post('/corrispettivi/manuali', json={'data_giorno': '2026-07-10', 'struttura_code': 'MMS'}),
+        client.put('/corrispettivi/incasso-storico', json={'struttura_code': 'MMS', 'anno': 2026, 'data_a': '2026-07-31'}),
+        client.delete('/corrispettivi/incasso-storico/1'),
+        client.delete('/corrispettivi/admin/test-data', params={'conferma': True}),
+    ]
+    for r in chiamate:
+        assert r.status_code == 410 and 'hotelos5.kmdimare-hub.com/m/corrispettivi' in r.json()['detail']
+    db = TestSession()
+    assert db.query(CorrispettiviDocumento.data_competenza).filter(CorrispettiviDocumento.id == doc_id).scalar() is None
+    db.close()

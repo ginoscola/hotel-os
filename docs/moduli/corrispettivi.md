@@ -3,6 +3,16 @@
 Registro fiscale di scontrini e fatture, chiusure RT, cassa contante, analisi ricavi, comandi stampante RT.
 **Questo file = regole valide oggi.** Storie dei bug, prove sui dati e casi reali: `corrispettivi-diario.md`.
 
+## Registro spostato in HotelOS v5 (v4.67.0, 24/12/2026)
+Import della lista conti Welcome, eliminazione degli import, correzione dei documenti, incassi di Maremosso e Buona
+Onda, pregresso MMS/BON e dati di test si fanno **solo in HotelOS v5** (`/m/corrispettivi`, un modulo un
+proprietario). Qui `POST /import`, `DELETE /import/{id}`, `PUT /documenti/{id}`, `POST /manuali`,
+`PUT|DELETE /incasso-storico` e `DELETE /admin/test-data` rispondono **410** con il rimando
+(`MESSAGGIO_CORRISPETTIVI_V5` in `corrispettivi_shared.py`); letture ed export invariati. Schede Import, Dati di test,
+Scontrini/Fatture (niente "Modifica") e inserimento MMS/BON dei Giornalieri in sola lettura con il link a v5.
+**Restano qui, con le scritture**: Cassa, Controllo RT, Stampante RT (Tappa B) e Analisi Ricavi (Tappa C). Il parser
+Excel è copiato in v5 (`modules/corrispettivi/parser.py`): un test di v5 segnala se le due copie divergono.
+
 ## Struttura del codice
 - Backend (prefix `/corrispettivi`): `routers/corrispettivi.py` (aggregatore, solo `include_router`),
   `corrispettivi_shared.py` (`STRUTTURE_HOTEL`, `NOME_STRUTTURA`, `_to_float`, `_d`… — importare da qui, non

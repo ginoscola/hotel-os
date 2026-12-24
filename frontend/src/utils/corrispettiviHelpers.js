@@ -2,6 +2,9 @@
 // (TabImport, TabGiornalieri, TabDocumenti, TabFatturati, TabControlloRT, TabTest).
 import { formatEuro } from './format'
 
+// Registro passato a HotelOS v5 il 24/12/2026: qui import, correzioni, incassi MMS/BON e dati di test sono in sola lettura
+export const URL_CORRISPETTIVI_V5 = 'https://hotelos5.kmdimare-hub.com/m/corrispettivi'
+
 export const STRUTTURE_HOTEL = ['DPH', 'CLB', 'INT']
 export const STRUTTURE_MANUALI = ['MMS', 'BON']
 

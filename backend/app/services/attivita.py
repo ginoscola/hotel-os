@@ -50,15 +50,16 @@ CATALOGO = [
     # ── Ogni giorno, in stagione ──
     Attivita("corr_welcome", "Import corrispettivi Welcome (giorno prima)", "Corrispettivi", "giornaliera",
              mesi=ESTATE, stagione=("DPH", "CLB", "INT"), link="/corrispettivi?tab=import",
-             nota="Excel Welcome dei documenti emessi: fatta se ci sono documenti di quel giorno."),
+             nota="Si importa in HotelOS v5 (Corrispettivi → Import): Excel Welcome dei documenti emessi; fatta se ci "
+                  "sono documenti di quel giorno."),
     Attivita("rt1", "Chiusura RT1 (Du Parc + Club) — CORRISP.xml", "Corrispettivi", "giornaliera",
              mesi=ESTATE, stagione=("DPH", "CLB"), link="/corrispettivi?tab=rt", nota="Controllo RT → Importa CORRISP.xml."),
     Attivita("rt2", "Chiusura RT2 (International) — CORRISP.xml", "Corrispettivi", "giornaliera",
              mesi=ESTATE, stagione=("INT",), link="/corrispettivi?tab=rt", nota="Controllo RT → Importa CORRISP.xml."),
     Attivita("incassi_mms", "Incasso Mare Mosso", "Corrispettivi", "giornaliera", mesi=ESTATE, stagione=("DPH",),
-             link="/corrispettivi?tab=giornalieri", nota="Corrispettivi giornalieri → cella MMS."),
+             link="/corrispettivi?tab=giornalieri", nota="Si inserisce in HotelOS v5: Corrispettivi giornalieri → Inserimento manuale, MMS."),
     Attivita("incassi_bon", "Incasso Buona Onda", "Corrispettivi", "giornaliera", mesi=ESTATE, stagione=("INT",),
-             link="/corrispettivi?tab=giornalieri", nota="Corrispettivi giornalieri → cella BON."),
+             link="/corrispettivi?tab=giornalieri", nota="Si inserisce in HotelOS v5: Corrispettivi giornalieri → Inserimento manuale, BON."),
     # ── Ogni settimana ──
     Attivita("revenue", "Revenue: PlanningForecast dei tre hotel", "Revenue", "settimanale", giorno=0,
              mesi=(3, 4, 5, 6, 7, 8, 9), parti=("DPH", "CLB", "INT"), link="/import",

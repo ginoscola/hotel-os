@@ -34,12 +34,12 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.auth import richiedi_admin, richiedi_utente_attivo
+from app.auth import richiedi_utente_attivo
 from app.models.corrispettivi import (
     CorrispettiviDocumento, CorrispettiviManuale, CorrispettiviIncassoStorico,
 )
 from app.services.corrispettivi_excel_parser import _determina_categoria
-from app.routers.corrispettivi_shared import NOME_STRUTTURA, STRUTTURE_MANUALI, _to_float, _d
+from app.routers.corrispettivi_shared import MESSAGGIO_CORRISPETTIVI_V5, NOME_STRUTTURA, _to_float
 
 router = APIRouter()
 
@@ -332,96 +332,13 @@ def _modifica_documento(doc_id: int, body: dict, db: Session, utente) -> dict:
 
 
 @router.put("/documenti/{doc_id}")
-def modifica_documento(
-    doc_id: int,
-    body: dict,
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """Correzione manuale unificata. Salva i valori originali al primo edit."""
-    return _modifica_documento(doc_id, body, db, utente)
+def modifica_documento():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_CORRISPETTIVI_V5)
 
 
 @router.post("/manuali")
-def crea_manuale(
-    body: dict,
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """
-    Inserisce o aggiorna un corrispettivo manuale per MMS o BON.
-    Body: {data_giorno, struttura_code, arrangiamenti_lordo, note?, is_test?}
-    Oppure, per la ripartizione per tipo di incasso (tab 'Tipo Incasso'):
-    Body: {data_giorno, struttura_code, incasso_contante, incasso_bonifico,
-           incasso_assegno, incasso_elettronico, note?, is_test?}
-    Se è presente almeno uno dei 4 campi incasso_*, arrangiamenti_lordo viene
-    ricalcolato come somma dei 4 (mai il contrario) e la ripartizione viene salvata.
-    """
-    struttura = str(body.get('struttura_code', '')).upper()
-    if struttura not in STRUTTURE_MANUALI:
-        raise HTTPException(status_code=400,
-                             detail=f"struttura_code deve essere uno di: {STRUTTURE_MANUALI}")
-
-    data_g_raw = body.get('data_giorno')
-    if not data_g_raw:
-        raise HTTPException(status_code=400, detail="data_giorno obbligatorio")
-    try:
-        data_g = date.fromisoformat(str(data_g_raw))
-    except ValueError:
-        raise HTTPException(status_code=400, detail="data_giorno non valida (formato YYYY-MM-DD)")
-
-    is_test = bool(body.get('is_test', False))
-    ha_ripartizione = any(body.get(c) is not None for c in CAMPI_INCASSO_MANUALE)
-    if ha_ripartizione:
-        valori_incasso = {c: float(body.get(c) or 0) for c in CAMPI_INCASSO_MANUALE}
-        lordo = round(sum(valori_incasso.values()), 2)
-    else:
-        lordo = float(body.get('arrangiamenti_lordo', 0))
-
-    esistente = db.query(CorrispettiviManuale).filter(
-        CorrispettiviManuale.data_giorno == data_g,
-        CorrispettiviManuale.struttura_code == struttura,
-    ).first()
-
-    # UNIQUE(data_giorno, struttura_code) non include is_test: un record reale e uno di test
-    # per lo stesso giorno/struttura non possono coesistere nello schema attuale. Senza questo
-    # controllo, una chiamata con is_test=true su un giorno che ha già un record reale (o
-    # viceversa) lo sovrascriverebbe silenziosamente — incidente reale evitato per un pelo
-    # testando manualmente questo stesso endpoint (settembre 2026).
-    if esistente and esistente.is_test != is_test:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Esiste già un record {'di test' if esistente.is_test else 'reale'} per "
-                f"{struttura} il {data_g.isoformat()}: non è possibile sovrascriverlo con un "
-                f"record {'di test' if is_test else 'reale'} (stesso giorno+struttura). "
-                "Cancellarlo prima se l'operazione è intenzionale."
-            ),
-        )
-
-    if esistente:
-        esistente.arrangiamenti_lordo = _d(lordo)
-        if ha_ripartizione:
-            for c in CAMPI_INCASSO_MANUALE:
-                setattr(esistente, c, _d(valori_incasso[c]))
-        esistente.note = body.get('note', esistente.note)
-        esistente.updated_by = utente.id
-        m = esistente
-    else:
-        m = CorrispettiviManuale(
-            data_giorno=data_g,
-            struttura_code=struttura,
-            arrangiamenti_lordo=_d(lordo),
-            **({c: _d(valori_incasso[c]) for c in CAMPI_INCASSO_MANUALE} if ha_ripartizione else {}),
-            note=body.get('note'),
-            is_test=is_test,
-            created_by=utente.id,
-            updated_by=utente.id,
-        )
-        db.add(m)
-
-    db.commit()
-    return _fmt_manuale(m)
+def crea_manuale():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_CORRISPETTIVI_V5)
 
 
 @router.get("/manuali")
@@ -467,64 +384,13 @@ def _fmt_incasso_storico(s: CorrispettiviIncassoStorico) -> dict:
 
 
 @router.put("/incasso-storico")
-def upsert_incasso_storico(
-    body: dict,
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """Inserisce/aggiorna la ripartizione una-tantum del pregresso MMS/BON per tipo di
-    incasso. Body: {struttura_code, anno, data_a, incasso_contante, incasso_bonifico,
-    incasso_assegno, incasso_elettronico, note?, is_test?}. Upsert su (struttura, anno, is_test)."""
-    struttura = str(body.get('struttura_code', '')).upper()
-    if struttura not in STRUTTURE_MANUALI:
-        raise HTTPException(status_code=400,
-                            detail=f"struttura_code deve essere uno di: {STRUTTURE_MANUALI}")
-    try:
-        anno = int(body.get('anno'))
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="anno obbligatorio")
-    try:
-        data_a = date.fromisoformat(str(body.get('data_a')))
-    except ValueError:
-        raise HTTPException(status_code=400, detail="data_a non valida (formato YYYY-MM-DD)")
-
-    is_test = bool(body.get('is_test', False))
-    valori = {c: _d(float(body.get(c) or 0)) for c in CAMPI_INCASSO_MANUALE}
-
-    s = db.query(CorrispettiviIncassoStorico).filter(
-        CorrispettiviIncassoStorico.struttura_code == struttura,
-        CorrispettiviIncassoStorico.anno == anno,
-        CorrispettiviIncassoStorico.is_test == is_test,
-    ).first()
-    if s:
-        s.data_a = data_a
-        for c in CAMPI_INCASSO_MANUALE:
-            setattr(s, c, valori[c])
-        s.note = body.get('note', s.note)
-        s.updated_by = utente.id
-    else:
-        s = CorrispettiviIncassoStorico(
-            struttura_code=struttura, anno=anno, data_a=data_a, note=body.get('note'),
-            is_test=is_test, created_by=utente.id, updated_by=utente.id, **valori,
-        )
-        db.add(s)
-    db.commit()
-    return _fmt_incasso_storico(s)
+def upsert_incasso_storico():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_CORRISPETTIVI_V5)
 
 
 @router.delete("/incasso-storico/{storico_id}")
-def elimina_incasso_storico(
-    storico_id: int,
-    db: Session = Depends(get_db),
-    _=Depends(richiedi_admin),
-):
-    s = db.query(CorrispettiviIncassoStorico).filter(
-        CorrispettiviIncassoStorico.id == storico_id).first()
-    if not s:
-        raise HTTPException(status_code=404, detail="Record non trovato")
-    db.delete(s)
-    db.commit()
-    return {'ok': True}
+def elimina_incasso_storico():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_CORRISPETTIVI_V5)
 
 
 # ── Export tabellare generico (xlsx/csv/pdf) — usato da /export/penali ────────

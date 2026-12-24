@@ -2,11 +2,11 @@ import { useState, useEffect, useCallback } from 'react'
 import api from '../api/client'
 import { formatEuro, mostraErrore } from '../utils/format'
 import {
-  STRUTTURE_HOTEL, STRUTTURE_MANUALI, NOMI, NOME_CAT,
+  STRUTTURE_HOTEL, STRUTTURE_MANUALI, NOMI, NOME_CAT, URL_CORRISPETTIVI_V5,
   isAdmin, fmtD, primoGiorno, ultimoGiorno, giornoSettimana, applyToggle,
 } from '../utils/corrispettiviHelpers'
 import {
-  Badge, Button, Card, Dot, Drawer, Field, Input, Loading, Messaggio, Modal, NavMese, SectionTitle,
+  Badge, Button, Card, Dot, Drawer, Loading, Messaggio, NavMese, SectionTitle,
   SegmentedControl, StatoVuoto, Table, Td, Th, useAvvisi,
 } from '../components/ui'
 import { colors, coloreStruttura } from '../styles/tokens.js'
@@ -80,85 +80,6 @@ function DrawerDocumenti({ info, onClose }) {
   )
 }
 
-// ── Modale incasso manuale MMS/BON ────────────────────────────────────────────
-// MMS (Maremosso) e BON (Buona Onda) incassano solo in due forme: contante e pagamento
-// elettronico. Si parte dal totale lordo del giorno, si inserisce la quota elettronica,
-// il contante è la differenza (calcolato). Salva su corrispettivi_manuali con la
-// ripartizione (incasso_contante/incasso_elettronico; bonifico/assegno azzerati) —
-// arrangiamenti_lordo resta il totale.
-
-function ModaleIncassoManuale({ info, onClose, onSalvato }) {
-  const [totale, setTotale] = useState(info.row?.arrangiamenti_lordo ?? '')
-  const [elettronico, setElettronico] = useState(info.row?.incasso_elettronico ?? '')
-  const [saving, setSaving] = useState(false)
-  const [errore, setErrore] = useState(null)
-
-  const tot = parseFloat(totale) || 0
-  const elett = parseFloat(elettronico) || 0
-  const contante = Math.round((tot - elett) * 100) / 100
-  const elettEccessivo = elett > tot + 0.001
-
-  const salva = async () => {
-    if (elettEccessivo) { setErrore('Il pagamento elettronico non può superare il totale.'); return }
-    setSaving(true)
-    setErrore(null)
-    try {
-      await api.post('/corrispettivi/manuali', {
-        data_giorno: info.data,
-        struttura_code: info.struttura_code,
-        arrangiamenti_lordo: tot,
-        incasso_contante: contante,
-        incasso_elettronico: elett,
-        incasso_bonifico: 0,
-        incasso_assegno: 0,
-      })
-      onSalvato()
-      onClose()
-    } catch (e) {
-      setErrore(mostraErrore(e, 'Errore salvataggio'))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const pieno = { width: '100%', textAlign: 'right' }
-
-  return (
-    <Modal
-      titolo={`${NOMI[info.struttura_code]} — ${fmtD(info.data)}`}
-      onChiudi={onClose}
-      larghezza={360}
-      footer={<>
-        <Button variant="secondary" onClick={onClose}>Annulla</Button>
-        <Button onClick={salva} disabled={saving || elettEccessivo}>{saving ? 'Salvataggio…' : 'Salva'}</Button>
-      </>}
-    >
-      <div style={{ whiteSpace: 'normal', display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div className="ui-text-muted" style={{ marginTop: -4 }}>Incasso del giorno (lordo, IVA 10% inclusa)</div>
-
-        <Field label="Totale incasso" style={{ width: '100%' }}>
-          <Input type="number" step="0.01" min="0" value={totale} placeholder="0.00" className="ui-num"
-            onChange={e => setTotale(e.target.value)} style={{ ...pieno, fontWeight: 700 }} autoFocus />
-        </Field>
-
-        <div style={{ borderTop: `1px solid ${colors.border}` }} />
-
-        <Field label="Pagamento elettronico" style={{ width: '100%' }}>
-          <Input type="number" step="0.01" min="0" value={elettronico} placeholder="0.00" className="ui-num"
-            onChange={e => setElettronico(e.target.value)} style={pieno} />
-        </Field>
-
-        <Field label="Contante (calcolato)" style={{ width: '100%' }}>
-          <Input type="text" readOnly value={formatEuro(contante)} className="ui-num"
-            style={{ ...pieno, background: colors.surfaceAlt, color: elettEccessivo ? colors.danger : colors.text }} />
-        </Field>
-
-        <Messaggio tipo="err">{errore}</Messaggio>
-      </div>
-    </Modal>
-  )
-}
-
 // ── Tab Corrispettivi giornalieri ─────────────────────────────────────────────
 
 export default function TabGiornalieri({ lordo }) {
@@ -168,11 +89,9 @@ export default function TabGiornalieri({ lordo }) {
   const [tipo, setTipo] = useState('tutti')  // 'scontrini' | 'fatture' | 'tutti'
   const [datiGG, setDatiGG] = useState([])
   const [manuali, setManuali] = useState({})     // key: "YYYY-MM-DD_MMS/BON" → lordo
-  const [manualiDB, setManualiDB] = useState([]) // array dal DB
   const [check, setCheck] = useState(null)
   const [loading, setLoading] = useState(false)
   const [drawer, setDrawer] = useState(null)  // { data, struttura_code, tipo, categoria }
-  const [modaleIncasso, setModaleIncasso] = useState(null)  // { data, struttura_code, row }
   const avvisi = useAvvisi()
 
   const da = primoGiorno(anno, mese)
@@ -187,7 +106,6 @@ export default function TabGiornalieri({ lordo }) {
         api.get('/corrispettivi/check', { params: { data_da: da, data_a: a, lordo } }),
       ])
       setDatiGG(rGG.data)
-      setManualiDB(rMan.data)
       // Mappa manuali per chiave rapida
       const mm = {}
       rMan.data.forEach(m => { mm[`${m.data_giorno}_${m.struttura_code}`] = m.arrangiamenti_lordo })
@@ -427,59 +345,19 @@ export default function TabGiornalieri({ lordo }) {
         </tbody>
       </Table>
 
-      {/* Sezione inserimento manuale MMS/BON */}
+      {/* Inserimento manuale MMS/BON: passato a HotelOS v5 il 24/12/2026 */}
       {isAdmin() && (
         <Card title="Inserimento manuale — Maremosso (MMS) e Buona Onda (BON)" style={{ marginTop: 24 }}>
-          <p className="ui-text-muted" style={{ margin: '0 0 8px' }}>
-            Inserire il totale lordo del giorno (IVA 10% inclusa) e la quota di pagamento
-            elettronico. Il contante è calcolato come differenza; imponibile e IVA sono automatici.
-          </p>
           <p style={{ fontSize: 'var(--fs-sm)', color: giorniCompletati === giorni.length ? colors.success : colors.textMuted, margin: '0 0 12px', fontWeight: giorniCompletati === giorni.length ? 600 : 400 }}>
             {giorniCompletati === giorni.length
               ? `✓ Tutti i ${giorni.length} giorni del mese sono stati inseriti.`
               : `${giorniCompletati} / ${giorni.length} giorni inseriti`}
           </p>
-          <Table compact style={{ display: 'inline-block', maxWidth: '100%' }}>
-            <thead>
-              <tr><Th>Data</Th><Th num>MMS</Th><Th></Th><Th num gruppo>BON</Th><Th></Th></tr>
-            </thead>
-            <tbody>
-              {giorni.map((data) => {
-                const rowMMS = manualiDB.find(m => m.data_giorno === data && m.struttura_code === 'MMS')
-                const rowBON = manualiDB.find(m => m.data_giorno === data && m.struttura_code === 'BON')
-                const totMMS = manuali[`${data}_MMS`] || 0
-                const totBON = manuali[`${data}_BON`] || 0
-                return (
-                  <tr key={data}>
-                    <Td style={{ whiteSpace: 'nowrap' }}>{fmtD(data)} <span style={{ color: colors.textSubtle }}>{giornoSettimana(data)}</span></Td>
-                    <Td num style={{ color: totMMS ? undefined : colors.textSubtle, fontWeight: totMMS ? 600 : 400 }}>
-                      {totMMS ? formatEuro(totMMS) : '—'}
-                    </Td>
-                    <Td>
-                      <Button size="sm" variant={rowMMS ? 'secondary' : 'primary'}
-                        onClick={() => setModaleIncasso({ data, struttura_code: 'MMS', row: rowMMS })}>
-                        {rowMMS ? 'Modifica' : 'Inserisci'}
-                      </Button>
-                    </Td>
-                    <Td num gruppo style={{ color: totBON ? undefined : colors.textSubtle, fontWeight: totBON ? 600 : 400 }}>
-                      {totBON ? formatEuro(totBON) : '—'}
-                    </Td>
-                    <Td>
-                      <Button size="sm" variant={rowBON ? 'secondary' : 'primary'}
-                        onClick={() => setModaleIncasso({ data, struttura_code: 'BON', row: rowBON })}>
-                        {rowBON ? 'Modifica' : 'Inserisci'}
-                      </Button>
-                    </Td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </Table>
+          <Messaggio tipo="info">
+            Dal 24/12/2026 gli incassi di Maremosso e Buona Onda si inseriscono in <strong>HotelOS v5</strong>.{' '}
+            <a href={`${URL_CORRISPETTIVI_V5}/giornalieri`} target="_blank" rel="noopener noreferrer">Apri Corrispettivi giornalieri in HotelOS v5</a>
+          </Messaggio>
         </Card>
-      )}
-
-      {modaleIncasso && (
-        <ModaleIncassoManuale info={modaleIncasso} onClose={() => setModaleIncasso(null)} onSalvato={carica} />
       )}
 
       {/* Sezione CHECK */}

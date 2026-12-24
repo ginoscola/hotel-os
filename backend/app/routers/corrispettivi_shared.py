@@ -23,6 +23,13 @@ CATEGORIE: List[str] = ['arrangiamenti', 'tassa_soggiorno', 'penali', 'shop', 'a
 
 IVA_MANUALI_PCT = 10.0
 
+# Il registro (import Excel, correzione dei documenti, incassi MMS/BON, pregresso, dati di test) è passato a
+# HotelOS v5 il 24/12/2026 (un modulo, un proprietario): quelle scritture rispondono 410 con il rimando, le letture
+# restano. Cassa, chiusure RT, Stampante RT e Analisi Ricavi restano qui (Tappe B e C).
+URL_CORRISPETTIVI_V5 = "https://hotelos5.kmdimare-hub.com/m/corrispettivi"
+MESSAGGIO_CORRISPETTIVI_V5 = (
+    f"Import, correzioni dei documenti e incassi di Maremosso e Buona Onda si fanno in HotelOS v5: {URL_CORRISPETTIVI_V5}")
+
 
 def _to_float(v) -> float:
     if v is None:

@@ -28,6 +28,7 @@ from app.models.corrispettivi import (
 )
 from app.services.corrispettivi_competenza import data_competenza_col
 from app.routers.corrispettivi_shared import (
+    MESSAGGIO_CORRISPETTIVI_V5,
     STRUTTURE_HOTEL, STRUTTURE_MANUALI, STRUTTURE_ORDINE, NOME_STRUTTURA, CATEGORIE, _to_float,
 )
 
@@ -1081,24 +1082,8 @@ def test_stats(
 
 
 @router.delete("/admin/test-data")
-def elimina_test_data(
-    conferma: bool = Query(False),
-    db: Session = Depends(get_db),
-    _=Depends(richiedi_admin),
-):
-    if not conferma:
-        raise HTTPException(status_code=400,
-                             detail="Aggiungere ?conferma=true per confermare")
-
-    db.query(CorrispettiviDocumento).filter(
-        CorrispettiviDocumento.is_test == True).delete(synchronize_session=False)
-    db.query(CorrispettiviManuale).filter(
-        CorrispettiviManuale.is_test == True).delete(synchronize_session=False)
-    db.query(CorrispettiviImport).filter(
-        CorrispettiviImport.is_test == True).delete(synchronize_session=False)
-
-    db.commit()
-    return {'eliminati': True}
+def elimina_test_data():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_CORRISPETTIVI_V5)
 
 
 @router.get("/export/giornaliero")

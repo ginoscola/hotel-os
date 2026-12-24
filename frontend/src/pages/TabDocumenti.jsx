@@ -2,13 +2,13 @@ import { useState, useEffect, useCallback } from 'react'
 import api from '../api/client'
 import { formatEuro, mostraErrore } from '../utils/format'
 import {
-  STRUTTURE_HOTEL, NOME_CAT,
+  STRUTTURE_HOTEL, NOME_CAT, URL_CORRISPETTIVI_V5,
   isAdmin, fmtD, primoGiorno, ultimoGiorno, giornoSettimana, applyToggle,
 } from '../utils/corrispettiviHelpers'
 import { meseAnnoPrecedente } from '../utils/produzioneHelpers'
 import {
-  Badge, Button, Checkbox, Field, HotelTag, Input, Loading, Messaggio, Modal, NavMese, Paginazione,
-  SegmentedControl, Select, Table, Td, Textarea, Th,
+  Badge, Field, HotelTag, Input, Loading, Messaggio, NavMese, Paginazione,
+  SegmentedControl, Select, Table, Td, Th,
 } from '../components/ui'
 import { colors } from '../styles/tokens.js'
 
@@ -51,214 +51,6 @@ function CameraCell({ camera }) {
         </>
       )}
     </>
-  )
-}
-
-// ── Modal modifica documento ──────────────────────────────────────────────────
-
-function _disaggregaFrontend(totale, imponibile, iva, tassa_soggiorno, categoria) {
-  if (categoria !== 'arrangiamenti') return null
-  let lordo_arr, lordo_ts
-  if (tassa_soggiorno != null) {
-    lordo_ts  = Math.round(tassa_soggiorno * 100) / 100
-    lordo_arr = Math.round(Math.max(0, totale - lordo_ts) * 100) / 100
-  } else if (iva > 0) {
-    lordo_arr = Math.round(iva * 11 * 100) / 100
-    lordo_ts  = Math.round(Math.max(0, totale - lordo_arr) * 100) / 100
-  } else {
-    lordo_arr = totale; lordo_ts = 0
-  }
-  const imp_arr = Math.round(lordo_arr / 1.10 * 100) / 100
-  const iva_arr = Math.round((lordo_arr - imp_arr) * 100) / 100
-  return { imp_arr, iva_arr, imp_ts: lordo_ts, iva_ts: 0 }
-}
-
-function ModalModifica({ doc, tipo, onSalva, onChiudi }) {
-  const [form, setForm] = useState({
-    totale_lordo:       doc?.totale_lordo ?? '',
-    incassato:          doc?.incassato ?? '',
-    deposito:           doc?.deposito ?? '',
-    sospeso:            doc?.sospeso ?? '',
-    imponibile:         doc?.imponibile ?? '',
-    iva:                doc?.iva ?? '',
-    categoria:          doc?.categoria ?? '',
-    annullato:          doc?.annullato ?? false,
-    note:               doc?.note ?? '',
-    ospiti:             doc?.ospiti ?? '',
-    tipo_pagamento:     doc?.tipo_pagamento ?? '',
-    categoria_pagamento: doc?.categoria_pagamento ?? '',
-    // vuota = data del documento (il backend azzera anche se uguale alla data del documento)
-    data_competenza:    doc?.data_competenza ?? '',
-  })
-  const [tipiPagamento, setTipiPagamento] = useState([])
-  const [saving, setSaving] = useState(false)
-  const [err, setErr] = useState(null)
-
-  useEffect(() => {
-    api.get('/lookup/tipi-pagamento').then(r => {
-      const lista = r.data
-      setTipiPagamento(lista)
-      // Il campo può contenere testo grezzo dall'Excel (es. "Contante 8,00 € /")
-      // o già un codice da edit precedente.
-      // Cerca: prima per codice, poi per descrizione esatta, poi per startsWith
-      // (lista ordinata per lunghezza desc per evitare match parziali errati).
-      if (doc?.tipo_pagamento) {
-        const raw = doc.tipo_pagamento.toLowerCase()
-        const ordinati = [...lista].sort((a, b) => b.descrizione.length - a.descrizione.length)
-        const match = ordinati.find(t =>
-          t.codice === doc.tipo_pagamento ||
-          t.descrizione.toLowerCase() === raw ||
-          raw.startsWith(t.descrizione.toLowerCase() + ' ') ||
-          raw.startsWith(t.descrizione.toLowerCase() + '\t')
-        )
-        if (match) {
-          setForm(f => ({
-            ...f,
-            tipo_pagamento: match.codice,
-            categoria_pagamento: match.categoria,
-          }))
-        }
-      }
-    }).catch(e => setErr(mostraErrore(e)))
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- la finestra si ricrea per ogni documento (montata con {docMod && …}): doc non cambia
-  }, [])
-
-  if (!doc) return null
-
-  // Raggruppa tipi pagamento per categoria
-  const categoriePag = [...new Set(tipiPagamento.map(t => t.categoria))]
-
-  const selezionaPagamento = (codice) => {
-    const t = tipiPagamento.find(x => x.codice === codice)
-    setForm(f => ({
-      ...f,
-      tipo_pagamento: codice,
-      categoria_pagamento: t ? t.categoria : '',
-    }))
-  }
-
-  // Disaggregazione imponibile (calcolata in tempo reale dai valori del form)
-  const disagg = _disaggregaFrontend(
-    parseFloat(form.totale_lordo) || 0,
-    parseFloat(form.imponibile) || 0,
-    parseFloat(form.iva) || 0,
-    doc.tassa_soggiorno,
-    form.categoria,
-  )
-
-  const salva = async () => {
-    setSaving(true)
-    setErr(null)
-    try {
-      await api.put(`/corrispettivi/documenti/${doc.id}`, form)
-      onSalva()
-    } catch (e) {
-      setErr(mostraErrore(e, 'Errore salvataggio'))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const pieno = { width: '100%' }
-
-  return (
-    <Modal
-      titolo={`Modifica ${tipo === 'fattura' ? 'fattura' : 'scontrino'} ${doc.suffisso} ${doc.numero}`}
-      onChiudi={onChiudi}
-      larghezza={540}
-      footer={<>
-        <Button variant="secondary" onClick={onChiudi}>Annulla</Button>
-        <Button onClick={salva} disabled={saving}>{saving ? 'Salvataggio…' : 'Salva modifiche'}</Button>
-      </>}
-    >
-      <div style={{ whiteSpace: 'normal', display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {/* Griglia campi numerici */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 16px' }}>
-          {[
-            ['totale_lordo', 'Totale lordo'],
-            ['incassato',    'Incassato'],
-            ['deposito',     'Deposito'],
-            ['sospeso',      'Sospeso'],
-            ['imponibile',   'Imponibile (totale)'],
-            ['iva',          'IVA (totale)'],
-          ].map(([k, label]) => (
-            <Field key={k} label={label} style={pieno}>
-              <Input type="number" step="0.01" value={form[k]} className="ui-num"
-                onChange={e => setForm(f => ({ ...f, [k]: parseFloat(e.target.value) || 0 }))}
-                style={pieno} />
-            </Field>
-          ))}
-        </div>
-
-        {/* Disaggregazione imponibile (solo categoria arrangiamenti) */}
-        {disagg && (
-          <div style={{ background: colors.surfaceSoft, border: `1px solid ${colors.border}`, borderRadius: 8, padding: '10px 14px' }}>
-            <div style={{ fontSize: 'var(--fs-xs)', fontWeight: 600, color: colors.textMuted, textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 6 }}>
-              Dettaglio IVA
-            </div>
-            <div className="ui-num" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px 12px', fontSize: 'var(--fs-sm)' }}>
-              <span />
-              <span style={{ color: colors.textMuted, fontWeight: 600 }}>Imponibile</span>
-              <span style={{ color: colors.textMuted, fontWeight: 600 }}>IVA</span>
-
-              <span style={{ color: colors.textSecond }}>Soggiorno (10%)</span>
-              <span>{formatEuro(disagg.imp_arr)}</span>
-              <span>{formatEuro(disagg.iva_arr)}</span>
-
-              <span style={{ color: colors.textSecond }}>Tassa soggiorno (0%)</span>
-              <span>{formatEuro(disagg.imp_ts)}</span>
-              <span style={{ color: colors.textSubtle, fontStyle: 'italic' }}>esente</span>
-            </div>
-            {doc.tassa_soggiorno == null && (
-              <p style={{ margin: '6px 0 0', fontSize: 'var(--fs-xs)', color: colors.textSubtle, fontStyle: 'italic' }}>
-                * Tassa soggiorno calcolata per inferenza (formato base — valore esatto non disponibile)
-              </p>
-            )}
-          </div>
-        )}
-
-        <Field label="Categoria" style={pieno}>
-          <Select value={form.categoria} onChange={e => setForm(f => ({ ...f, categoria: e.target.value }))} style={pieno}>
-            {['arrangiamenti', 'tassa_soggiorno', 'penali', 'shop', 'altro'].map(c => (
-              <option key={c} value={c}>{NOME_CAT[c]}</option>
-            ))}
-          </Select>
-        </Field>
-
-        <Field label="Data di competenza" style={pieno}>
-          <Input type="date" value={form.data_competenza} max="2099-12-31"
-            onChange={e => setForm(f => ({ ...f, data_competenza: e.target.value }))} style={pieno} />
-          <span className="ui-text-muted" style={{ fontSize: 'var(--fs-xs)' }}>
-            Vuota = data dello scontrino ({fmtD(doc.data_documento)}). Un acconto incassato prima dell'arrivo va al giorno
-            di arrivo{doc.arrivo ? ` (${fmtD(doc.arrivo)})` : ''}. Vale solo per Riepilogo Fatturati e USALI: giornalieri, RT e IVA restano sulla data dello scontrino.
-          </span>
-        </Field>
-
-        <Field label="Forma di pagamento" style={pieno}>
-          <Select value={form.tipo_pagamento} onChange={e => selezionaPagamento(e.target.value)} style={pieno}>
-            <option value="">— non specificato —</option>
-            {categoriePag.map(cat => (
-              <optgroup key={cat} label={cat}>
-                {tipiPagamento.filter(t => t.categoria === cat).map(t => (
-                  <option key={t.codice} value={t.codice}>{t.descrizione}</option>
-                ))}
-              </optgroup>
-            ))}
-          </Select>
-          {form.categoria_pagamento && (
-            <span className="ui-text-muted" style={{ fontSize: 'var(--fs-xs)' }}>Categoria: {form.categoria_pagamento}</span>
-          )}
-        </Field>
-
-        <Field label="Note" style={pieno}>
-          <Textarea value={form.note} onChange={e => setForm(f => ({ ...f, note: e.target.value }))} rows={2} style={pieno} />
-        </Field>
-
-        <Checkbox checked={form.annullato} onChange={v => setForm(f => ({ ...f, annullato: v }))} label="Annullato" />
-
-        <Messaggio tipo="err">{err}</Messaggio>
-      </div>
-    </Modal>
   )
 }
 
@@ -426,7 +218,6 @@ export default function TabDocumenti({ endpoint, tipo, lordo, refreshKey }) {
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(false)
   const [errore, setErrore] = useState(null)
-  const [docMod, setDocMod] = useState(null)
 
   const PER_PAGE = 50
 
@@ -498,6 +289,12 @@ export default function TabDocumenti({ endpoint, tipo, lordo, refreshKey }) {
         </Field>
       </div>
 
+      {isAdmin() && (
+        <Messaggio tipo="info">
+          Dal 24/12/2026 i documenti si correggono in <strong>HotelOS v5</strong>.{' '}
+          <a href={`${URL_CORRISPETTIVI_V5}/${tipo === 'fattura' ? 'fatture' : 'scontrini'}`} target="_blank" rel="noopener noreferrer">Apri in HotelOS v5</a>
+        </Messaggio>
+      )}
       <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 12, flexWrap: 'wrap' }}>
         <span className="ui-text-muted">{loading ? 'Caricamento…' : `${totale} documenti trovati`}</span>
         {!loading && totaleImporto !== null && (
@@ -511,7 +308,7 @@ export default function TabDocumenti({ endpoint, tipo, lordo, refreshKey }) {
           <thead>
             <tr>
               <Th>Data</Th><Th num>N.</Th><Th>Suff.</Th><Th>Struttura</Th><Th>Camera</Th><Th>Categoria</Th>
-              <Th num>Totale</Th><Th num>Imponibile</Th><Th num>IVA</Th><Th center>Ann.</Th><Th center>Mod.</Th><Th></Th>
+              <Th num>Totale</Th><Th num>Imponibile</Th><Th num>IVA</Th><Th center>Ann.</Th><Th center>Mod.</Th>
             </tr>
           </thead>
           <tbody>
@@ -538,9 +335,6 @@ export default function TabDocumenti({ endpoint, tipo, lordo, refreshKey }) {
                 </Td>
                 <Td center style={{ color: colors.danger }}>{d.annullato ? '✗' : ''}</Td>
                 <Td center>{d.modificato_manualmente ? <span title="Modificato manualmente">✏️</span> : ''}</Td>
-                <Td center>
-                  {isAdmin() && <Button variant="secondary" size="sm" onClick={() => setDocMod(d)}>Modifica</Button>}
-                </Td>
               </tr>
             ))}
             <tr className="ui-riga-sezione">
@@ -548,7 +342,7 @@ export default function TabDocumenti({ endpoint, tipo, lordo, refreshKey }) {
               <Td num>{formatEuro(docs.reduce((s, d) => s + (d.totale_lordo || 0), 0))}</Td>
               <Td num>{formatEuro(docs.reduce((s, d) => s + (d.imponibile || 0), 0))}</Td>
               <Td num>{formatEuro(docs.reduce((s, d) => s + (d.iva || 0), 0))}</Td>
-              <Td colSpan={3} />
+              <Td colSpan={2} />
             </tr>
           </tbody>
         </Table>
@@ -558,15 +352,6 @@ export default function TabDocumenti({ endpoint, tipo, lordo, refreshKey }) {
         <Paginazione pagina={page} perPagina={PER_PAGE} totale={totale} onChange={setPage} estremi />
       )}
 
-      {/* Modal modifica */}
-      {docMod && (
-        <ModalModifica
-          doc={docMod}
-          tipo={tipo}
-          onSalva={() => { setDocMod(null); carica() }}
-          onChiudi={() => setDocMod(null)}
-        />
-      )}
       </>
       )}
     </div>
