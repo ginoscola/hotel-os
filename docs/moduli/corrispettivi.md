@@ -10,8 +10,13 @@ proprietario). Qui `POST /import`, `DELETE /import/{id}`, `PUT /documenti/{id}`,
 `PUT|DELETE /incasso-storico` e `DELETE /admin/test-data` rispondono **410** con il rimando
 (`MESSAGGIO_CORRISPETTIVI_V5` in `corrispettivi_shared.py`); letture ed export invariati. Schede Import, Dati di test,
 Scontrini/Fatture (niente "Modifica") e inserimento MMS/BON dei Giornalieri in sola lettura con il link a v5.
-**Restano qui, con le scritture**: Cassa, Controllo RT, Stampante RT (Tappa B) e Analisi Ricavi (Tappa C). Il parser
-Excel è copiato in v5 (`modules/corrispettivi/parser.py`): un test di v5 segnala se le due copie divergono.
+**Cassa e chiusure RT (v4.68.0, 24/12/2026)**: anche movimenti di Cassa, chiusure RT a mano, import CORRISP.xml (da PC o
+dalla stampante) ed eliminazioni si fanno solo in v5; qui `POST|PUT|DELETE /cassa/movimenti` e `POST|DELETE
+/rt-chiusure*` → 410, schede Cassa e Controllo RT in sola lettura. **Eccezione**: "Pagata in contanti" del Cash Flow
+(`tesoreria_contanti`) scrive ancora un'uscita in `cassa_movimenti`, finché il Cash Flow resta qui.
+**Restano qui**: comandi della Stampante RT (nessun dato scritto; anche in v5) con la gestione in Admin, e Analisi Ricavi
+(Tappa C). I parser Excel e CORRISP.xml sono copiati in v5 (`parser.py`, `corrisp_xml.py`): test di v5 segnalano se le
+copie divergono.
 
 ## Struttura del codice
 - Backend (prefix `/corrispettivi`): `routers/corrispettivi.py` (aggregatore, solo `include_router`),

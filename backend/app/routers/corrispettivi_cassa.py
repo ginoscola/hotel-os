@@ -2,31 +2,27 @@
 
 Endpoint (montati sotto /corrispettivi dall'aggregatore corrispettivi.py):
   GET    /cassa/movimenti        → elenco movimenti (saldo iniziale / versamenti / rettifiche)
-  POST   /cassa/movimenti        → crea movimento (admin)
-  PUT    /cassa/movimenti/{id}   → modifica movimento (admin)
-  DELETE /cassa/movimenti/{id}   → elimina movimento (admin)
+  POST   /cassa/movimenti        → 410: si fa in HotelOS v5
+  PUT    /cassa/movimenti/{id}   → 410: si fa in HotelOS v5
+  DELETE /cassa/movimenti/{id}   → 410: si fa in HotelOS v5
   GET    /cassa/riepilogo        → saldo progressivo per mese + saldo corrente
 
 Cassa reale = saldo_iniziale + Σ contante incassato − Σ versamenti + Σ rettifiche.
 Il "contante incassato" per mese è la riga 'Contante' di `report_tipo_incasso` (nessuna
 riaggregazione: resta allineato alla tab Tipo Incasso, MMS/BON e pregresso inclusi).
 """
-from datetime import date
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.auth import richiedi_admin, richiedi_utente_attivo
+from app.auth import richiedi_utente_attivo
 from app.models.corrispettivi import CassaMovimento
-from app.routers.corrispettivi_shared import _to_float, _d
+from app.routers.corrispettivi_shared import MESSAGGIO_CORRISPETTIVI_V5, _to_float
 from app.routers.corrispettivi_report import report_tipo_incasso
 from app.utils.locale_it import MESI_IT
 
 router = APIRouter()
-
-TIPI_MOVIMENTO = ('saldo_iniziale', 'versamento', 'rettifica')
 
 
 def _fmt_movimento(m: CassaMovimento) -> dict:
@@ -39,28 +35,6 @@ def _fmt_movimento(m: CassaMovimento) -> dict:
         'is_test': m.is_test,
         'updated_at': m.updated_at.isoformat() if m.updated_at else None,
     }
-
-
-def _parse_body(body: dict) -> tuple:
-    tipo = str(body.get('tipo', '')).strip()
-    if tipo not in TIPI_MOVIMENTO:
-        raise HTTPException(status_code=400, detail=f"tipo deve essere uno di: {TIPI_MOVIMENTO}")
-    try:
-        data_m = date.fromisoformat(str(body.get('data')))
-    except ValueError:
-        raise HTTPException(status_code=400, detail="data non valida (formato YYYY-MM-DD)")
-    if tipo == 'saldo_iniziale':
-        # Il saldo iniziale è "al 1° del mese": normalizzo così il riepilogo mensile non
-        # deve spezzare un mese a metà.
-        data_m = data_m.replace(day=1)
-    try:
-        importo = round(float(body.get('importo')), 2)
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="importo obbligatorio (numero)")
-    if tipo in ('saldo_iniziale', 'versamento') and importo < 0:
-        raise HTTPException(status_code=400,
-                            detail=f"l'importo di un {tipo} non può essere negativo")
-    return tipo, data_m, importo, body.get('note')
 
 
 @router.get("/cassa/movimenti")
@@ -79,38 +53,18 @@ def lista_movimenti(
 
 
 @router.post("/cassa/movimenti")
-def crea_movimento(body: dict, db: Session = Depends(get_db), utente=Depends(richiedi_admin)):
-    tipo, data_m, importo, note = _parse_body(body)
-    m = CassaMovimento(
-        tipo=tipo, data=data_m, importo=_d(importo), note=note,
-        is_test=bool(body.get('is_test', False)),
-        created_by=utente.id, updated_by=utente.id,
-    )
-    db.add(m)
-    db.commit()
-    return _fmt_movimento(m)
+def crea_movimento():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_CORRISPETTIVI_V5)
 
 
 @router.put("/cassa/movimenti/{mov_id}")
-def modifica_movimento(mov_id: int, body: dict, db: Session = Depends(get_db), utente=Depends(richiedi_admin)):
-    m = db.query(CassaMovimento).filter(CassaMovimento.id == mov_id).first()
-    if not m:
-        raise HTTPException(status_code=404, detail="Movimento non trovato")
-    tipo, data_m, importo, note = _parse_body({**_fmt_movimento(m), **body})
-    m.tipo, m.data, m.importo, m.note = tipo, data_m, _d(importo), note
-    m.updated_by = utente.id
-    db.commit()
-    return _fmt_movimento(m)
+def modifica_movimento():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_CORRISPETTIVI_V5)
 
 
 @router.delete("/cassa/movimenti/{mov_id}")
-def elimina_movimento(mov_id: int, db: Session = Depends(get_db), _=Depends(richiedi_admin)):
-    m = db.query(CassaMovimento).filter(CassaMovimento.id == mov_id).first()
-    if not m:
-        raise HTTPException(status_code=404, detail="Movimento non trovato")
-    db.delete(m)
-    db.commit()
-    return {'ok': True}
+def elimina_movimento():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_CORRISPETTIVI_V5)
 
 
 @router.get("/cassa/riepilogo")

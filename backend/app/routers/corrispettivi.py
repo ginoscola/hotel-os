@@ -37,20 +37,20 @@ Endpoint:
   GET    /corrispettivi/export/fatturati      → export Excel riepilogo fatturati
 
   GET    /corrispettivi/cassa/movimenti       → elenco movimenti cassa contante
-  POST   /corrispettivi/cassa/movimenti       → crea movimento (admin)
-  PUT    /corrispettivi/cassa/movimenti/{id}  → modifica movimento (admin)
-  DELETE /corrispettivi/cassa/movimenti/{id}  → elimina movimento (admin)
+a0: si fa in HotelOS v5
+a0: si fa in HotelOS v5
+a0: si fa in HotelOS v5
   GET    /corrispettivi/cassa/riepilogo       → saldo progressivo cassa per mese
 
   GET    /corrispettivi/admin/test-stats      → conteggio record is_test
   DELETE /corrispettivi/admin/test-data       → cancella tutti i record is_test
 
-  POST   /corrispettivi/rt-chiusure           → upsert chiusura RT giornaliera (admin)
-  POST   /corrispettivi/rt-chiusure/import-xml → import CORRISP.xml caricato dall'utente (admin)
-  POST   /corrispettivi/rt-chiusure/import-da-stampante → legge CORRISP.xml dalla stampante (admin)
+a0: si fa in HotelOS v5
+a0: si fa in HotelOS v5
+a0: si fa in HotelOS v5
   GET    /corrispettivi/rt-chiusure           → lista mese con delta vs PMS
   GET    /corrispettivi/rt-chiusure/riepilogo-stagione → somma differenze RT vs PMS su tutta la stagione
-  DELETE /corrispettivi/rt-chiusure/{id}      → elimina chiusura RT (admin)
+a0: si fa in HotelOS v5
 """
 from fastapi import APIRouter
 

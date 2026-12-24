@@ -25,10 +25,12 @@ IVA_MANUALI_PCT = 10.0
 
 # Il registro (import Excel, correzione dei documenti, incassi MMS/BON, pregresso, dati di test) è passato a
 # HotelOS v5 il 24/12/2026 (un modulo, un proprietario): quelle scritture rispondono 410 con il rimando, le letture
-# restano. Cassa, chiusure RT, Stampante RT e Analisi Ricavi restano qui (Tappe B e C).
+# restano. Lo stesso giorno sono passate a v5 anche la Cassa e le chiusure RT; "Pagata in contanti" del Cash Flow continua a
+# scrivere in cassa_movimenti. Restano qui Analisi Ricavi (Tappa C) e i comandi della Stampante RT.
 URL_CORRISPETTIVI_V5 = "https://hotelos5.kmdimare-hub.com/m/corrispettivi"
 MESSAGGIO_CORRISPETTIVI_V5 = (
-    f"Import, correzioni dei documenti e incassi di Maremosso e Buona Onda si fanno in HotelOS v5: {URL_CORRISPETTIVI_V5}")
+    "Import, correzioni dei documenti, incassi di Maremosso e Buona Onda, movimenti di Cassa e chiusure RT si fanno in "
+    f"HotelOS v5: {URL_CORRISPETTIVI_V5}")
 
 
 def _to_float(v) -> float:

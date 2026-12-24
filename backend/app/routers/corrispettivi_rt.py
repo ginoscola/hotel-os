@@ -1,32 +1,24 @@
-"""Sotto-router Corrispettivi — Controllo RT (chiusure registratore telematico).
+"""Sotto-router Corrispettivi — Controllo RT (chiusure registratore telematico), sola lettura.
 
 Endpoint (montati sotto /corrispettivi dall'aggregatore corrispettivi.py):
-  POST   /rt-chiusure                    → upsert chiusura RT giornaliera (admin)
-  POST   /rt-chiusure/import-xml         → import di uno o più CORRISP.xml caricati dall'utente,
-                                            sommati se più chiusure stesso giorno (admin)
-  POST   /rt-chiusure/import-da-stampante → legge dalla stampante tutti i CORRISP.xml del giorno
-                                            e li somma se più di uno (admin)
   GET    /rt-chiusure                    → lista mese con delta vs PMS
   GET    /rt-chiusure/riepilogo-stagione → somma differenze RT vs PMS sull'intera stagione
-  DELETE /rt-chiusure/{id}               → elimina chiusura RT (admin)
+  POST   /rt-chiusure, /rt-chiusure/import-xml, /rt-chiusure/import-da-stampante e DELETE /rt-chiusure/{id}
+         → 410: inserimento, import CORRISP.xml ed eliminazione si fanno in HotelOS v5 (modules/corrispettivi/rt.py)
 """
-import re
-import socket
-import time
 from datetime import date
 from decimal import Decimal
-from typing import List, Optional, Tuple
+from typing import Optional, Tuple
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.auth import richiedi_admin, richiedi_utente_attivo
+from app.auth import richiedi_utente_attivo
 from app.database import get_db
 from app.models.corrispettivi import RtChiusura
-from app.models.revenue import Hotel, HotelSeason, RtPrinter
-from app.services.corrisp_xml_parser import parse_corrisp_xml, somma_dati_corrisp
-from app.routers.corrispettivi_shared import STRUTTURE_HOTEL
+from app.models.revenue import Hotel, HotelSeason
+from app.routers.corrispettivi_shared import MESSAGGIO_CORRISPETTIVI_V5, STRUTTURE_HOTEL
 
 router = APIRouter()
 
@@ -59,305 +51,19 @@ def _n1_non_quadra(esente_n1: Optional[Decimal], rt_code: str) -> bool:
     return (Decimal(esente_n1) * 100) % (tariffa * 100) != 0
 
 
-def _get_raw_http(ip: str, path: str, timeout: float = 8.0, port: int = 80, tentativi: int = 3) -> Tuple[int, bytes]:
-    """
-    GET grezzo via socket verso il file server della stampante RT (porta 80).
-
-    Il file server della stampante (cartella /www/dati-rt/) invia un header
-    'Transfer-Encoding: chunked' duplicato e comunque non rispettato (il corpo
-    è in realtà semplice, non chunked): è una violazione RFC 7230 §3.3.3 che
-    client HTTP conformi — httpx/h11 e i browser via fetch() — rifiutano per
-    prevenire attacchi di request/response smuggling. Bypassiamo il problema
-    leggendo i byte grezzi e ignorando del tutto l'intestazione Transfer-Encoding.
-
-    Il web server integrato nella stampante è hardware molto limitato e a volte
-    non risponde in tempo (es. occupato in una stampa): ritenta su errori di
-    rete transitori invece di fallire al primo colpo.
-    """
-    grezzo = None
-    for tentativo in range(tentativi):
-        try:
-            with socket.create_connection((ip, port), timeout=timeout) as sock:
-                sock.sendall(f"GET {path} HTTP/1.1\r\nHost: {ip}\r\nConnection: close\r\n\r\n".encode('ascii'))
-                sock.settimeout(timeout)
-                pezzi = []
-                while True:
-                    try:
-                        pezzo = sock.recv(65536)
-                    except socket.timeout:
-                        break
-                    if not pezzo:
-                        break
-                    pezzi.append(pezzo)
-            grezzo = b''.join(pezzi)
-            if not grezzo:
-                raise OSError("Risposta vuota dalla stampante")
-            break
-        except OSError:
-            if tentativo < tentativi - 1:
-                time.sleep(1.0)
-                continue
-            raise
-
-    if b'\r\n\r\n' not in grezzo:
-        raise OSError("Risposta HTTP incompleta o vuota dalla stampante")
-    intestazioni, corpo = grezzo.split(b'\r\n\r\n', 1)
-    prima_riga = intestazioni.split(b'\r\n', 1)[0]
-    try:
-        status_code = int(prima_riga.split(b' ')[1])
-    except (IndexError, ValueError):
-        status_code = 0
-    return status_code, corpo
-
-
-def _fmt_rt(r: RtChiusura) -> dict:
-    return {
-        'id': r.id,
-        'data_chiusura': r.data_chiusura.isoformat(),
-        'rt_code': r.rt_code,
-        'totale_giorno': float(r.totale_giorno),
-        'totale_10': float(r.totale_10) if r.totale_10 is not None else None,
-        'totale_22': float(r.totale_22) if r.totale_22 is not None else None,
-        'totale_ts': float(r.totale_ts) if r.totale_ts is not None else None,
-        'totale_penali': float(r.totale_penali) if r.totale_penali is not None else None,
-        'progressivo': r.progressivo,
-        'imponibile_10': float(r.imponibile_10) if r.imponibile_10 is not None else None,
-        'imposta_10': float(r.imposta_10) if r.imposta_10 is not None else None,
-        'imponibile_22': float(r.imponibile_22) if r.imponibile_22 is not None else None,
-        'imposta_22': float(r.imposta_22) if r.imposta_22 is not None else None,
-        'esente_n1': float(r.esente_n1) if r.esente_n1 is not None else None,
-        'tassa_soggiorno_nrs': float(r.tassa_soggiorno_nrs) if r.tassa_soggiorno_nrs is not None else None,
-        'num_documenti': r.num_documenti,
-        'pagato_contanti': float(r.pagato_contanti) if r.pagato_contanti is not None else None,
-        'pagato_elettronico': float(r.pagato_elettronico) if r.pagato_elettronico is not None else None,
-        'menu_diretto': float(r.menu_diretto) if r.menu_diretto is not None else None,
-        'modificato_manualmente': r.modificato_manualmente,
-        'note': r.note,
-        'created_at': r.created_at.isoformat() if r.created_at else None,
-    }
-
-
 @router.post("/rt-chiusure")
-def upsert_rt_chiusura(
-    body: dict,
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """Inserisce o aggiorna la chiusura RT per una data. Upsert su (data_chiusura, rt_code)."""
-    rt_code = body.get('rt_code')
-    if rt_code not in RT_STRUTTURE:
-        raise HTTPException(400, f"rt_code non valido: usa {list(RT_STRUTTURE.keys())}")
-    try:
-        data = date.fromisoformat(body['data_chiusura'])
-    except (KeyError, ValueError):
-        raise HTTPException(400, "data_chiusura non valida (formato YYYY-MM-DD)")
-    if body.get('totale_giorno') is None:
-        raise HTTPException(400, "totale_giorno obbligatorio")
-
-    def _dec(v):
-        return Decimal(str(v)) if v is not None else None
-
-    esistente = db.query(RtChiusura).filter(
-        RtChiusura.data_chiusura == data,
-        RtChiusura.rt_code == rt_code,
-    ).first()
-
-    # esente_n1 è popolato normalmente solo dall'import CORRISP.xml, ma è la stessa
-    # grandezza fiscale di totale_ts (coerente con l'etichetta "Esente N1 (T. Soggiorno)"
-    # nel form manuale — vedi CLAUDE.md). Va tenuto sincronizzato anche qui, altrimenti un
-    # salvataggio manuale che corregge totale_ts lascia l'alert n1_non_quadra basato su un
-    # esente_n1 non più aggiornato (importato in precedenza da XML).
-    totale_ts = _dec(body.get('totale_ts'))
-
-    menu_diretto = _dec(body.get('menu_diretto'))
-
-    if esistente:
-        esistente.totale_giorno = _dec(body['totale_giorno'])
-        esistente.totale_10 = _dec(body.get('totale_10'))
-        esistente.totale_22 = _dec(body.get('totale_22'))
-        esistente.totale_ts = totale_ts
-        esistente.esente_n1 = totale_ts
-        esistente.totale_penali = _dec(body.get('totale_penali'))
-        esistente.menu_diretto = menu_diretto
-        esistente.note = body.get('note')
-        esistente.updated_by = utente.id
-        esistente.modificato_manualmente = True
-        db.commit()
-        db.refresh(esistente)
-        return _fmt_rt(esistente)
-
-    nuovo = RtChiusura(
-        data_chiusura=data,
-        rt_code=rt_code,
-        totale_giorno=_dec(body['totale_giorno']),
-        totale_10=_dec(body.get('totale_10')),
-        totale_22=_dec(body.get('totale_22')),
-        totale_ts=totale_ts,
-        esente_n1=totale_ts,
-        totale_penali=_dec(body.get('totale_penali')),
-        menu_diretto=menu_diretto,
-        note=body.get('note'),
-        created_by=utente.id,
-        modificato_manualmente=True,
-    )
-    db.add(nuovo)
-    db.commit()
-    db.refresh(nuovo)
-    return _fmt_rt(nuovo)
-
-
-def _upsert_rt_chiusura_da_xml(dati: dict, rt_code: str, on_conflict: str, db: Session, utente) -> dict:
-    """Upsert condiviso tra import da file caricato e import diretto dalla stampante."""
-
-    def _risposta(esito: str, warning: Optional[str] = None) -> dict:
-        return {
-            'esito': esito,
-            'data_chiusura': dati['data_chiusura'].isoformat(),
-            'rt_code': rt_code,
-            'totale_giorno': float(dati['totale_giorno']),
-            'progressivo': dati['progressivo'],
-            'warning': warning,
-        }
-
-    esistente = db.query(RtChiusura).filter(
-        RtChiusura.data_chiusura == dati['data_chiusura'],
-        RtChiusura.rt_code == rt_code,
-    ).first()
-
-    if esistente:
-        if on_conflict == 'salta':
-            return _risposta('saltato', 'Riga già presente — saltata')
-        if esistente.modificato_manualmente:
-            return _risposta('saltato', 'Riga modificata manualmente — non sovrascritta')
-        for campo, valore in dati.items():
-            setattr(esistente, campo, valore)
-        esistente.updated_by = utente.id
-        db.commit()
-        return _risposta('aggiornato')
-
-    nuovo = RtChiusura(rt_code=rt_code, created_by=utente.id, modificato_manualmente=False, **dati)
-    db.add(nuovo)
-    db.commit()
-    return _risposta('inserito')
+def upsert_rt_chiusura():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_CORRISPETTIVI_V5)
 
 
 @router.post("/rt-chiusure/import-xml")
-def importa_rt_chiusura_xml(
-    files: List[UploadFile] = File(...),
-    rt_code: str = Query(..., description="RT1 (DPH+CLB) o RT2 (INT)"),
-    on_conflict: str = Query('salta', description="'salta' (non tocca righe già presenti) o 'aggiorna' (rispetta modificato_manualmente)"),
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """
-    Importa uno o più file CORRISP.xml caricati dall'utente e popola/aggiorna rt_chiusure.
-
-    Più file (stessa giornata) → tipicamente più chiusure Z nello stesso giorno solare
-    (es. riapertura per un problema e nuova chiusura): i totali vengono sommati, non solo
-    quelli dell'ultimo, altrimenti la giornata non quadra con gli scontrini PMS.
-    """
-    if rt_code not in RT_STRUTTURE:
-        raise HTTPException(400, f"rt_code non valido: usa {list(RT_STRUTTURE.keys())}")
-    if on_conflict not in ('salta', 'aggiorna'):
-        raise HTTPException(400, "on_conflict deve essere 'salta' o 'aggiorna'")
-    for file in files:
-        if not file.filename.lower().endswith('.xml'):
-            raise HTTPException(400, "Solo file .xml accettati")
-
-    lista_dati = []
-    for file in files:
-        contenuto = file.file.read()
-        try:
-            lista_dati.append(parse_corrisp_xml(contenuto))
-        except Exception as exc:
-            raise HTTPException(status_code=422, detail=f"Errore parsing {file.filename}: {exc}")
-
-    try:
-        dati = somma_dati_corrisp(lista_dati)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-    risultato = _upsert_rt_chiusura_da_xml(dati, rt_code, on_conflict, db, utente)
-    risultato['n_chiusure'] = len(lista_dati)
-    return risultato
+def importa_rt_chiusura_xml():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_CORRISPETTIVI_V5)
 
 
 @router.post("/rt-chiusure/import-da-stampante")
-def importa_rt_chiusura_da_stampante(
-    body: dict,
-    db: Session = Depends(get_db),
-    utente=Depends(richiedi_admin),
-):
-    """
-    Legge il file CORRISP.xml direttamente dalla cartella della stampante, lato backend.
-
-    Il file server della stampante (/www/dati-rt/) invia una risposta HTTP malformata
-    (header Transfer-Encoding: chunked duplicato, corpo in realtà non chunked — violazione
-    RFC 7230 §3.3.3): sia fetch() nel browser sia httpx/h11 in Python la rifiutano come
-    possibile request/response smuggling. Per questo si usa _get_raw_http() (socket grezzo)
-    invece di httpx, e la richiesta parte dal backend anziché dal browser.
-
-    Body: { rt_code: "RT1"|"RT2", data: "YYYY-MM-DD", on_conflict: "salta"|"aggiorna" }
-    """
-    rt_code = body.get('rt_code')
-    on_conflict = body.get('on_conflict', 'salta')
-    if rt_code not in RT_STRUTTURE:
-        raise HTTPException(400, f"rt_code non valido: usa {list(RT_STRUTTURE.keys())}")
-    if on_conflict not in ('salta', 'aggiorna'):
-        raise HTTPException(400, "on_conflict deve essere 'salta' o 'aggiorna'")
-    try:
-        data = date.fromisoformat(body.get('data', ''))
-    except ValueError:
-        raise HTTPException(400, "data non valida (formato YYYY-MM-DD)")
-
-    printer = (
-        db.query(RtPrinter)
-        .join(Hotel, Hotel.rt_printer_id == RtPrinter.id)
-        .filter(Hotel.code.in_(RT_STRUTTURE[rt_code]))
-        .first()
-    )
-    if not printer:
-        raise HTTPException(404, f"Nessuna stampante RT configurata per {rt_code} (Admin → Stampanti RT)")
-
-    cartella = data.strftime('%Y%m%d')
-    path_cartella = f"/www/dati-rt/{cartella}/"
-
-    try:
-        status_lista, corpo_lista = _get_raw_http(printer.ip, path_cartella)
-    except OSError as exc:
-        raise HTTPException(502, f"Stampante non raggiungibile ({printer.ip}): {exc}")
-    if status_lista != 200:
-        raise HTTPException(404, f"Cartella non trovata sulla stampante per il {data.strftime('%d/%m/%Y')}")
-
-    nomi_trovati = re.findall(r'href="([^"]*CORRISP[^"]*\.xml)"', corpo_lista.decode('utf-8', errors='replace'), re.IGNORECASE)
-    if not nomi_trovati:
-        raise HTTPException(404, f"Nessun file CORRISP.xml trovato per il {data.strftime('%d/%m/%Y')}")
-
-    # Più file nella stessa cartella-giorno = più chiusure Z nello stesso giorno solare
-    # (es. riapertura per un problema e nuova chiusura): vanno sommati tutti, non solo
-    # l'ultimo, altrimenti la giornata non quadra con gli scontrini PMS.
-    lista_dati = []
-    for nome_file in nomi_trovati:
-        try:
-            status_file, corpo_file = _get_raw_http(printer.ip, path_cartella + nome_file)
-        except OSError as exc:
-            raise HTTPException(502, f"Stampante non raggiungibile ({printer.ip}): {exc}")
-        if status_file != 200:
-            raise HTTPException(502, f"Errore lettura file dalla stampante (HTTP {status_file})")
-        try:
-            lista_dati.append(parse_corrisp_xml(corpo_file))
-        except Exception as exc:
-            raise HTTPException(status_code=422, detail=f"Errore parsing {nome_file}: {exc}")
-
-    try:
-        dati = somma_dati_corrisp(lista_dati)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-    risultato = _upsert_rt_chiusura_da_xml(dati, rt_code, on_conflict, db, utente)
-    risultato['nome_file'] = ', '.join(nomi_trovati)
-    risultato['n_chiusure'] = len(nomi_trovati)
-    return risultato
+def importa_rt_chiusura_da_stampante():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_CORRISPETTIVI_V5)
 
 
 @router.get("/rt-chiusure")
@@ -588,15 +294,5 @@ def riepilogo_stagione_rt(
 
 
 @router.delete("/rt-chiusure/{chiusura_id}")
-def elimina_rt_chiusura(
-    chiusura_id: int,
-    db: Session = Depends(get_db),
-    _utente=Depends(richiedi_admin),
-):
-    """Elimina una chiusura RT."""
-    rt = db.query(RtChiusura).filter(RtChiusura.id == chiusura_id).first()
-    if not rt:
-        raise HTTPException(404, "Chiusura RT non trovata")
-    db.delete(rt)
-    db.commit()
-    return {'ok': True}
+def elimina_rt_chiusura():
+    raise HTTPException(status_code=410, detail=MESSAGGIO_CORRISPETTIVI_V5)
