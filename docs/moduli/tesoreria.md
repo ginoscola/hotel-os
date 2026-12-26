@@ -175,7 +175,8 @@ Sklum, Metro.de…).
   totale − ritenuta; omaggio "senza rivalsa / nulla è dovuto" nella causale → zero. Differenza = `non_dovuto`, da
   segnalare. Calcolato prima di `compensa_pareggi()`.
 - **Abbinamento** (`abbina()`, puro): canali per codice ABI — Ri.Ba. `31//48` (±3 gg, gruppo fornitore+data, somme),
-  SDD `31//22`/`31//21` (±7), bonifico `26//11`/`26//10`/`26//31` (±15, anche somme con numero fattura citato),
+  SDD `31//22`/`31//21` (±7), bonifico `26//11`/`26//10`/`26//31` (±15, anche somme con numero fattura citato;
+  oltre, solo se importo, nome e numero fattura citato coincidono e il pagamento è uno solo: sempre proposto),
   assegno `13//00` (sempre proposto). La modalità di Passcom è indicativa: altri canali −30/+45 gg, sempre proposti.
   **Importi 1:1 al centesimo**; ±0,01 solo sulle somme. Automatico solo con modalità indicata + nome forte + un solo
   candidato. `forza_nome()` 2/1/0: 1 richiede che **tutte** le parole del nome in banca siano nel nome del fornitore.

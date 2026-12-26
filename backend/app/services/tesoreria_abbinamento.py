@@ -10,7 +10,8 @@ Canali (codice causale ABI dell'estratto conto):
   stesso giorno (MARR): si confronta la **somma** delle scadenze con la somma degli addebiti, poi 1:1.
 - **Addebito diretto SDD** (`31//22`, `31//21`): stesso importo, creditore simile, ±7 giorni.
 - **Bonifico** (`26//11`, `26//10`, `26//31`): stesso importo o somma delle fatture citate nella causale
-  ("saldo ft 1762 1763"), nome simile, ±15 giorni.
+  ("saldo ft 1762 1763"), nome simile, ±15 giorni. Oltre, solo se coincidono importo, nome e numero della
+  fattura citato in causale: sempre da confermare.
 - **Assegno** (`13//00`): la banca non riporta il beneficiario → solo importo e data, sempre da confermare.
 
 Stati: `automatico` solo se sicuro (nome riconosciuto con forza piena, importo esatto, modalità indicata,
@@ -40,6 +41,7 @@ CANALE_DI_MODALITA = {"RIC.BANC.": "riba", "ADDEB. C/C": "sdd", "BONIFICO": "bon
 
 FINESTRA = {"riba": 3, "sdd": 7, "bonifico": 15}
 FINESTRA_ALTRO = (-30, 45)          # altra modalità: da 30 giorni prima a 45 dopo la scadenza
+DATA_NEL_TESTO = re.compile(r"\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b")     # non è un numero di fattura
 MAX_COMBINAZIONI = 6                # addebiti Ri.Ba. dello stesso giorno provati insieme
 
 # Parole che non distinguono un fornitore (forme societarie, articoli)
@@ -326,6 +328,23 @@ def abbina(scadenze: list, movimenti: list, alias: Optional[dict] = None, scarta
                 registra([s.chiave for s in gruppo], [m], "automatico" if sicuro else "proposto", "bonifico_somma",
                          "Bonifico unico per più fatture citate nella causale")
                 break
+
+    # 3c. Bonifico fuori dalle finestre, di solito in ritardo: importo, nome e numero della fattura devono coincidere tutti
+    # e tre e il pagamento dev'essere uno solo. Sempre da confermare
+    for s in sorted((s for s in scadenze if s.chiave not in usate), key=lambda s: s.data_scadenza):
+        numero = numero_fattura(s.numero_documento)
+        inizio = s.data_documento or s.data_scadenza
+        if not numero or numero in (str(inizio.year), str(s.data_scadenza.year)):       # '12/2026': resta solo l'anno
+            continue
+        cand = [m for m in per_canale["bonifico"] if libero(m, [s.chiave]) and -m.importo == s.importo
+                and m.data >= inizio and forza(s, m) >= 1 and numero in numeri_citati(DATA_NEL_TESTO.sub(" ", m.testo))]
+        gemelle = [x for x in scadenze if x.chiave not in usate and x.codice_fornitore == s.codice_fornitore
+                   and x.importo == s.importo and numero_fattura(x.numero_documento) == numero]
+        if len(cand) == 1 and len(gemelle) == 1:
+            giorni = (cand[0].data - s.data_scadenza).days
+            registra([s.chiave], cand, "proposto", "bonifico",
+                     f"Pagato {abs(giorni)} giorni {'dopo la' if giorni >= 0 else 'prima della'} scadenza: stesso importo e "
+                     "numero della fattura citato")
 
     # 4. Assegni: nessun nome in banca, solo importo e data → sempre da confermare, solo se univoco
     for s in sorted((s for s in scadenze if s.chiave not in usate), key=lambda s: s.data_scadenza):

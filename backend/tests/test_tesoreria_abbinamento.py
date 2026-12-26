@@ -115,6 +115,28 @@ def test_bonifico_numero_citato_e_somma_di_piu_fatture():
     assert p[("b", "c")].regola == "bonifico_somma" and p[("b", "c")].stato == "automatico"
 
 
+def test_bonifico_in_ritardo_solo_con_importo_nome_e_numero():
+    g = date(2026, 12, 2)
+    s = S("a", g, "BONIFICO", "601.5", "IDRAULICA PROVA SRL", "5600.00", "651", date(2026, 12, 2))
+    tardi, testo = date(2026, 12, 21), "Saldo FT 651 del 02/12/2026"
+
+    def prova(sc=s, giorno=tardi, importo="-5600.00", nome="IDRAULICA PROVA S.R.L.", causale=testo, **altro):
+        return abbina([sc], [M(1, giorno, importo, "26//11", nome, causale)], **altro)
+
+    [p] = prova()
+    assert (p.stato, p.regola, p.movimenti) == ("proposto", "bonifico", [1]) and "19 giorni dopo la scadenza" in p.nota
+    assert prova(giorno=date(2026, 12, 10))[0].stato == "automatico"        # nei 15 giorni come prima
+    assert prova(importo="-5600.01") == [] and prova(nome="ALTRO FORNITORE") == []
+    assert prova(causale="Saldo fattura") == [] and prova(causale="Saldo FT 652") == []
+    assert prova(giorno=date(2026, 11, 10)) == []                           # prima della data della fattura
+    assert prova(scartati={("a", 1)}) == []
+    # il giorno o l'anno di una data non sono il numero della fattura
+    for numero in ("12", "12/2026"):
+        assert prova(S("a", g, "BONIFICO", "601.5", "IDRAULICA PROVA SRL", "5600.00", numero, g)) == []
+    # due pagamenti possibili: nessuna proposta
+    assert abbina([s], [M(n, tardi, "-5600.00", "26//11", "IDRAULICA PROVA SRL", testo) for n in (1, 2)]) == []
+
+
 def test_stesso_importo_ripetuto_da_confermare():
     sc = [S("a", date(2026, 10, 7), "ADDEB. C/C", "601.7", "NUMIA SPA", "45.75"),
           S("b", date(2026, 11, 5), "ADDEB. C/C", "601.7", "NUMIA SPA", "45.75")]
