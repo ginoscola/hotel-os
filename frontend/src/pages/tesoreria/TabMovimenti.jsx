@@ -1,41 +1,20 @@
-// Movimenti bancari: filtri, ricerca, ordinamento, paginazione; correzione della categoria (manuale,
-// vince sulle regole), dettaglio con note/straordinario, fornitore nell'estratto conto (assegni) e "crea regola da questo
-// movimento".
+// Movimenti bancari in consultazione: filtri, ricerca, ordinamento, paginazione, export e dettaglio. Categoria, note e
+// regole si cambiano in HotelOS v5; qui resta modificabile solo il fornitore nell'estratto conto (assegni).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import api from '../../api/client.js'
 import { ExportMenu } from '../../components/ExportMenu.jsx'
 import { formatData, formatEuro, mostraErrore } from '../../utils/format.js'
 import {
-  Button, Checkbox, Field, Input, Loading, Messaggio, Modal, Paginazione, Select, StatoVuoto, Table, Td, Textarea, Th,
-  ThOrdinabile, useAvvisi, useConferma,
+  Button, Checkbox, Field, Input, Loading, Messaggio, Modal, Paginazione, Select, StatoVuoto, Table, Td, Th,
+  ThOrdinabile,
 } from '../../components/ui'
 import FornitoreMovimento from './FornitoreMovimento.jsx'
-import { BadgeCategoria, Importo, ModaleRegola, SelectCategoria, causaleDi, periodoAnno, queryString } from './helpers.jsx'
+import { AvvisoBancaV5, BadgeCategoria, Importo, SelectCategoria, causaleDi, periodoAnno, queryString } from './helpers.jsx'
 
 const PER_PAGINA = 50
 
-function ModaleMovimento({ movimento, conti, puoModificare, onChiudi, onSalvato, onCreaRegola }) {
-  const [note, setNote] = useState(movimento.note || '')
-  const [straordinario, setStraordinario] = useState(movimento.straordinario)
-  const [errore, setErrore] = useState(null)
+function ModaleMovimento({ movimento, conti, puoModificare, onChiudi }) {
   const conto = conti.find(c => c.id === movimento.conto_id)
-
-  async function salva(extra = {}) {
-    try {
-      await api.put(`/tesoreria/movimenti/${movimento.id}`, { note, straordinario, ...extra })
-      onSalvato()
-    } catch (e) { setErrore(mostraErrore(e)) }
-  }
-
-  const footer = puoModificare ? (
-    <>
-      <Button variant="secondary" onClick={() => onCreaRegola(movimento)}>Crea regola da questo movimento</Button>
-      {movimento.categoria_manuale && (
-        <Button variant="secondary" onClick={() => salva({ automatica: true })}>Torna alla categoria automatica</Button>
-      )}
-      <Button onClick={() => salva()}>Salva</Button>
-    </>
-  ) : <Button variant="secondary" onClick={onChiudi}>Chiudi</Button>
 
   const riga = (etichetta, valore) => (
     <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: 8, marginBottom: 4 }}>
@@ -44,7 +23,7 @@ function ModaleMovimento({ movimento, conti, puoModificare, onChiudi, onSalvato,
   )
 
   return (
-    <Modal titolo="Movimento" onChiudi={onChiudi} footer={footer} larghezza={680}>
+    <Modal titolo="Movimento" onChiudi={onChiudi} footer={<Button variant="secondary" onClick={onChiudi}>Chiudi</Button>} larghezza={680}>
       {riga('Conto', conto?.nome || '—')}
       {riga('Data contabile', formatData(movimento.data_contabile))}
       {riga('Data valuta', formatData(movimento.data_valuta))}
@@ -58,17 +37,9 @@ function ModaleMovimento({ movimento, conti, puoModificare, onChiudi, onSalvato,
       <div style={{ margin: '2px 0 8px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }} className="ui-text-muted">
         {movimento.descrizione}
       </div>
-      {puoModificare && (
-        <>
-          <Field label="Note"><Textarea rows={2} value={note} onChange={e => setNote(e.target.value)} /></Field>
-          <div style={{ marginTop: 8 }}>
-            <Checkbox label="Straordinario (non ricorrente: escluso dalle stime della previsione)"
-              checked={straordinario} onChange={setStraordinario} />
-          </div>
-        </>
-      )}
+      {riga('Note', movimento.note || '—')}
+      {riga('Straordinario', movimento.straordinario ? 'Sì (non ricorrente: escluso dalle stime della previsione)' : 'No')}
       {conto?.tipo === 'conto' && <FornitoreMovimento movimentoId={movimento.id} puoModificare={puoModificare} />}
-      <Messaggio>{errore}</Messaggio>
     </Modal>
   )
 }
@@ -87,9 +58,6 @@ export default function TabMovimenti({ conti, categorie, permessi, filtroInizial
   const [dati, setDati] = useState(null)
   const [errore, setErrore] = useState(null)
   const [aperto, setAperto] = useState(null)
-  const [regola, setRegola] = useState(null)
-  const avvisi = useAvvisi()
-  const conferma = useConferma()
   const ultimaRichiesta = useRef(0)
 
   // Link "vedi" dalla Posizione: movimenti da classificare
@@ -128,36 +96,11 @@ export default function TabMovimenti({ conti, categorie, permessi, filtroInizial
     setPagina(1)
   }
 
-  async function cambiaCategoria(m, categoriaId) {
-    if (!categoriaId || categoriaId === m.categoria_id) return
-    // Conferma per evitare cambi accidentali dalla tendina in riga
-    const nuova = categorie.find(c => c.id === categoriaId)?.nome || '—'
-    const ok = await conferma({
-      titolo: 'Cambiare la categoria?',
-      messaggio: <>
-        Movimento del {formatData(m.data_contabile)} di {formatEuro(m.importo)} ({m.controparte || causaleDi(m)}):<br />
-        da <b>{m.categoria_nome || 'Da classificare'}</b> a <b>{nuova}</b>.<br />
-        La categoria diventa manuale: le regole non la cambieranno più.
-      </>,
-      confermaLabel: 'Cambia categoria',
-    })
-    if (!ok) return
-    try {
-      await api.put(`/tesoreria/movimenti/${m.id}`, { categoria_id: categoriaId })
-      carica()
-    } catch (e) { avvisi.errore(mostraErrore(e)) }
-  }
-
-  async function creaRegola(m) {
-    try {
-      const proposta = (await api.get(`/tesoreria/movimenti/${m.id}/proposta-regola`)).data
-      setAperto(null)
-      setRegola(proposta)
-    } catch (e) { avvisi.errore(mostraErrore(e)) }
-  }
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <AvvisoBancaV5 cosa="categoria e note dei movimenti si cambiano" pagina="movimenti" etichetta="Movimenti">
+        Il segno «straordinario» si mette anche da Admin → Spese straordinarie.
+      </AvvisoBancaV5>
       <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <Field label="Cerca"><Input value={testo} placeholder="Nome, descrizione, importo…" style={{ width: 240 }}
           onChange={e => setTesto(e.target.value)} /></Field>
@@ -231,10 +174,7 @@ export default function TabMovimenti({ conti, categorie, permessi, filtroInizial
                     </Td>
                     <Td num><Importo v={m.importo} /></Td>
                     <Td>
-                      {permessi.puo_modificare ? (
-                        <SelectCategoria categorie={categorie} value={m.categoria_id} vuota={null}
-                          onChange={v => cambiaCategoria(m, v)} />
-                      ) : <BadgeCategoria nome={m.categoria_nome} colore={m.categoria_colore} manuale={m.categoria_manuale} />}
+                      <BadgeCategoria nome={m.categoria_nome} colore={m.categoria_colore} manuale={m.categoria_manuale} />
                     </Td>
                     <Td><Button size="sm" variant="ghost" onClick={() => setAperto(m)}>Dettagli</Button></Td>
                   </tr>
@@ -251,11 +191,7 @@ export default function TabMovimenti({ conti, categorie, permessi, filtroInizial
 
       {aperto && (
         <ModaleMovimento movimento={aperto} conti={conti} puoModificare={permessi.puo_modificare}
-          onChiudi={() => setAperto(null)} onSalvato={() => { setAperto(null); carica() }} onCreaRegola={creaRegola} />
-      )}
-      {regola && (
-        <ModaleRegola iniziale={regola} categorie={categorie} onChiudi={() => setRegola(null)}
-          onSalvata={() => { setRegola(null); carica() }} />
+          onChiudi={() => setAperto(null)} />
       )}
     </div>
   )

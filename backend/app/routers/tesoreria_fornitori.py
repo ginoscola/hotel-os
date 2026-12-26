@@ -744,7 +744,7 @@ def non_suoi(piva: str, body: dict = Body(...), db: Session = Depends(get_db), u
     """Pagamenti proposti come "forse di questo fornitore" che non lo sono (`{movimenti: [id], categoria_id?}`): di
     nessun fornitore (come «Non è suo»: non più proposti in nessun estratto) e, se data, con la categoria scelta a mano
     (es. «Restituzioni a clienti» per caparre e conti resi)."""
-    from app.routers.tesoreria_movimenti import aggiorna_movimento
+    from app.routers.tesoreria_movimenti import cambia_categoria
     ids = list(dict.fromkeys(int(i) for i in body.get("movimenti") or []))
     trovati = {m.id: m for m in db.query(TesoreriaMovimento).filter(TesoreriaMovimento.id.in_(ids))} if ids else {}
     if not ids or len(trovati) != len(ids):
@@ -758,7 +758,7 @@ def non_suoi(piva: str, body: dict = Body(...), db: Session = Depends(get_db), u
             raise HTTPException(400, "Categoria di uscita non trovata")
     for i in ids:
         if categoria_id:
-            aggiorna_movimento(i, {"categoria_id": categoria_id}, db, utente)
+            cambia_categoria(db, trovati[i], cat)
         assegna_movimento(i, {"piva": None}, db, utente)
     return {"piva": piva, "movimenti": ids, "categoria_id": categoria_id}
 

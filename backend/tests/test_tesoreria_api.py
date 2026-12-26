@@ -24,6 +24,9 @@ from starlette.testclient import TestClient  # noqa: E402
 from app.auth import richiedi_admin, richiedi_utente_attivo  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models.tesoreria import TesoreriaCategoria, TesoreriaMovimento  # noqa: E402
+from app.routers.tesoreria_movimenti import cambia_categoria  # noqa: E402
+from app.routers.tesoreria_shared import ricalcola_categorie  # noqa: E402
 
 from tests._db import TEST_DB_URL  # noqa: E402
 
@@ -89,6 +92,27 @@ def client(test_engine, tmp_path_factory):
 
 
 utente_corrente = {"u": ADMIN}
+
+
+# Queste scritture si fanno in HotelOS v5 (qui 410): i test preparano i dati direttamente.
+
+def _salva_saldo(test_engine, conto_id, data, saldo):
+    with test_engine.begin() as conn:
+        conn.execute(text("INSERT INTO tesoreria_saldi (conto_id, data, saldo, origine) VALUES (:c, :d, :s, 'manuale')"),
+                     {"c": conto_id, "d": data, "s": saldo})
+
+
+def _categoria_a_mano(test_engine, movimento_id, categoria_id):
+    with sessionmaker(bind=test_engine)() as db:
+        cambia_categoria(db, db.get(TesoreriaMovimento, movimento_id), db.get(TesoreriaCategoria, categoria_id))
+        db.commit()
+
+
+def _ricalcola(test_engine):
+    with sessionmaker(bind=test_engine)() as db:
+        esito = ricalcola_categorie(db)
+        db.commit()
+        return esito
 
 
 @pytest.fixture(autouse=True)
@@ -231,9 +255,8 @@ def test_discrepanza_saldo_segnalata(client, test_engine):
     assert (d["data_da"], d["data_a"], d["differenza"]) == ("2026-03-03", "2026-03-05", -1000.0)
 
 
-def test_estratto_sostituisce_saldo_manuale(client):
-    r = client.post("/tesoreria/saldi", json={"conto_id": 1, "data": "2026-03-03", "saldo": 10000})
-    assert r.status_code == 200
+def test_estratto_sostituisce_saldo_manuale(client, test_engine):
+    _salva_saldo(test_engine, 1, "2026-03-03", 10000)
     a = _anteprima(client).json()
     assert a["saldi_cambiati"] == [{"data": "2026-03-03", "saldo_attuale": 10000.0, "origine": "manuale",
                                     "saldo_nuovo": 10820.61}]
@@ -273,55 +296,39 @@ def test_filtri_ricerca_e_ordinamento(client):
     assert len(pagina["righe"]) == 1 and pagina["totale"] == 11
 
 
-def test_correzione_manuale_resiste_al_ricalcolo(client):
+def test_correzione_manuale_resiste_al_ricalcolo(client, test_engine):
     _importa(client)
     mov = _movimenti(client, q="1478")["righe"][0]
     assert (mov["categoria_codice"], mov["categoria_manuale"]) == ("mutuo_rate", False)
-    banca = _id_categoria(client, "banca")
-    r = client.put(f"/tesoreria/movimenti/{mov['id']}",
-                   json={"categoria_id": banca, "straordinario": True, "note": " verificato "})
-    assert r.status_code == 200
-    m = r.json()
-    assert (m["categoria_codice"], m["categoria_manuale"], m["straordinario"], m["note"]) == \
-        ("banca", True, True, "verificato")
-    assert client.post("/tesoreria/ricalcola").json()["n_cambiati"] == 0
-    assert _movimenti(client, q="1478")["righe"][0]["categoria_codice"] == "banca"
-    r = client.put(f"/tesoreria/movimenti/{mov['id']}", json={"automatica": True})
-    assert (r.json()["categoria_codice"], r.json()["categoria_manuale"]) == ("mutuo_rate", False)
-    assert client.put(f"/tesoreria/movimenti/{mov['id']}", json={"categoria_id": 9999}).status_code == 400
+    _categoria_a_mano(test_engine, mov["id"], _id_categoria(client, "banca"))
+    assert _ricalcola(test_engine)["n_cambiati"] == 0
+    m = _movimenti(client, q="1478")["righe"][0]
+    assert (m["categoria_codice"], m["categoria_manuale"]) == ("banca", True)
 
 
-def test_proposta_regola_e_creazione_con_ricalcolo(client):
+def test_segno_straordinario_resta_modificabile(client):
+    """Serve ad Admin → Spese straordinarie; non tocca categoria e note."""
     _importa(client)
-    mov = _movimenti(client, q="fornitore alfa")["righe"][0]
-    assert mov["categoria_codice"] == "fornitori_bonifici"
-    p = client.get(f"/tesoreria/movimenti/{mov['id']}/proposta-regola").json()
-    assert p["campo"] == "controparte" and p["operatore"] == "inizia" and p["segno"] == "uscita"
-    assert p["valori"][0].startswith("FORNITORE ALFA SRL")
-    regola_attuale = next(r for r in client.get("/tesoreria/regole").json() if r["id"] == p["regola_attuale_id"])
-    assert p["priorita"] == regola_attuale["priorita"] - 1
+    mov = _movimenti(client, q="1478")["righe"][0]
+    r = client.put(f"/tesoreria/movimenti/{mov['id']}", json={"straordinario": True})
+    assert r.status_code == 200
+    assert (r.json()["straordinario"], r.json()["categoria_codice"], r.json()["categoria_manuale"]) == (True, "mutuo_rate", False)
+    assert client.put(f"/tesoreria/movimenti/{mov['id']}", json={"straordinario": False}).json()["straordinario"] is False
+    assert client.put("/tesoreria/movimenti/999999", json={"straordinario": True}).status_code == 404
 
-    utenze = _id_categoria(client, "utenze")
-    bozza = {**p, "categoria_id": utenze, "valori": ["FORNITORE ALFA"]}
-    prova = client.post("/tesoreria/regole/prova", json=bozza).json()
-    assert (prova["n_corrispondenti"], prova["n_cambierebbero"]) == (1, 1)
-    assert prova["da_categorie"] == [{"categoria": "Fornitori – bonifici", "n": 1}]
-    assert _movimenti(client, q="fornitore alfa")["righe"][0]["categoria_codice"] == "fornitori_bonifici"
 
-    r = client.post("/tesoreria/regole", json={**bozza, "ricalcola": True})
-    assert r.status_code == 200 and r.json()["ricalcolo"]["n_cambiati"] == 1
+def test_regola_nuova_vale_al_ricalcolo_e_per_gli_import(client, test_engine):
+    """Le regole si scrivono in HotelOS v5 sulla stessa tabella: import e ricalcolo di qui le usano."""
+    with test_engine.begin() as conn:
+        conn.execute(text("INSERT INTO tesoreria_regole (categoria_id, priorita, campo, operatore, valori, segno, attiva) "
+                          "SELECT id, 0, 'controparte', 'inizia', '[\"FORNITORE ALFA\"]', 'uscita', true "
+                          "FROM tesoreria_categorie WHERE codice = 'utenze'"))
+    _importa(client)
     assert _movimenti(client, q="fornitore alfa")["righe"][0]["categoria_codice"] == "utenze"
-
-    r = client.delete(f"/tesoreria/regole/{r.json()['id']}", params={"ricalcola": True})
-    assert r.json()["ricalcolo"]["n_cambiati"] == 1
+    with test_engine.begin() as conn:
+        conn.execute(text("DELETE FROM tesoreria_regole WHERE priorita = 0"))
+    assert _ricalcola(test_engine)["n_cambiati"] == 1
     assert _movimenti(client, q="fornitore alfa")["righe"][0]["categoria_codice"] == "fornitori_bonifici"
-
-
-def test_regola_non_valida(client):
-    utenze = _id_categoria(client, "utenze")
-    assert client.post("/tesoreria/regole", json={"categoria_id": utenze, "valori": []}).status_code == 400
-    assert client.post("/tesoreria/regole", json={"categoria_id": utenze, "valori": ["X"],
-                                                  "operatore": "uguale"}).status_code == 400
 
 
 def test_movimento_non_classificato_va_in_ripiego(client, test_engine):
@@ -335,57 +342,50 @@ def test_movimento_non_classificato_va_in_ripiego(client, test_engine):
 
 # ── Configurazione ──────────────────────────────────────────────────────────────
 
-def test_conti_fido_e_validazioni(client):
-    r = client.put("/tesoreria/conti/2", json={"fido": "150000", "fido_scadenza": "2028-09-30"})
-    assert r.status_code == 200
-    assert (r.json()["fido"], r.json()["fido_scadenza"]) == (150000.0, "2028-09-30")
-    assert client.put("/tesoreria/conti/2", json={"fido": -1}).status_code == 400
-    assert client.put("/tesoreria/conti/2", json={"iban": IBAN_PRINCIPALE}).status_code == 409
-    assert client.post("/tesoreria/conti", json={"codice": "X", "nome": "X", "tipo": "conto",
-                                                 "ha_import": True}).status_code == 400
-    r = client.post("/tesoreria/conti", json={"codice": "CASSA", "nome": "Cassa", "tipo": "cassa"})
-    assert r.status_code == 200 and r.json()["ha_import"] is False
-
-
-def test_saldi_manuali_carte(client):
-    r = client.post("/tesoreria/saldi", json={"conto_id": 3, "data": "2026-03-06", "saldo": "3042.39"})
-    assert r.status_code == 200
-    r = client.post("/tesoreria/saldi", json={"conto_id": 3, "data": "2026-03-06", "saldo": 3100, "note": "x"})
-    assert r.json()["saldo"] == 3100.0
-    assert len(client.get("/tesoreria/saldi", params={"conto_id": 3}).json()) == 1
-    assert client.delete(f"/tesoreria/saldi/{r.json()['id']}").status_code == 200
-
-
-def test_saldo_da_estratto_non_modificabile(client):
+@pytest.mark.parametrize("metodo, percorso, corpo", [
+    ("post", "/conti", {"codice": "X", "nome": "X", "tipo": "cassa"}), ("put", "/conti/2", {"fido": 1}),
+    ("post", "/saldi", {"conto_id": 3, "data": "2026-03-06", "saldo": 1}), ("delete", "/saldi/1", None),
+    ("post", "/categorie", {"codice": "x", "nome": "X", "tipo": "uscita"}), ("put", "/categorie/1", {"nome": "X"}),
+    ("delete", "/categorie/1", None),
+    ("post", "/regole", {"categoria_id": 1, "valori": ["X"]}), ("post", "/regole/prova", {"categoria_id": 1, "valori": ["X"]}),
+    ("put", "/regole/1", {"attiva": False}), ("delete", "/regole/1", None),
+    ("post", "/ricalcola", None), ("put", "/soglie", {"giorni_estratto": 10}),
+    ("put", "/movimenti/1", {"categoria_id": 1}), ("put", "/movimenti/1", {"note": "x", "straordinario": True}),
+    ("put", "/movimenti/1", {"automatica": True}), ("put", "/movimenti/1", {}),
+])
+def test_scritture_della_banca_passate_a_v5(client, test_engine, metodo, percorso, corpo):
+    """410 con il rimando, e nel DB non cambia niente."""
     _importa(client)
-    r = client.post("/tesoreria/saldi", json={"conto_id": 1, "data": "2026-03-05", "saldo": 1})
-    assert r.status_code == 409
-    saldo = client.get("/tesoreria/saldi", params={"conto_id": 1}).json()[0]
-    assert client.delete(f"/tesoreria/saldi/{saldo['id']}").status_code == 409
+    _salva_saldo(test_engine, 3, "2026-03-01", 500)
+
+    def foto():
+        with test_engine.connect() as conn:
+            return [conn.execute(text(f"SELECT md5(string_agg(t::text, '|' ORDER BY t::text)) FROM {tabella} t")).scalar()
+                    for tabella in ("tesoreria_conti", "tesoreria_saldi", "tesoreria_categorie", "tesoreria_regole",
+                                    "tesoreria_movimenti", "app_config")]
+    prima = foto()
+    r = client.request(metodo, f"/tesoreria{percorso}", json=corpo)
+    assert r.status_code == 410 and "hotelos5.kmdimare-hub.com/m/tesoreria" in r.json()["detail"]
+    assert foto() == prima
 
 
-def test_categorie(client):
+def test_configurazione_in_lettura(client, test_engine):
     _importa(client)
-    r = client.post("/tesoreria/categorie", json={"codice": "Nuova Cat", "nome": "Nuova", "tipo": "uscita",
-                                                  "colore": "#AABBCC"})
-    assert r.status_code == 200 and (r.json()["codice"], r.json()["colore"]) == ("nuova_cat", "#aabbcc")
-    assert client.delete(f"/tesoreria/categorie/{r.json()['id']}").status_code == 200
-    banca = _id_categoria(client, "banca")
-    assert client.delete(f"/tesoreria/categorie/{banca}").status_code == 409
-    ripiego = _id_categoria(client, "da_classificare")
-    assert client.put(f"/tesoreria/categorie/{ripiego}", json={"attivo": False}).status_code == 400
-    assert client.delete(f"/tesoreria/categorie/{ripiego}").status_code == 400
-    assert client.put(f"/tesoreria/categorie/{banca}", json={"colore": "rosso"}).status_code == 400
+    _salva_saldo(test_engine, 3, "2026-03-06", "3042.39")
+    assert [s["saldo"] for s in client.get("/tesoreria/saldi", params={"solo_carte": True}).json()] == [3042.39]
+    pos = next(c for c in client.get("/tesoreria/conti").json() if c["codice"] == "POS")
+    assert (pos["fido"], pos["fido_scadenza"]) == (130000.0, "2027-09-30")
     elenco = {c["codice"]: c for c in client.get("/tesoreria/categorie").json()}
     assert elenco["banca"]["n_movimenti"] == 2 and elenco["banca"]["n_regole"] > 0
     assert elenco["da_classificare"]["protetta"]
+    assert client.get("/tesoreria/regole").json()[0]["valori"]
 
 
-def test_categoria_disattivata_esclusa_dalle_regole(client):
+def test_categoria_disattivata_esclusa_dalle_regole(client, test_engine):
     _importa(client)
-    mutuo = _id_categoria(client, "mutuo_rate")
-    client.put(f"/tesoreria/categorie/{mutuo}", json={"attivo": False})
-    client.post("/tesoreria/ricalcola")
+    with test_engine.begin() as conn:
+        conn.execute(text("UPDATE tesoreria_categorie SET attivo = false WHERE codice = 'mutuo_rate'"))
+    _ricalcola(test_engine)
     assert _movimenti(client, q="1478")["righe"][0]["categoria_codice"] != "mutuo_rate"
 
 
@@ -411,19 +411,19 @@ def test_viewer_senza_permessi_403(client, test_engine):
 def test_viewer_abilitato_solo_lettura(client, test_engine):
     _viewer(test_engine, puo_vedere=True)
     assert client.get("/tesoreria/movimenti").status_code == 200
-    assert client.post("/tesoreria/ricalcola").status_code == 403
+    assert client.post("/tesoreria/impegni/abbina").status_code == 403
     assert _anteprima(client).status_code == 403
 
 
 def test_viewer_override_per_utente(client, test_engine):
     """L'override per utente vale solo per 'vedere', come nella NavBar."""
     _viewer(test_engine, puo_modificare=True)
-    assert client.post("/tesoreria/ricalcola").status_code == 403    # modifica senza vedere: no
+    assert client.post("/tesoreria/impegni/abbina").status_code == 403    # modifica senza vedere: no
     with test_engine.begin() as conn:
         conn.execute(text("INSERT INTO user_module_permissions (user_id, module_code, puo_vedere) "
                           "VALUES (1, 'tesoreria', true)"))
     assert client.get("/tesoreria/movimenti").status_code == 200
-    assert client.post("/tesoreria/ricalcola").status_code == 200
+    assert client.post("/tesoreria/impegni/abbina").status_code == 200
     moduli = client.get("/modules/").json()
     assert next(m for m in moduli if m["code"] == "tesoreria")["puo_vedere"] is True
 
@@ -455,7 +455,7 @@ def test_posizione_voci_e_disponibilita(client, test_engine):
     _importa(client)
     _importa(client, POS, "pos.xml")
     _cassa(test_engine, 1000)
-    client.post("/tesoreria/saldi", json={"conto_id": 3, "data": "2026-03-01", "saldo": 500})
+    _salva_saldo(test_engine, 3, "2026-03-01", 500)
     p = _posizione(client, "2026-03-06")
     assert p["saldo_banche"] == 9682.41                       # 9.820,61 + (−138,20)
     assert (p["contanti"], p["contanti_data_riferimento"]) == (1000.0, "2026-01-01")
@@ -484,13 +484,14 @@ def test_posizione_fido_in_scadenza_e_scaduto(client):
 
 
 def test_posizione_avvisi_freschezza(client, test_engine):
-    client.post("/tesoreria/saldi", json={"conto_id": 3, "data": "2026-01-01", "saldo": 100})
+    _salva_saldo(test_engine, 3, "2026-01-01", 100)
     p = _posizione(client, "2026-03-06")
     tipi = {(a["tipo"], a["conto_id"]) for a in p["avvisi"]}
     assert ("estratto", 1) in tipi and ("estratto", 2) in tipi           # nessun estratto caricato
     assert ("saldo_manuale", 3) in tipi                                   # 64 giorni > 35
     assert ("contanti", None) in tipi                                     # Cassa senza dati
-    client.put("/tesoreria/soglie", json={"giorni_saldo_carta": 90})
+    with test_engine.begin() as conn:
+        conn.execute(text("INSERT INTO app_config (key, value) VALUES ('tesoreria_soglie_avvisi', :v)"), {"v": json.dumps({"giorni_saldo_carta": 90})})
     assert ("saldo_manuale", 3) not in {(a["tipo"], a["conto_id"]) for a in _posizione(client, "2026-03-06")["avvisi"]}
 
 
@@ -502,12 +503,11 @@ def test_posizione_segnala_discrepanza(client, test_engine):
     assert len(rossi) == 1 and "-1.000,00 €" in rossi[0]["messaggio"]
 
 
-def test_soglie(client):
+def test_soglie(client, test_engine):
     assert client.get("/tesoreria/soglie").json()["giorni_estratto"] == 7
-    r = client.put("/tesoreria/soglie", json={"giorni_estratto": 10})
-    assert r.json() == {"giorni_estratto": 10, "giorni_saldo_carta": 35, "giorni_preavviso_fido": 60}
-    assert client.put("/tesoreria/soglie", json={"giorni_estratto": 0}).status_code == 400
-    assert client.get("/tesoreria/soglie").json()["giorni_estratto"] == 10
+    with test_engine.begin() as conn:
+        conn.execute(text("INSERT INTO app_config (key, value) VALUES ('tesoreria_soglie_avvisi', :v)"), {"v": json.dumps({"giorni_estratto": 10})})
+    assert client.get("/tesoreria/soglie").json() == {"giorni_estratto": 10, "giorni_saldo_carta": 35, "giorni_preavviso_fido": 60}
 
 
 # ── Consuntivo ──────────────────────────────────────────────────────────────────
@@ -570,7 +570,7 @@ def test_posizione_carta_torna_a_zero_dopo_addebito(client, test_engine):
     """Si inserisce solo il totale dell'estratto alla chiusura: la carta torna a zero quando la banca
     addebita lo stesso importo."""
     _importa(client)
-    client.post("/tesoreria/saldi", json={"conto_id": 3, "data": "2026-02-28", "saldo": "1200.00"})
+    _salva_saldo(test_engine, 3, "2026-02-28", "1200.00")
     with test_engine.begin() as conn:   # addebito AMEX finto sul conto principale il 04/03
         conn.execute(text("""
             INSERT INTO tesoreria_movimenti (conto_id, data_contabile, importo, descrizione, impronta, categoria_manuale,
@@ -591,8 +591,8 @@ def test_posizione_carta_torna_a_zero_dopo_addebito(client, test_engine):
     assert "estratto successivo" in avviso["messaggio"]
 
 
-def test_posizione_carta_addebito_mancante(client):
-    client.post("/tesoreria/saldi", json={"conto_id": 3, "data": "2026-02-28", "saldo": "1200.00"})
+def test_posizione_carta_addebito_mancante(client, test_engine):
+    _salva_saldo(test_engine, 3, "2026-02-28", "1200.00")
     avviso = next(a for a in _posizione(client, "2026-04-09")["avvisi"] if a["conto_id"] == 3)
     assert "non risulta ancora addebitato" in avviso["messaggio"] and "1.200,00 €" in avviso["messaggio"]
 
@@ -638,7 +638,7 @@ def test_riprocessa_dai_file_originali(client, test_engine):
     """Controparte e causale si ricalcolano dai file XML conservati; categorie manuali invariate."""
     _importa(client)
     mutuo = _movimenti(client, q="1478")["righe"][0]
-    client.put(f"/tesoreria/movimenti/{mutuo['id']}", json={"categoria_id": _id_categoria(client, "banca")})
+    _categoria_a_mano(test_engine, mutuo["id"], _id_categoria(client, "banca"))
     with test_engine.begin() as conn:
         conn.execute(text("UPDATE tesoreria_movimenti SET controparte = 'VECCHIO', causale = NULL"))
     r = client.post("/tesoreria/import/riprocessa")
@@ -697,12 +697,12 @@ def test_caparra_letta_all_import(client):
     assert pos["totale"] == 500 and pos["per_mese"][0]["mese"] == 7 and pos["n_coda"] == 0
 
 
-def test_caparra_corretta_a_mano_esclusa_e_ripristinata(client):
+def test_caparra_corretta_a_mano_esclusa_e_ripristinata(client, test_engine):
     _importa(client)
     mid = _caparra(client)["id"]
     r = client.put(f"/tesoreria/caparre/{mid}", json={"arrivo": "2026-08-01", "struttura": "INT"})
     assert r.status_code == 200 and r.json()["arrivo_regola"] == "manuale"
-    client.post("/tesoreria/ricalcola")                     # la correzione a mano resta
+    _ricalcola(test_engine)                                 # la correzione a mano resta
     assert _caparra(client)["arrivo"] == "2026-08-01"
     assert client.put(f"/tesoreria/caparre/{mid}", json={"struttura": "XXX", "arrivo": "2026-08-01"}).status_code == 400
     client.put(f"/tesoreria/caparre/{mid}", json={"escluso": True})
@@ -712,10 +712,10 @@ def test_caparra_corretta_a_mano_esclusa_e_ripristinata(client):
     assert _caparra(client)["arrivo"] == "2026-07-12"
 
 
-def test_cambio_categoria_toglie_l_arrivo(client):
+def test_cambio_categoria_toglie_l_arrivo(client, test_engine):
     _importa(client)
     m = _caparra(client)
-    client.put(f"/tesoreria/movimenti/{m['id']}", json={"categoria_id": _id_categoria(client, "versamenti")})
+    _categoria_a_mano(test_engine, m["id"], _id_categoria(client, "versamenti"))
     assert _caparra(client)["arrivo"] is None
     r = client.get("/tesoreria/caparre", params={"anno": 2026}).json()
     assert r["bonifici"]["n"] == 0

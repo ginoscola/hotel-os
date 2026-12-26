@@ -8,11 +8,11 @@ import api from '../../api/client.js'
 import { colors } from '../../styles/tokens.js'
 import { formatData, formatEuro, formatN, mostraErrore } from '../../utils/format.js'
 import {
-  Badge, Button, Card, DropZone, Field, Input, KpiTile, Loading, Messaggio, Modal, SegmentedControl, Select, StatoVuoto,
+  Badge, Button, Card, DropZone, Field, Input, KpiTile, Loading, Messaggio, Modal, SegmentedControl, StatoVuoto,
   Table, Td, Th, useAvvisi, useConferma,
 } from '../../components/ui'
 import { scarica } from '../usaliContabile/helpers.jsx'
-import { BadgeCategoria, ETICHETTE_TIPO_CONTO, Importo, oggiISO, useRidotto } from './helpers.jsx'
+import { AvvisoBancaV5, BadgeCategoria, ETICHETTE_TIPO_CONTO, Importo, useRidotto } from './helpers.jsx'
 import ImportCarte from './ImportCarte.jsx'
 import ImportFatture from './ImportFatture.jsx'
 import ImportPdfEsteri from './ImportPdfEsteri.jsx'
@@ -294,69 +294,26 @@ function ImportScadenzario({ permessi, onCambio }) {
   )
 }
 
-function SaldiManuali({ conti, puoModificare, onCambio }) {
-  const manuali = conti.filter(c => !c.ha_import && c.attivo)
+function SaldiCarte({ conti }) {
   const [saldi, setSaldi] = useState(null)
-  const [nuovo, setNuovo] = useState({ conto_id: '', data: oggiISO(), saldo: '', note: '' })
   const avvisi = useAvvisi()
-  const conferma = useConferma()
   const ridotto = useRidotto(saldi, 8)
 
-  const carica = useCallback(async () => {
-    try {
-      setSaldi((await api.get('/tesoreria/saldi', { params: { solo_carte: true, limite: 100 } })).data)
-    } catch (e) { avvisi.errore(mostraErrore(e)) }
+  useEffect(() => {
+    api.get('/tesoreria/saldi', { params: { solo_carte: true, limite: 100 } })
+      .then(r => setSaldi(r.data)).catch(e => avvisi.errore(mostraErrore(e)))
   }, [avvisi])
-  useEffect(() => { carica() }, [carica])
-
-  const contoScelto = manuali.find(c => String(c.id) === String(nuovo.conto_id))
-
-  async function salva() {
-    try {
-      await api.post('/tesoreria/saldi', { ...nuovo, conto_id: Number(nuovo.conto_id), saldo: nuovo.saldo.replace(',', '.') })
-      avvisi.successo('Saldo salvato')
-      setNuovo({ ...nuovo, saldo: '', note: '' })
-      carica(); onCambio()
-    } catch (e) { avvisi.errore(mostraErrore(e)) }
-  }
-
-  async function elimina(s) {
-    if (!(await conferma({ titolo: 'Eliminare questo saldo?', pericolo: true }))) return
-    try {
-      await api.delete(`/tesoreria/saldi/${s.id}`)
-      carica(); onCambio()
-    } catch (e) { avvisi.errore(mostraErrore(e)) }
-  }
 
   return (
     <Card title="Saldi delle carte e prepagate">
-      <p className="ui-text-muted" style={{ marginBottom: 8 }}>
+      <AvvisoBancaV5 cosa="i saldi a mano si inseriscono e si eliminano" pagina="saldi" etichetta="Saldi carte" />
+      <p className="ui-text-muted" style={{ margin: '8px 0' }}>
         Carte di credito: il saldo arriva dall'estratto conto PDF importato qui sopra (totale dovuto alla data di
-        chiusura; non si modifica a mano). Inserirlo a mano solo se il PDF non c'è. Quando la banca lo addebita la carta
-        torna a zero da sola: non serve inserire zeri. Prepagate: la disponibilità, quando si vuole.
+        chiusura). Quando la banca lo addebita la carta torna a zero da sola. Prepagate: la disponibilità, inserita a mano.
       </p>
-      {puoModificare && (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', marginBottom: 12, flexWrap: 'wrap' }}>
-          <Field label="Conto">
-            <Select value={nuovo.conto_id} onChange={e => setNuovo({ ...nuovo, conto_id: e.target.value })}>
-              <option value="">— scegli —</option>
-              {manuali.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
-            </Select>
-          </Field>
-          <Field label={contoScelto?.tipo === 'carta_credito' ? "Data di chiusura dell'estratto" : 'Al giorno'}>
-            <Input type="date" value={nuovo.data} onChange={e => setNuovo({ ...nuovo, data: e.target.value })} />
-          </Field>
-          <Field label={contoScelto?.tipo === 'carta_credito' ? "Totale dell'estratto (€)" : 'Saldo (€)'}>
-            <Input value={nuovo.saldo} inputMode="decimal" style={{ width: 140 }}
-              onChange={e => setNuovo({ ...nuovo, saldo: e.target.value })} />
-          </Field>
-          <Field label="Note"><Input value={nuovo.note} onChange={e => setNuovo({ ...nuovo, note: e.target.value })} /></Field>
-          <Button onClick={salva} disabled={!nuovo.conto_id || !nuovo.data || nuovo.saldo === ''}>Salva saldo</Button>
-        </div>
-      )}
       {!saldi ? <Loading /> : saldi.length === 0 ? <StatoVuoto>Nessun saldo.</StatoVuoto> : (
         <Table compact>
-          <thead><tr><Th>Conto</Th><Th>Tipo</Th><Th>Data</Th><Th num>Saldo</Th><Th>Origine</Th><Th>Note</Th><Th></Th></tr></thead>
+          <thead><tr><Th>Conto</Th><Th>Tipo</Th><Th>Data</Th><Th num>Saldo</Th><Th>Origine</Th><Th>Note</Th></tr></thead>
           <tbody>
             {ridotto.visibili.map(s => {
               const c = conti.find(x => x.id === s.conto_id)
@@ -368,7 +325,6 @@ function SaldiManuali({ conti, puoModificare, onCambio }) {
                   <Td num>{formatEuro(s.saldo)}</Td>
                   <Td>{s.origine === 'manuale' ? <Badge>a mano</Badge> : <Badge tono="info">estratto conto</Badge>}</Td>
                   <Td muted>{s.note || ''}</Td>
-                  <Td>{puoModificare && s.origine === 'manuale' && <Button size="sm" variant="danger-soft" onClick={() => elimina(s)}>Elimina</Button>}</Td>
                 </tr>
               )
             })}
@@ -531,7 +487,7 @@ export default function TabImport({ conti, permessi, onCambio }) {
 
       {sezione === 'carte' && <>
         <ImportCarte permessi={permessi} onCambio={cambiato} />
-        <SaldiManuali conti={conti} puoModificare={permessi.puo_modificare} onCambio={cambiato} />
+        <SaldiCarte key={versione} conti={conti} />
       </>}
 
       {sezione === 'fatture' && <>

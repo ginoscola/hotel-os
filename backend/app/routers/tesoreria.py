@@ -1,8 +1,8 @@
 """Modulo Tesoreria (prefix /tesoreria): aggregatore sottile dei sotto-router per dominio.
 
 - tesoreria_import.py     → import estratti conto XML CBI (anteprima/conferma/storico/file/elimina)
-- tesoreria_movimenti.py  → elenco, correzione categoria, straordinario, proposta di regola
-- tesoreria_config.py     → conti, saldi manuali, categorie, regole, prova regola, ricalcolo
+- tesoreria_movimenti.py  → elenco, export, segno straordinario (categoria e note in HotelOS v5)
+- tesoreria_config.py     → conti, saldi, categorie, regole in sola lettura (scritture in HotelOS v5: 410)
 - tesoreria_report.py     → posizione attuale con avvisi, consuntivo, soglie degli avvisi
 - tesoreria_kpi.py        → scheda KPI
 - tesoreria_scadenzario.py → import a fotografie dello scadenzario fornitori Passcom (Fase 2)

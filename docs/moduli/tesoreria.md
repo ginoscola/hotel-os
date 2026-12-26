@@ -45,6 +45,15 @@ Sklum, Metro.de…).
   "data pagamento" è la chiusura contabile della partita, non il pagamento.
 - D quando ≥ 3 previsioni salvate distanti ≥ 1 mese con mesi già chiusi (`tesoreria_previsioni_salvate`).
 
+## Banca chiusa nella classica (v4.69.0, 26/12/2026)
+- **Conti e fidi, saldi a mano, categorie, regole, ricalcolo, soglie degli avvisi, categoria e note dei movimenti si
+  modificano solo in HotelOS v5**: qui rispondono **410** con il rimando (`chiuso_in_v5()` in `tesoreria_shared.py`, elenco
+  dei percorsi in fondo a `tesoreria_config.py`); le pagine sono in sola lettura con `AvvisoBancaV5` (`helpers.jsx`).
+- Restano aperti: `PUT /movimenti/{id}` con il solo `{"straordinario"}` (Admin → Spese straordinarie), «Non sono suoi» nei
+  Fornitori (categoria a mano con `cambia_categoria()`), il fornitore nel dettaglio di un movimento, tutti gli import e
+  «Rileggi i file originali» (che ricalcola con le regole scritte in v5: stessa tabella).
+- Nei test i dati di queste parti si scrivono direttamente (`_salva_saldo`, `_categoria_a_mano`, `_ricalcola`).
+
 ## Mappa del codice
 - Modelli `app/models/tesoreria.py`; migrazioni `tes001_2026` … `tes032_2026`.
 - Router aggregatore `routers/tesoreria.py` (prefix `/tesoreria`) + `tesoreria_shared.py` (permessi `puo_vedere`/
@@ -62,9 +71,9 @@ Sklum, Metro.de…).
 - Frontend `pages/Tesoreria.jsx` (tab in `localStorage('tesoreria_tab')`, `?tab=`), `pages/tesoreria/Tab*.jsx`
   (Posizione, Consuntivo, Movimenti, Scadenzario, Fornitori, Fatture, Previsione, Impegni, Caparre, KPI, Import,
   DocumentiFiscali), `helpers.jsx` (`permessiTesoreria()`, `Importo`, `BadgeCategoria`, `SelectCategoria`,
-  `ModaleRegola`, `STRUTTURE`, `causaleDi()`, `intervalloAnno`/`annoDi`/`etichettaAnno`/`periodoAnno`),
+  `AvvisoBancaV5`, `STRUTTURE`, `causaleDi()`, `intervalloAnno`/`annoDi`/`etichettaAnno`/`periodoAnno`),
   `VistaFattura.jsx`, `CardIva.jsx`, `ImportFatture.jsx`, `ImportPdfEsteri.jsx`, `ModaleContanti.jsx`, `UsciteContanti.jsx`;
-  Admin `pages/admin/AdminTesoreria.jsx` (conti, categorie, regole, soglie, affitti, mutuo, ricorrenti, spese
+  Admin `pages/admin/AdminTesoreria.jsx` (conti, categorie, regole e soglie in sola lettura; affitti, mutuo, ricorrenti, spese
   straordinarie, compensi, advertising, previsione, fiscale; `InputDataSalvata`).
 - File su disco in `uploads/tesoreria/` (= `HOTELOS_UPLOADS_DIR/tesoreria`, ACL per l'utente `hotelos`, senza → PermissionError);
   nel DB `percorso` **relativo a `storage_dir()`**: scrivere con `da_salvare()`, leggere con `file_salvato()`/`esiste_file()`
@@ -354,7 +363,7 @@ Rilevazione dati che lo studio chiede a fine stagione per gli ISA (ex studi di s
   fornitore» (`dati["solo_certi"]`).
 - «Pagamenti forse di questo fornitore» (`possibili_pagamenti()`, prima parola del nome in comune): «Sono suoi» impara
   il nome; «Non sono suoi» (v4.55.0, `POST /fornitori/{piva}/non-suoi {movimenti, categoria_id?}`) li rende di nessun
-  fornitore (piva NULL, non più proposti ovunque) e, se scelta, dà la categoria a mano (riusa `aggiorna_movimento()`).
+  fornitore (piva NULL, non più proposti ovunque) e, se scelta, dà la categoria a mano (`cambia_categoria()`).
   Esclusi giroconti, tassa di soggiorno, F24, stipendi, mutuo (`CATEGORIE_NON_FORNITORI`). Movimento tolto a mano =
   riga in `tesoreria_movimenti_fornitore` con piva NULL (es. riaddebito Du Parc, movimento 5252).
 - **Acquisti Amazon da venditori esterni (v4.51.0–4.51.1)**: addebiti SDD di Amazon Payments ("AMZN Mktp",
@@ -453,7 +462,6 @@ Rilevazione dati che lo studio chiede a fine stagione per gli ISA (ex studi di s
 ## Trappole note
 - Mai `toISOString()` per le date; campi data che salvano subito → `InputDataSalvata` (all'uscita), il backend rifiuta
   anni < 2000.
-- Cambio categoria in Movimenti con conferma (`useConferma`): cambi accidentali dalla tendina.
 - L'XML CBI non ha i giorni senza movimenti: "arriva a fine mese" usa una tolleranza (4 gg).
 - Nessun passaggio di dati fiscali o bancari a servizi esterni (né AI): lettori deterministici nel backend.
 - Eliminare un import cancella i movimenti che lui ha inserito per primo, anche se un import successivo li conteneva.

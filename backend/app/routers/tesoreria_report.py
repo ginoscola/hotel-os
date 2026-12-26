@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -24,7 +24,7 @@ from app.routers.corrispettivi_documenti import _risposta_tabella
 from app.routers.dipendenti import netti_per_mese
 from app.routers.tesoreria_caparre import caparre_posizione
 from app.routers.tesoreria_shared import (
-    cella_data, cella_importo, euro, id_ripiego, puo_modificare, puo_vedere,
+    cella_data, cella_importo, euro, id_ripiego, puo_vedere,
 )
 from app.services.tesoreria_report import (
     CHIAVE_SOGLIE, FINESTRA_ADDEBITO_CARTA, SOGLIE_DEFAULT, ZERO, aggrega, anno_prima, giorno_prima, mesi_tra, stato_fido,
@@ -56,23 +56,6 @@ def leggi_soglie(db: Session) -> dict:
 @router.get("/soglie")
 def get_soglie(db: Session = Depends(get_db), _=Depends(puo_vedere)):
     return leggi_soglie(db)
-
-
-@router.put("/soglie")
-def put_soglie(body: dict = Body(...), db: Session = Depends(get_db), _=Depends(puo_modificare)):
-    """Aggiornamento parziale: le chiavi non inviate restano."""
-    try:
-        nuove = valida_soglie(body)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    soglie = {**leggi_soglie(db), **nuove}
-    riga = db.query(AppConfig).filter(AppConfig.key == CHIAVE_SOGLIE).first()
-    if riga is None:
-        riga = AppConfig(key=CHIAVE_SOGLIE, description="Cash Flow: soglie in giorni degli avvisi di freschezza")
-        db.add(riga)
-    riga.value = json.dumps(soglie)
-    db.commit()
-    return soglie
 
 
 # ── Dati comuni ─────────────────────────────────────────────────────────────────

@@ -46,7 +46,7 @@ def _leggi_o_400(contenuto: bytes) -> EstrattoCarta:
 def _conto(db: Session, est: EstrattoCarta) -> TesoreriaConto:
     conto = db.query(TesoreriaConto).filter(TesoreriaConto.formato_estratto == est.formato).first()
     if conto is None:
-        raise HTTPException(400, f"Nessun conto impostato per gli estratti '{est.formato}' (Admin → Cash Flow → Conti)")
+        raise HTTPException(400, f"Nessun conto impostato per gli estratti '{est.formato}' (HotelOS v5: Cash Flow → Impostazioni → Conti e fidi)")
     return conto
 
 

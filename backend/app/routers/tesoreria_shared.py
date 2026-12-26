@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 
+from fastapi import HTTPException
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
@@ -26,6 +27,18 @@ from app.utils.locale_it import formatta_euro_it
 MODULO = "tesoreria"
 CATEGORIA_RIPIEGO = "da_classificare"
 CATEGORIA_CAPARRE = "bonifici_clienti"
+
+# La parte Banca (conti e fidi, categorie, regole, soglie, saldi a mano, categoria e note dei movimenti) è passata a
+# HotelOS v5 il 26/12/2026 (un modulo, un proprietario): quelle scritture rispondono 410 con il rimando, le letture restano.
+URL_CASH_FLOW_V5 = "https://hotelos5.kmdimare-hub.com/m/tesoreria"
+MESSAGGIO_BANCA_V5 = ("Conti e fidi, categorie, regole, soglie, saldi a mano, categorie e note dei movimenti si modificano in "
+                      f"HotelOS v5: {URL_CASH_FLOW_V5}")
+
+
+def chiuso_in_v5():
+    """Risposta delle scritture passate a HotelOS v5."""
+    raise HTTPException(status_code=410, detail=MESSAGGIO_BANCA_V5)
+
 
 puo_vedere = richiedi_permesso(MODULO, "vedere")
 puo_modificare = richiedi_permesso(MODULO, "modificare")

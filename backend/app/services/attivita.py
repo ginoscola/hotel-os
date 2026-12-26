@@ -139,7 +139,7 @@ CATALOGO = [
              nota="Se nel mese la prepagata è stata usata: «Cash Flow → Import e saldi → Estratti conto delle carte "
                   "(PDF)», trascinare il PDF della lista movimenti (dall'ultimo caricato a oggi) e confermare: il saldo "
                   "si scrive da solo (la «Disponibilità» del giorno in cui è stata scaricata). Poi «Fornitori → Spese "
-                  "con carta da assegnare». Nei mesi senza spese basta il saldo a mano nella stessa pagina. Fatta con "
+                  "con carta da assegnare». Nei mesi senza spese basta il saldo a mano, in HotelOS v5: Cash Flow → Saldi carte. Fatta con "
                   "il PDF o con il saldo del mese."),
     Attivita("bcc", "Estratto carta BCC (PDF, chiusura il 28)", "Cash Flow", "mensile", giorno=31,
              link="/tesoreria?tab=import&sez=carte", nota=_NOTA_CARTA.format(cosa="dell'estratto conto della Carta BCC del mese")),

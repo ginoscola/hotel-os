@@ -1,5 +1,5 @@
-"""Tesoreria — movimenti: elenco con filtri/ricerca/ordinamento, correzione della categoria
-(manuale = vince sulle regole), flag straordinario, note, proposta di regola da un movimento."""
+"""Tesoreria — movimenti: elenco con filtri/ricerca/ordinamento, export e segno straordinario. Categoria, note e regole
+si modificano in HotelOS v5 (26/12/2026)."""
 
 from datetime import date
 from decimal import Decimal
@@ -10,14 +10,13 @@ from sqlalchemy import String, cast, func, or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models.tesoreria import TesoreriaCategoria, TesoreriaMovimento, TesoreriaRegola
+from app.models.tesoreria import TesoreriaCategoria, TesoreriaMovimento
 from app.models.tesoreria import TesoreriaConto
 from app.routers.corrispettivi_documenti import _risposta_tabella
 from app.routers.tesoreria_shared import (
-    aggiorna_caparre, categoria_automatica, cella_data, cella_importo, euro, id_ripiego, mappa_categorie, movimento_json, puo_modificare, puo_vedere,
-    regole_attive,
+    aggiorna_caparre, cella_data, cella_importo, chiuso_in_v5, euro, id_ripiego, mappa_categorie, movimento_json, puo_modificare,
+    puo_vedere,
 )
-from app.services.tesoreria_classificatore import RegolaClassificazione, corrisponde
 
 router = APIRouter()
 
@@ -29,7 +28,6 @@ _COLONNE_ORDINABILI = {
     "controparte": TesoreriaMovimento.controparte,
     "descrizione": func.coalesce(TesoreriaMovimento.causale, TesoreriaMovimento.descrizione),
 }
-PAROLE_PROPOSTA = 3
 MAX_RIGHE_EXPORT = 50000
 LUNGHEZZA_DESCRIZIONE_PDF = 200   # nel pdf il testo va a capo: oltre, righe troppo alte
 # pdf orizzontale: pesi delle colonne (stesso ordine delle intestazioni), importo allineato a destra
@@ -162,65 +160,29 @@ def export_movimenti(
                              intestazioni, dati, LARGHEZZE_PDF, COLONNE_NUMERICHE_PDF)
 
 
+def cambia_categoria(db: Session, m: TesoreriaMovimento, categoria: TesoreriaCategoria) -> None:
+    """Categoria scelta a mano: vince sulle regole. Usata da «Non sono suoi» (tesoreria_fornitori.py); dalla pagina
+    Movimenti si fa in HotelOS v5. Il commit resta a chi chiama."""
+    m.categoria_id = categoria.id
+    m.categoria_manuale = True
+    db.flush()
+    aggiorna_caparre(db)        # una nuova categoria può aggiungere o togliere l'arrivo del soggiorno
+
+
 @router.put("/movimenti/{movimento_id}")
-def aggiorna_movimento(
+def segna_straordinario(
     movimento_id: int,
     body: dict = Body(...),
     db: Session = Depends(get_db),
     _=Depends(puo_modificare),
 ):
-    """Campi facoltativi: `categoria_id` (→ manuale, vince sulle regole), `automatica: true`
-    (torna alla categoria delle regole), `straordinario`, `note`."""
+    """Solo `straordinario` (Admin → Spese straordinarie, «Uscite passate da controllare»). Categoria e note → 410:
+    si modificano in HotelOS v5."""
+    if set(body) != {"straordinario"}:
+        chiuso_in_v5()
     m = db.get(TesoreriaMovimento, movimento_id)
     if not m:
         raise HTTPException(404, "Movimento non trovato")
-    if body.get("automatica"):
-        m.categoria_manuale = False
-        m.categoria_id = categoria_automatica(m.descrizione, m.controparte, m.importo,
-                                              regole_attive(db), id_ripiego(db))
-    elif "categoria_id" in body:
-        cat = db.get(TesoreriaCategoria, body["categoria_id"]) if body["categoria_id"] else None
-        if cat is None:
-            raise HTTPException(400, "Categoria non trovata")
-        m.categoria_id = cat.id
-        m.categoria_manuale = True
-    if "straordinario" in body:
-        m.straordinario = bool(body["straordinario"])
-    if "note" in body:
-        m.note = (body["note"] or "").strip() or None
-    db.flush()
-    aggiorna_caparre(db)        # una nuova categoria può aggiungere o togliere l'arrivo del soggiorno
+    m.straordinario = bool(body["straordinario"])
     db.commit()
     return movimento_json(m, mappa_categorie(db))
-
-
-@router.get("/movimenti/{movimento_id}/proposta-regola")
-def proposta_regola(movimento_id: int, db: Session = Depends(get_db), _=Depends(puo_modificare)):
-    """Regola suggerita per classificare i movimenti simili a questo: controparte che inizia con
-    il nome (se c'è), altrimenti descrizione che inizia con le prime parole; segno del movimento;
-    priorità appena prima della regola che oggi lo classifica (così la nuova vince)."""
-    m = db.get(TesoreriaMovimento, movimento_id)
-    if not m:
-        raise HTTPException(404, "Movimento non trovato")
-    if m.controparte:
-        campo, valore = "controparte", m.controparte.strip()
-    else:
-        campo, valore = "descrizione", " ".join(m.descrizione.split()[:PAROLE_PROPOSTA])
-    regole = (
-        db.query(TesoreriaRegola).join(TesoreriaCategoria)
-        .filter(TesoreriaRegola.attiva.is_(True), TesoreriaCategoria.attivo.is_(True))
-        .order_by(TesoreriaRegola.priorita, TesoreriaRegola.id).all()
-    )
-    attuale = next((r for r in regole if corrisponde(RegolaClassificazione.da_modello(r), m.descrizione,
-                                                       m.controparte or "", m.importo)), None)
-    if attuale is not None:
-        priorita = attuale.priorita - 1
-    else:
-        priorita = (max((r.priorita for r in regole), default=0)) + 10
-    return {
-        "categoria_id": m.categoria_id,
-        "campo": campo, "operatore": "inizia", "valori": [valore], "valori_anche": None,
-        "segno": "entrata" if m.importo > 0 else "uscita",
-        "priorita": priorita,
-        "regola_attuale_id": attuale.id if attuale else None,
-    }

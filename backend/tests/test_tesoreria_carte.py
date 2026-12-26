@@ -245,10 +245,6 @@ def test_api_amex_saldo_e_sostituzione(client, test_engine):
     r2 = _anteprima(client, AMEX)
     assert r2.json()["gia_importato"] and r2.json()["n_gia_presenti"] == 6
     assert client.post("/tesoreria/carte/import/conferma", json={"token": r2.json()["token"]}).status_code == 409
-    # un saldo dell'estratto non si modifica a mano
-    conto_id = client.get("/tesoreria/carte/import").json()[0]["conto_id"]
-    assert client.post("/tesoreria/saldi", json={"conto_id": conto_id, "data": "2026-03-06",
-                                                 "saldo": 5}).status_code == 409
     # file originale ed eliminazione
     storico = client.get("/tesoreria/carte/import").json()
     assert len(storico) == 1 and storico[0]["ha_file"] and storico[0]["n_collegate"] == 6

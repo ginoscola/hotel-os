@@ -440,7 +440,7 @@ export default function TabPrevisione({ permessi, tipoAnno = 'solare' }) {
       {critici.length > 0 && (
         <Messaggio tipo="warn">
           Scenario pessimista oltre il fido in: {critici.map(nomeMese).join(', ')}.
-          {critici.some(r => r.fido === 0) && ' In questi mesi il fido risulta scaduto: se viene rinnovato, aggiornare la scadenza in Admin → Conti.'}
+          {critici.some(r => r.fido === 0) && ' In questi mesi il fido risulta scaduto: se viene rinnovato, aggiornare la scadenza in HotelOS v5 (Cash Flow → Impostazioni → Conti e fidi).'}
         </Messaggio>
       )}
 
