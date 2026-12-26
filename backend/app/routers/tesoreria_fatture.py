@@ -11,7 +11,7 @@
   che quell'import ha inserito per primo).
 - GET /fatture (filtri, stato, paginazione), GET /fatture/{id}, GET /fatture/da-registrare/export (solo le da registrare).
 - GET /fatture/{id} e /fatture/{id}/documento riportano anche `pdf_esteri` (PDF del fornitore estero, tesoreria_fatture_pdf.py).
-Pagare a mano e abbinare a mano una rata usano gli endpoint dello scadenzario con la chiave `XML:{impronta}#{rata}`.
+Le rate pagate o abbinate a mano (in HotelOS v5) stanno nelle tabelle dello scadenzario con la chiave `XML:{impronta}#{rata}`.
 """
 
 import hashlib

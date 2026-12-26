@@ -4,13 +4,9 @@ La logica è in `services/tesoreria_abbinamento.abbina()` (pura). Qui: la fotogr
 esclusioni (confermati, scartati, pagate a mano), il salvataggio e gli endpoint di revisione.
 
 - `ricalcola_abbinamenti(db)`: cancella gli abbinamenti `automatico`/`proposto` e li ricalcola sulla
-  fotografia corrente. Chiamata dopo ogni import (scadenzario o estratto conto) e dal pulsante. Non fa commit.
-- Conferma → `confermato` + impara il nome del fornitore in banca (`tesoreria_fornitori_banca`).
-- Scarta → `scartato`: le stesse coppie scadenza/movimento non vengono più proposte.
-- Abbinamento manuale: l'utente sceglie scadenze e movimenti → `confermato` (regola 'manuale').
-- Pagate a mano (selezione multipla): contanti, carta o altro non visibile in conto corrente.
-- Fornitori pagati con carta (Google, Meta): tutte le loro scadenze contano come pagate, mai abbinate alla banca
-  (l'addebito della carta è un totale unico).
+  fotografia corrente. Chiamata dopo ogni import (scadenzario, fatture o estratto conto). Non fa commit.
+- Conferma, scarto, abbinamento a mano, scadenze pagate a mano e fornitori pagati con carta si modificano in HotelOS v5
+  (stesse tabelle, v4.70.0): qui rispondono 410; il ricalcolo rispetta le scelte fatte là.
 """
 
 import json
@@ -18,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -28,9 +24,9 @@ from app.models.tesoreria import (
     TesoreriaAbbinamento, TesoreriaAbbinamentoMovimento, TesoreriaAbbinamentoScadenza, TesoreriaConto,
     TesoreriaFornitoreBanca, TesoreriaMovimento, TesoreriaPagataManuale, TesoreriaScadenza, TesoreriaScadImport,
 )
-from app.routers.tesoreria_shared import euro, puo_modificare, puo_vedere
+from app.routers.tesoreria_shared import URL_CASH_FLOW_V5, chiudi_rotte, euro, puo_vedere
 from app.services.tesoreria_abbinamento import (
-    ABI_PAGAMENTI, MovimentoUscita, ScadenzaDaAbbinare, abbina, forza_nome, normalizza_nome,
+    ABI_PAGAMENTI, MovimentoUscita, ScadenzaDaAbbinare, abbina, forza_nome,
 )
 from app.services.tesoreria_fatture import PREFISSO_CHIAVE
 from app.services.tesoreria_scadenzario import e_residuo, per_fornitore, unisci_fotografia
@@ -181,24 +177,6 @@ def ricalcola_abbinamenti(db: Session) -> dict:
             "n_scadenze_automatiche": conta("automatico", "chiavi"), "n_scadenze_proposte": conta("proposto", "chiavi")}
 
 
-def _impara_nomi(db: Session, abb: TesoreriaAbbinamento):
-    movimenti = db.query(TesoreriaMovimento).join(
-        TesoreriaAbbinamentoMovimento, TesoreriaAbbinamentoMovimento.movimento_id == TesoreriaMovimento.id,
-    ).filter(TesoreriaAbbinamentoMovimento.abbinamento_id == abb.id)
-    for m in movimenti:
-        nome = normalizza_nome(m.controparte)
-        if not nome or forza_nome(abb.fornitore, m.controparte) == 2:
-            continue                    # nessun nome, o già riconosciuto senza alias
-        esiste = db.query(TesoreriaFornitoreBanca).filter_by(codice_fornitore=abb.codice_fornitore,
-                                                            nome_banca=nome).first()
-        if not esiste:
-            db.add(TesoreriaFornitoreBanca(codice_fornitore=abb.codice_fornitore, nome_banca=nome,
-                                           nome_originale=m.controparte))
-            db.flush()
-
-
-# ── Serializzazione ─────────────────────────────────────────────────────────────
-
 def _abbinamenti_json(db: Session, abbinamenti: list) -> list:
     ids = [a.id for a in abbinamenti] or [0]
     scad, mov = {}, {}
@@ -256,13 +234,6 @@ def _togli_automatici(db: Session, chiavi: list):
         .delete(synchronize_session=False)
 
 
-def _ids(body: dict) -> list:
-    ids = body.get("ids") or []
-    if not isinstance(ids, list) or not ids or not all(isinstance(i, int) for i in ids):
-        raise HTTPException(400, "Indicare gli abbinamenti (ids)")
-    return ids
-
-
 # ── Endpoint ────────────────────────────────────────────────────────────────────
 
 @router.get("/scadenzario/abbinamenti")
@@ -283,77 +254,6 @@ def elenco_abbinamenti(
             "abbinamenti": _abbinamenti_json(db, q.order_by(TesoreriaAbbinamento.fornitore, TesoreriaAbbinamento.id).all())}
 
 
-@router.post("/scadenzario/abbinamenti/ricalcola")
-def ricalcola(db: Session = Depends(get_db), _=Depends(puo_modificare)):
-    esito = ricalcola_abbinamenti(db)
-    db.commit()
-    return esito
-
-
-@router.post("/scadenzario/abbinamenti/conferma")
-def conferma_abbinamenti(body: dict = Body(...), db: Session = Depends(get_db), utente=Depends(puo_modificare)):
-    abbinamenti = db.query(TesoreriaAbbinamento).filter(TesoreriaAbbinamento.id.in_(_ids(body))).all()
-    for a in abbinamenti:
-        if a.stato in ("automatico", "proposto"):
-            a.stato, a.confermato_at, a.utente_id = "confermato", datetime.now(timezone.utc), getattr(utente, "id", None)
-            _impara_nomi(db, a)
-    db.commit()
-    return {"confermati": [a.id for a in abbinamenti if a.stato == "confermato"]}
-
-
-@router.post("/scadenzario/abbinamenti/scarta")
-def scarta_abbinamenti(body: dict = Body(...), db: Session = Depends(get_db), utente=Depends(puo_modificare)):
-    abbinamenti = db.query(TesoreriaAbbinamento).filter(TesoreriaAbbinamento.id.in_(_ids(body))).all()
-    for a in abbinamenti:
-        if a.stato in ("automatico", "proposto"):
-            a.stato, a.utente_id = "scartato", getattr(utente, "id", None)
-    db.flush()
-    esito = ricalcola_abbinamenti(db)    # le scadenze liberate possono avere un'altra proposta
-    db.commit()
-    return {"scartati": [a.id for a in abbinamenti if a.stato == "scartato"], "ricalcolo": esito}
-
-
-@router.delete("/scadenzario/abbinamenti/{abbinamento_id}")
-def annulla_abbinamento(abbinamento_id: int, db: Session = Depends(get_db), _=Depends(puo_modificare)):
-    """Annulla una scelta (confermato o scartato): l'abbinamento sparisce e si ricalcola."""
-    abb = db.get(TesoreriaAbbinamento, abbinamento_id)
-    if not abb:
-        raise HTTPException(404, "Abbinamento non trovato")
-    db.delete(abb)
-    db.flush()
-    esito = ricalcola_abbinamenti(db)
-    db.commit()
-    return {"eliminato": abbinamento_id, "ricalcolo": esito}
-
-
-@router.post("/scadenzario/abbinamenti/manuale")
-def abbinamento_manuale(body: dict = Body(...), db: Session = Depends(get_db), utente=Depends(puo_modificare)):
-    """Abbina a mano scadenze (chiavi) e movimenti (id): diventa subito confermato."""
-    scadenze = _scadenze_correnti(db, body.get("chiavi") or [])
-    mov_ids = list(dict.fromkeys(body.get("movimenti") or []))
-    if not mov_ids:
-        raise HTTPException(400, "Nessun movimento indicato")
-    if len({s.codice_fornitore for s in scadenze}) > 1:
-        raise HTTPException(400, "Le scadenze devono essere dello stesso fornitore")
-    movimenti = db.query(TesoreriaMovimento).filter(TesoreriaMovimento.id.in_(mov_ids)).all()
-    if len(movimenti) != len(mov_ids) or any(m.importo >= 0 for m in movimenti):
-        raise HTTPException(400, "Movimenti non trovati o non in uscita")
-    confermate = _chiavi_in(db, ("confermato",)) & {s.chiave for s in scadenze}
-    if confermate:
-        raise HTTPException(409, "Alcune scadenze sono già abbinate e confermate: annullare prima quell'abbinamento")
-    _togli_automatici(db, [s.chiave for s in scadenze])
-    db.query(TesoreriaPagataManuale).filter(TesoreriaPagataManuale.chiave.in_([s.chiave for s in scadenze])) \
-        .delete(synchronize_session=False)
-    abb = _crea(db, "confermato", "manuale", (body.get("nota") or None), scadenze, mov_ids, getattr(utente, "id", None))
-    _impara_nomi(db, abb)
-    db.flush()
-    esito = ricalcola_abbinamenti(db)
-    db.commit()
-    risposta = _abbinamenti_json(db, [abb])[0]
-    risposta["ricalcolo"] = esito
-    return risposta
-
-
 @router.get("/scadenzario/movimenti-candidati")
 def movimenti_candidati(chiave: str, db: Session = Depends(get_db), _=Depends(puo_vedere)):
     """Uscite bancarie per l'abbinamento manuale di una scadenza: ±90 giorni, non già confermate,
@@ -368,48 +268,6 @@ def movimenti_candidati(chiave: str, db: Session = Depends(get_db), _=Depends(pu
     return [{"id": m.id, "data_contabile": m.data.isoformat(), "importo": euro(m.importo),
              "controparte": m.controparte, "causale_abi": m.causale_abi, "testo": m.testo.strip()[:200],
              "forza_nome": forza_nome(s.fornitore, m.controparte, alias)} for m in righe]
-
-
-@router.post("/scadenzario/pagate-manuali")
-def segna_pagate(body: dict = Body(...), db: Session = Depends(get_db), utente=Depends(puo_modificare)):
-    """Segna pagate a mano più scadenze insieme (data di pagamento e nota facoltative)."""
-    scadenze = _scadenze_correnti(db, body.get("chiavi") or [])
-    data_pag = None
-    if body.get("data_pagamento"):
-        try:
-            data_pag = date.fromisoformat(str(body["data_pagamento"])[:10])
-        except ValueError:
-            raise HTTPException(400, "Data di pagamento non valida")
-    confermate = _chiavi_in(db, ("confermato",)) & {s.chiave for s in scadenze}
-    if confermate:
-        raise HTTPException(409, f"{len(confermate)} scadenze sono già abbinate a un pagamento in banca")
-    presenti = {k for (k,) in db.query(TesoreriaPagataManuale.chiave)
-                .filter(TesoreriaPagataManuale.chiave.in_([s.chiave for s in scadenze]))}
-    _togli_automatici(db, [s.chiave for s in scadenze])
-    nuove = [s for s in scadenze if s.chiave not in presenti]
-    db.bulk_insert_mappings(TesoreriaPagataManuale, [
-        {"chiave": s.chiave, "data_pagamento": data_pag, "nota": (body.get("nota") or None)[:255] if body.get("nota") else None,
-         "codice_fornitore": s.codice_fornitore, "fornitore": s.fornitore, "data_scadenza": s.data_scadenza,
-         "data_documento": s.data_documento, "numero_documento": s.numero_documento, "importo": s.importo,
-         "utente_id": getattr(utente, "id", None)} for s in nuove
-    ])
-    db.flush()
-    esito = ricalcola_abbinamenti(db)
-    db.commit()
-    return {"segnate": len(nuove), "gia_segnate": len(presenti), "ricalcolo": esito}
-
-
-@router.post("/scadenzario/pagate-manuali/rimuovi")
-def togli_pagate(body: dict = Body(...), db: Session = Depends(get_db), _=Depends(puo_modificare)):
-    chiavi = body.get("chiavi") or []
-    if not chiavi:
-        raise HTTPException(400, "Nessuna scadenza indicata")
-    n = db.query(TesoreriaPagataManuale).filter(TesoreriaPagataManuale.chiave.in_(chiavi)) \
-        .delete(synchronize_session=False)
-    db.flush()
-    esito = ricalcola_abbinamenti(db)
-    db.commit()
-    return {"rimosse": n, "ricalcolo": esito}
 
 
 @router.get("/scadenzario/pagate-manuali")
@@ -430,20 +288,12 @@ def elenco_fornitori_carta(db: Session = Depends(get_db), _=Depends(puo_vedere))
     return [{"codice_fornitore": c, "fornitore": n} for c, n in sorted(fornitori_carta(db).items(), key=lambda x: x[1])]
 
 
-@router.put("/scadenzario/fornitori-carta")
-def salva_fornitori_carta(body: list = Body(...), db: Session = Depends(get_db), _=Depends(puo_modificare)):
-    """Elenco completo [{codice_fornitore, fornitore}]: sostituisce il precedente e ricalcola gli abbinamenti."""
-    elenco = []
-    for f in body:
-        if not isinstance(f, dict) or not str(f.get("codice_fornitore") or "").strip():
-            raise HTTPException(400, "Ogni fornitore deve avere il codice Passcom")
-        elenco.append({"codice_fornitore": str(f["codice_fornitore"]).strip(), "fornitore": str(f.get("fornitore") or "").strip()})
-    riga = db.query(AppConfig).filter(AppConfig.key == CHIAVE_FORNITORI_CARTA).first()
-    if riga is None:
-        db.add(AppConfig(key=CHIAVE_FORNITORI_CARTA, value=json.dumps(elenco)))
-    else:
-        riga.value = json.dumps(elenco)
-    db.flush()
-    ricalcola_abbinamenti(db)
-    db.commit()
-    return elenco_fornitori_carta(db)
+# ── Scritture passate a HotelOS v5 (410 con il rimando) ─────────────────────────
+
+chiudi_rotte(router, "Abbinamenti, scadenze pagate a mano e fornitori pagati con carta si modificano in HotelOS v5: "
+             f"{URL_CASH_FLOW_V5}/scadenzario", (
+                 ("POST", "/scadenzario/abbinamenti/ricalcola"), ("POST", "/scadenzario/abbinamenti/conferma"),
+                 ("POST", "/scadenzario/abbinamenti/scarta"), ("DELETE", "/scadenzario/abbinamenti/{abbinamento_id}"),
+                 ("POST", "/scadenzario/abbinamenti/manuale"), ("POST", "/scadenzario/pagate-manuali"),
+                 ("POST", "/scadenzario/pagate-manuali/rimuovi"), ("PUT", "/scadenzario/fornitori-carta"),
+             ))

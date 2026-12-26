@@ -40,6 +40,15 @@ def chiuso_in_v5():
     raise HTTPException(status_code=410, detail=MESSAGGIO_BANCA_V5)
 
 
+def chiudi_rotte(router, messaggio: str, rotte):
+    """Registra le scritture passate a HotelOS v5, [(metodo, percorso)]: rispondono 410 con il rimando."""
+    def chiusa():
+        raise HTTPException(status_code=410, detail=messaggio)
+
+    for metodo, percorso in rotte:
+        router.add_api_route(percorso, chiusa, methods=[metodo], name=f"chiuso_{metodo.lower()}_{percorso}")
+
+
 puo_vedere = richiedi_permesso(MODULO, "vedere")
 puo_modificare = richiedi_permesso(MODULO, "modificare")
 puo_importare = richiedi_permesso(MODULO, "importare")

@@ -7,7 +7,7 @@ import { formatEuro, formatData, formatN, mostraErrore } from '../../utils/forma
 import {
   Badge, Button, Card, Checkbox, Field, FileButton, Input, Loading, Modal, SegmentedControl, Select, StatoVuoto, Table, Td, Th, useAvvisi, useConferma,
 } from '../../components/ui'
-import { ETICHETTE_SEGNO, ETICHETTE_TIPO_CONTO, MODALITA_PAGAMENTO, AvvisoBancaV5, etichettaAnno } from '../tesoreria/helpers.jsx'
+import { ETICHETTE_SEGNO, ETICHETTE_TIPO_CONTO, MODALITA_PAGAMENTO, AvvisoV5, etichettaAnno } from '../tesoreria/helpers.jsx'
 import VistaFattura from '../tesoreria/VistaFattura.jsx'
 
 const oggi = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
@@ -50,7 +50,7 @@ export function AdminTesoreriaConti() {
   if (!conti) return <Loading />
   return (
     <Card title="Conti">
-      <AvvisoBancaV5 cosa="i conti, i fidi e le loro scadenze si modificano" pagina="conti" etichetta="Conti e fidi" />
+      <AvvisoV5 cosa="i conti, i fidi e le loro scadenze si modificano" pagina="conti" etichetta="Conti e fidi" />
       <p className="ui-text-muted" style={{ margin: '8px 0' }}>
         I conti con «Import» ricevono gli estratti conto XML (riconosciuti dall'IBAN); gli altri hanno solo
         saldi inseriti a mano. Il fido conta nella disponibilità fino al giorno di scadenza compreso
@@ -94,7 +94,7 @@ export function AdminTesoreriaCategorie() {
   if (!categorie) return <Loading />
   return (
     <Card title="Categorie">
-      <AvvisoBancaV5 cosa="le categorie si modificano" pagina="categorie" etichetta="Categorie" />
+      <AvvisoV5 cosa="le categorie si modificano" pagina="categorie" etichetta="Categorie" />
       <p className="ui-text-muted" style={{ margin: '8px 0' }}>
         «Non operativa» = fuori da entrate/uscite/netto operativo del consuntivo (es. erogazione mutuo,
         giroconti), mostrata a parte. Le regole di una categoria disattivata non valgono.
@@ -141,7 +141,7 @@ export function AdminTesoreriaRegole() {
   return (
     <Card title={`Regole di classificazione (${regole.length})`}
       actions={<Input value={filtro} placeholder="Cerca…" style={{ width: 180 }} onChange={e => setFiltro(e.target.value)} />}>
-      <AvvisoBancaV5 cosa="le regole si scrivono e si provano, e i movimenti si ricalcolano," pagina="regole" etichetta="Regole" />
+      <AvvisoV5 cosa="le regole si scrivono e si provano, e i movimenti si ricalcolano," pagina="regole" etichetta="Regole" />
       <p className="ui-text-muted" style={{ margin: '8px 0' }}>
         Vince la prima regola che corrisponde, in ordine di priorità. Senza nessuna regola il movimento va in
         «Da classificare». Le categorie corrette a mano sui movimenti non cambiano mai.
@@ -188,7 +188,7 @@ export function AdminTesoreriaSoglie() {
   if (!soglie) return <Loading />
   return (
     <Card title="Soglie degli avvisi (Posizione)">
-      <AvvisoBancaV5 cosa="le soglie si modificano" pagina="soglie" etichetta="Soglie degli avvisi" />
+      <AvvisoV5 cosa="le soglie si modificano" pagina="soglie" etichetta="Soglie degli avvisi" />
       <Table compact style={{ maxWidth: 520, marginTop: 8 }}>
         <thead><tr><Th>Avviso</Th><Th num>Giorni</Th></tr></thead>
         <tbody>
@@ -801,55 +801,27 @@ function PianoAdvertising({ piano, carte, onAggiorna, onElimina }) {
 }
 
 function FornitoriCarta() {
-  const [elenco, setElenco] = useState(null)
-  const [fornitori, setFornitori] = useState([])
-  const [scelta, setScelta] = useState('')
-  const avvisi = useAvvisi()
-
-  useEffect(() => {
-    Promise.all([api.get('/tesoreria/scadenzario/fornitori-carta'), api.get('/tesoreria/scadenzario/stato')])
-      .then(([a, b]) => { setElenco(a.data); setFornitori(b.data.fornitori || []) })
-      .catch(e => avvisi.errore(mostraErrore(e)))
-  }, [avvisi])
-
-  async function salva(nuovo) {
-    try { setElenco((await api.put('/tesoreria/scadenzario/fornitori-carta', nuovo)).data) } catch (e) { avvisi.errore(mostraErrore(e)) }
-  }
-
+  const elenco = useLettura('/tesoreria/scadenzario/fornitori-carta')
   if (!elenco) return <Loading />
-  const presenti = new Set(elenco.map(f => f.codice_fornitore))
-  const disponibili = fornitori.filter(f => !presenti.has(f.codice_fornitore)).sort((a, b) => a.fornitore.localeCompare(b.fornitore))
   return (
     <Card title="Fornitori pagati con carta">
-      <p className="ui-text-muted" style={{ marginBottom: 8 }}>
+      <AvvisoV5 cosa="l'elenco si modifica" pagina="fornitori-carta" etichetta="Fornitori pagati con carta" />
+      <p className="ui-text-muted" style={{ margin: '8px 0' }}>
         Le loro fatture nello scadenzario Passcom risultano <strong>pagate con carta</strong>: non sono da pagare, non sono scadute, non vanno
         segnalate allo studio e non entrano nella previsione (la spesa è già nell'estratto della carta o nel piano advertising qui sopra).
       </p>
       {elenco.length === 0 ? <StatoVuoto>Nessun fornitore</StatoVuoto> : (
         <Table compact>
-          <thead><tr><Th>Codice Passcom</Th><Th>Fornitore</Th><Th></Th></tr></thead>
+          <thead><tr><Th>Codice Passcom</Th><Th>Fornitore</Th></tr></thead>
           <tbody>
             {elenco.map(f => (
               <tr key={f.codice_fornitore}>
                 <Td>{f.codice_fornitore}</Td><Td>{f.fornitore}</Td>
-                <Td><Button size="sm" variant="ghost" onClick={() => salva(elenco.filter(x => x.codice_fornitore !== f.codice_fornitore))}>Togli</Button></Td>
               </tr>
             ))}
           </tbody>
         </Table>
       )}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', marginTop: 12 }}>
-        <Field label="Fornitore dello scadenzario" style={{ flex: 1 }}>
-          <Select value={scelta} onChange={e => setScelta(e.target.value)}>
-            <option value="">—</option>
-            {disponibili.map(f => <option key={f.codice_fornitore} value={f.codice_fornitore}>{f.fornitore} ({f.codice_fornitore})</option>)}
-          </Select>
-        </Field>
-        <Button disabled={!scelta} onClick={() => {
-          const f = fornitori.find(x => x.codice_fornitore === scelta)
-          salva([...elenco, { codice_fornitore: f.codice_fornitore, fornitore: f.fornitore }]); setScelta('')
-        }}>Aggiungi</Button>
-      </div>
     </Card>
   )
 }

@@ -4,6 +4,7 @@ precedente, sostituzione dello stesso giorno, storico, file, eliminazione, perme
 
 Fixture finta tests/fixtures/tesoreria/scadenzario_da_pagare.xml. DB dedicato, file in cartella temporanea.
 """
+import json
 import os
 import sys
 from datetime import date
@@ -21,6 +22,8 @@ from starlette.testclient import TestClient  # noqa: E402
 from app.auth import richiedi_admin, richiedi_utente_attivo  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models.tesoreria import TesoreriaPagataManuale, TesoreriaScadenza  # noqa: E402
+from app.routers.tesoreria_abbinamenti import ricalcola_abbinamenti  # noqa: E402
 from app.services.tesoreria_passcom_parser import parse_scadenzario  # noqa: E402
 from app.services.tesoreria_scadenzario import (  # noqa: E402
     anno_contabile, confronta, e_residuo, per_fornitore, riepilogo, unisci_fotografia,
@@ -269,6 +272,30 @@ def _abbinamenti(client, **params):
     return r.json()
 
 
+# Le scelte si fanno in HotelOS v5 sulle stesse tabelle (qui 410): i test le scrivono direttamente.
+
+def _scegli(test_engine, abbinamento_id, stato):
+    with test_engine.begin() as conn:
+        conn.execute(text("UPDATE tesoreria_abbinamenti SET stato = :s WHERE id = :i"), {"s": stato, "i": abbinamento_id})
+
+
+def _ricalcola(test_engine):
+    with sessionmaker(bind=test_engine)() as db:
+        ricalcola_abbinamenti(db)
+        db.commit()
+
+
+def _pagate_a_mano(test_engine, chiavi, nota=None):
+    with sessionmaker(bind=test_engine)() as db:
+        for s in db.query(TesoreriaScadenza).filter(TesoreriaScadenza.chiave.in_(chiavi)):
+            db.add(TesoreriaPagataManuale(
+                chiave=s.chiave, data_pagamento=date(2026, 11, 1), nota=nota, codice_fornitore=s.codice_fornitore,
+                fornitore=s.fornitore, data_scadenza=s.data_scadenza, data_documento=s.data_documento,
+                numero_documento=s.numero_documento, importo=s.importo))
+        db.commit()
+    _ricalcola(test_engine)
+
+
 def test_import_calcola_gli_abbinamenti(client, test_engine):
     _uscite(test_engine)
     esito = _importa(client)
@@ -286,96 +313,81 @@ def test_import_calcola_gli_abbinamenti(client, test_engine):
     assert "601.00002" not in tutte and "601.00001" not in tutte
 
 
-def test_conferma_impara_il_nome_in_banca(client, test_engine):
+def test_il_ricalcolo_rispetta_confermati_e_scartati(client, test_engine):
     _uscite(test_engine)
     _importa(client)
-    bonifico = next(a for a in _abbinamenti(client)["abbinamenti"] if a["regola"] == "bonifico")
-    r = client.post("/tesoreria/scadenzario/abbinamenti/conferma", json={"ids": [bonifico["id"]]})
-    assert r.status_code == 200 and r.json()["confermati"] == [bonifico["id"]]
-    with test_engine.connect() as conn:
-        assert conn.execute(text("SELECT codice_fornitore, nome_banca FROM tesoreria_fornitori_banca")).all() == [
-            ("601.00005", "SOL SERVICES")]
-    # il ricalcolo non tocca i confermati
-    client.post("/tesoreria/scadenzario/abbinamenti/ricalcola")
+    per_regola = {a["regola"]: a["id"] for a in _abbinamenti(client)["abbinamenti"]}
+    _scegli(test_engine, per_regola["bonifico"], "confermato")
+    _scegli(test_engine, per_regola["assegno"], "scartato")
+    _ricalcola(test_engine)
     d = _abbinamenti(client)
-    assert d["conteggi"]["confermato"] == 1 and d["conteggi"]["automatico"] == 2 and d["conteggi"]["proposto"] == 1
-
-
-def test_scarta_non_ripropone(client, test_engine):
-    _uscite(test_engine)
-    _importa(client)
-    assegno = next(a for a in _abbinamenti(client)["abbinamenti"] if a["regola"] == "assegno")
-    r = client.post("/tesoreria/scadenzario/abbinamenti/scarta", json={"ids": [assegno["id"]]})
-    assert r.status_code == 200
-    client.post("/tesoreria/scadenzario/abbinamenti/ricalcola")
-    d = _abbinamenti(client)
-    assert d["conteggi"]["scartato"] == 1 and not any(a["regola"] == "assegno" and a["stato"] != "scartato"
-                                                       for a in d["abbinamenti"])
-    # annullando lo scarto la proposta torna
-    assert client.delete(f"/tesoreria/scadenzario/abbinamenti/{assegno['id']}").status_code == 200
+    assert d["conteggi"] == {"automatico": 2, "proposto": 0, "confermato": 1, "scartato": 1}      # non riproposto
+    assert next(a for a in d["abbinamenti"] if a["stato"] == "confermato")["id"] == per_regola["bonifico"]
+    # tolto lo scarto, la proposta torna
+    with test_engine.begin() as conn:
+        conn.execute(text("DELETE FROM tesoreria_abbinamenti WHERE id = :i"), {"i": per_regola["assegno"]})
+    _ricalcola(test_engine)
     assert any(a["regola"] == "assegno" and a["stato"] == "proposto" for a in _abbinamenti(client)["abbinamenti"])
 
 
-def test_abbinamento_manuale_e_candidati(client, test_engine):
+def test_movimenti_candidati(client, test_engine):
     _uscite(test_engine)
     _importa(client)
     chiave = next(s["chiave"] for a in _abbinamenti(client)["abbinamenti"] if a["regola"] == "assegno"
                   for s in a["scadenze"])
     cand = client.get("/tesoreria/scadenzario/movimenti-candidati", params={"chiave": chiave}).json()
-    assert cand[0]["importo"] == -172.89
-    altro = next(c for c in cand if c["importo"] == -99.0)
-    r = client.post("/tesoreria/scadenzario/abbinamenti/manuale",
-                    json={"chiavi": [chiave], "movimenti": [altro["id"]], "nota": "acconto"})
-    assert r.status_code == 200, r.text
-    assert r.json()["stato"] == "confermato" and r.json()["differenza"] == round(99.0 - 172.89, 2)
-    d = _abbinamenti(client)
-    assert not any(a["regola"] == "assegno" for a in d["abbinamenti"])   # proposta sostituita
-    # una scadenza già confermata non si abbina di nuovo
-    r = client.post("/tesoreria/scadenzario/abbinamenti/manuale", json={"chiavi": [chiave], "movimenti": [altro["id"]]})
-    assert r.status_code == 409
-    assert client.post("/tesoreria/scadenzario/abbinamenti/manuale",
-                       json={"chiavi": ["inesistente"], "movimenti": [altro["id"]]}).status_code == 400
+    assert cand[0]["importo"] == -172.89 and any(c["importo"] == -99.0 for c in cand)
 
 
-def test_pagate_a_mano_selezione_multipla(client, test_engine):
+def test_pagate_a_mano(client, test_engine):
     _uscite(test_engine)
     _importa(client)
-    proposte = [a for a in _abbinamenti(client)["abbinamenti"] if a["stato"] == "proposto"]
-    chiavi = [s["chiave"] for a in proposte for s in a["scadenze"]]
-    r = client.post("/tesoreria/scadenzario/pagate-manuali",
-                    json={"chiavi": chiavi, "data_pagamento": "2026-11-01", "nota": "pagate con carta"})
-    assert r.status_code == 200 and r.json()["segnate"] == 2
+    chiavi = [s["chiave"] for a in _abbinamenti(client)["abbinamenti"] if a["stato"] == "proposto" for s in a["scadenze"]]
+    _pagate_a_mano(test_engine, chiavi, "pagate con carta")
     assert _abbinamenti(client)["conteggi"]["proposto"] == 0          # le proposte su quelle scadenze spariscono
     elenco = client.get("/tesoreria/scadenzario/pagate-manuali").json()
     assert len(elenco) == 2 and elenco[0]["nota"] == "pagate con carta"
-    # già abbinata in automatico e confermata: non si segna a mano
-    sdd = next(a for a in _abbinamenti(client)["abbinamenti"] if a["regola"] == "sdd")
-    client.post("/tesoreria/scadenzario/abbinamenti/conferma", json={"ids": [sdd["id"]]})
-    r = client.post("/tesoreria/scadenzario/pagate-manuali", json={"chiavi": [sdd["scadenze"][0]["chiave"]]})
-    assert r.status_code == 409
-    r = client.post("/tesoreria/scadenzario/pagate-manuali/rimuovi", json={"chiavi": chiavi})
-    assert r.json()["rimosse"] == 2 and _abbinamenti(client)["conteggi"]["proposto"] == 2
 
 
 def test_movimento_eliminato_toglie_l_abbinamento(client, test_engine):
     _uscite(test_engine)
     _importa(client)
     sdd = next(a for a in _abbinamenti(client)["abbinamenti"] if a["regola"] == "sdd")
-    client.post("/tesoreria/scadenzario/abbinamenti/conferma", json={"ids": [sdd["id"]]})
+    _scegli(test_engine, sdd["id"], "confermato")
     with test_engine.begin() as conn:
         conn.execute(text("DELETE FROM tesoreria_movimenti WHERE id = :i"), {"i": sdd["movimenti"][0]["id"]})
-    client.post("/tesoreria/scadenzario/abbinamenti/ricalcola")
+    _ricalcola(test_engine)
     assert _abbinamenti(client)["conteggi"]["confermato"] == 0
 
 
-def test_viewer_non_modifica_abbinamenti(client, test_engine):
+@pytest.mark.parametrize("metodo, percorso, corpo", [
+    ("post", "abbinamenti/ricalcola", None), ("post", "abbinamenti/conferma", {"ids": [1, 2, 3, 4]}),
+    ("post", "abbinamenti/scarta", {"ids": [1, 2, 3, 4]}), ("delete", "abbinamenti/1", None),
+    ("post", "abbinamenti/manuale", {"chiavi": ["x"], "movimenti": [1]}),
+    ("post", "pagate-manuali", {"chiavi": ["x"]}), ("post", "pagate-manuali/rimuovi", {"chiavi": ["x"]}),
+    ("put", "fornitori-carta", []),
+])
+def test_scritture_passate_a_v5(client, test_engine, metodo, percorso, corpo):
+    """410 con il rimando, e nel DB non cambia niente."""
+    _uscite(test_engine)
+    _importa(client)
+
+    def foto():
+        with test_engine.connect() as conn:
+            return [conn.execute(text(f"SELECT md5(string_agg(t::text, '|' ORDER BY t::text)) FROM {tabella} t")).scalar()
+                    for tabella in ("tesoreria_abbinamenti", "tesoreria_pagate_manuali", "tesoreria_fornitori_banca",
+                                    "app_config")]
+    prima = foto()
+    r = client.request(metodo, f"/tesoreria/scadenzario/{percorso}", json=corpo)
+    assert r.status_code == 410 and "hotelos5.kmdimare-hub.com/m/tesoreria/scadenzario" in r.json()["detail"]
+    assert foto() == prima
+
+
+def test_viewer_vede_gli_abbinamenti(client, test_engine):
     _uscite(test_engine)
     _importa(client)
     utente_corrente["u"] = VIEWER
     assert client.get("/tesoreria/scadenzario/abbinamenti").status_code == 200
-    assert client.post("/tesoreria/scadenzario/abbinamenti/ricalcola").status_code == 403
-    assert client.post("/tesoreria/scadenzario/abbinamenti/conferma", json={"ids": [1]}).status_code == 403
-    assert client.post("/tesoreria/scadenzario/pagate-manuali", json={"chiavi": ["x"]}).status_code == 403
 
 
 # ── Scheda Scadenzario (blocco D) ──────────────────────────────────────────────
@@ -385,7 +397,7 @@ def test_stato_delle_scadenze(client, test_engine):
     _uscite(test_engine)
     _importa(client)
     sdd = next(a for a in _abbinamenti(client)["abbinamenti"] if a["regola"] == "sdd")
-    client.post("/tesoreria/scadenzario/abbinamenti/conferma", json={"ids": [sdd["id"]]})
+    _scegli(test_engine, sdd["id"], "confermato")
     with sessionmaker(bind=test_engine)() as db:
         st = stato_scadenze(db, oggi=date(2026, 11, 15))
     per_stato = {}
@@ -403,7 +415,7 @@ def test_stato_delle_scadenze(client, test_engine):
     assert t["da_segnalare"]["importo"] == Decimal("205.47")        # 180,00 + 25,47
     assert t["da_pagare"]["importo"] == Decimal("472.89")           # 300,00 + 172,89 da confermare
     # senza abbinamenti, dopo la scadenza: scaduta
-    client.post("/tesoreria/scadenzario/pagate-manuali", json={"chiavi": [r["chiave"] for r in per_stato["da_confermare"]]})
+    _pagate_a_mano(test_engine, [r["chiave"] for r in per_stato["da_confermare"]])
     with sessionmaker(bind=test_engine)() as db:
         st = stato_scadenze(db, oggi=date(2026, 12, 15))
     assert sum(1 for r in st["scadenze"] if r["stato"] == "pagata_manuale") == 2
@@ -509,8 +521,12 @@ def test_fornitore_pagato_con_carta(client, test_engine):
     with sessionmaker(bind=test_engine)() as db:
         prima = stato_scadenze(db, oggi=date(2026, 11, 15))
     riga = next(r for r in prima["scadenze"] if r["stato"] == "da_confermare")
-    r = client.put("/tesoreria/scadenzario/fornitori-carta", json=[{"codice_fornitore": riga["codice_fornitore"], "fornitore": riga["fornitore"]}])
-    assert r.status_code == 200 and r.json()[0]["codice_fornitore"] == riga["codice_fornitore"]
+    elenco = [{"codice_fornitore": riga["codice_fornitore"], "fornitore": riga["fornitore"]}]
+    with test_engine.begin() as conn:
+        conn.execute(text("INSERT INTO app_config (key, value) VALUES ('tesoreria_fornitori_carta', :v) "
+                          "ON CONFLICT (key) DO UPDATE SET value = :v"), {"v": json.dumps(elenco)})
+    _ricalcola(test_engine)
+    assert client.get("/tesoreria/scadenzario/fornitori-carta").json() == elenco
     with sessionmaker(bind=test_engine)() as db:
         dopo = stato_scadenze(db, oggi=date(2026, 11, 15))
     mia = next(x for x in dopo["scadenze"] if x["chiave"] == riga["chiave"])
@@ -519,6 +535,3 @@ def test_fornitore_pagato_con_carta(client, test_engine):
     assert dopo["totali"]["da_pagare"]["importo"] == prima["totali"]["da_pagare"]["importo"] - riga["aperto"]
     assert dopo["totali"]["da_segnalare"] == prima["totali"]["da_segnalare"]
     assert all(s["chiave"] != riga["chiave"] for a in _abbinamenti(client)["abbinamenti"] for s in a["scadenze"])
-    assert client.put("/tesoreria/scadenzario/fornitori-carta", json=[{"fornitore": "x"}]).status_code == 400
-    utente_corrente["u"] = VIEWER
-    assert client.put("/tesoreria/scadenzario/fornitori-carta", json=[]).status_code == 403

@@ -23,7 +23,7 @@ from app.auth import richiedi_admin, richiedi_utente_attivo  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.tesoreria import (  # noqa: E402
-    TesoreriaCartaImport, TesoreriaCartaSpesa, TesoreriaConto, TesoreriaFornitorePiva, TesoreriaMovimento, TesoreriaScadenza, TesoreriaScadImport,
+    TesoreriaCartaImport, TesoreriaCartaSpesa, TesoreriaConto, TesoreriaFornitorePiva, TesoreriaMovimento, TesoreriaPagataManuale, TesoreriaScadenza, TesoreriaScadImport,
 )
 from app.routers.tesoreria_fatture_stato import stato_fatture  # noqa: E402
 from app.services.tesoreria_fatture import (  # noqa: E402
@@ -262,11 +262,13 @@ def test_stato_rispetto_a_passcom_e_banca(client, Sessione):
     assert r["limite_da_registrare"] == limite.isoformat() and r["totale"] == 4
     assert r["conteggi"]["da_registrare"]["n"] == 2
 
-    # una fattura chiusa ma recente (cercata in banca) segnata pagata a mano con l'endpoint dello scadenzario
+    # una fattura chiusa ma recente (cercata in banca) segnata pagata a mano (in HotelOS v5)
     ferr = client.get("/tesoreria/fatture", params={"q": "ferramenta"}).json()["fatture"][0]
     assert ferr["rate"][0]["data_stimata"]
-    k = client.post("/tesoreria/scadenzario/pagate-manuali", json={"chiavi": [ferr["rate"][0]["chiave"]]})
-    assert k.status_code == 200 and k.json()["segnate"] == 1
+    with Sessione() as db:
+        db.add(TesoreriaPagataManuale(chiave=ferr["rate"][0]["chiave"], codice_fornitore="", fornitore="Ferramenta",
+                                      data_scadenza=OGGI, importo=Decimal("1")))
+        db.commit()
     assert _stati(client)["88"] == "pagata_manuale"
 
     e = client.get("/tesoreria/fatture/da-registrare/export", params={"formato": "csv"})
@@ -984,96 +986,40 @@ def test_numeri_spezzati_e_con_lettere():
     assert abbina([openai, amazon, altra], t)[0] is amazon
 
 
-def test_pdf_esteri_abbinati_alle_autofatture(client):
+def test_pdf_esteri_in_lettura(client, Sessione):
+    """I PDF si caricano in HotelOS v5 (stesse tabelle e cartella): qui si vedono e si aprono, le scritture danno 410."""
+    from app.models.tesoreria import TesoreriaFatturaPdf
+    from app.routers.tesoreria_shared import da_salvare, storage_dir
     anno = OGGI.year - 1
     _importa(client, zip_fatture([
-        ("1", date(anno, 11, 12), fattura_xml("IE111", "Pubblicita Ltd", "10/1", f"{anno}-11-12", "10.78", tipo="TD17",
-                                              paese="IE", collegata=("12345", f"{anno}-10-31"))),
-        ("2", date(anno, 11, 12), fattura_xml("IE111", "Pubblicita Ltd", "10/2", f"{anno}-11-12", "56.91", tipo="TD17",
-                                              paese="IE", collegata=("67890", f"{anno}-10-31"))),
-        # data sbagliata nell'autofattura: abbinata per numero lungo + imponibile
-        ("3", date(anno, 11, 12), fattura_xml("IE222", "Social Ltd", "10/3", f"{anno}-11-12", "354.84", tipo="TD17",
-                                              paese="IE", collegata=("30038", f"{anno}-10-01"))),
-        ("4", date(anno, 11, 12), fattura_xml("US333", "Chat Llc", "10/4", f"{anno}-11-12", "21.79", tipo="TD16",
-                                              paese="US", collegata=("7-0033", f"{anno}-10-10"))),
-    ]))
+        (str(n), date(anno, 11, 12), fattura_xml("IE111", "Pubblicita Ltd", f"10/{n}", f"{anno}-11-12", "10.78", tipo="TD17",
+                                                 paese="IE", collegata=(f"1234{n}", f"{anno}-10-31"))) for n in (1, 2)]))
     ids = {f["numero"]: f["id"] for f in client.get("/tesoreria/fatture").json()["fatture"]}
-    p1 = _pdf(["Invoice", "Numero fattura: 5700012345", f"Data fattura 31 ott {anno}", "Totale 8,84 €"])
-    p2 = _pdf(["Invoice", "Numero fattura: 5700067890", f"Data fattura 31 ott {anno}", "Totale 46,65 €"])
-    p3 = _pdf(["Pagamento effettuato 290,85 €", f"Data pagamento/fattura 9 ott {anno}",
-               "ID della transazione 28971907682494021-28788214157530038"])
-    p4 = _pdf([f"Invoice number D9641757 0033 Date of issue October 10, {anno}", "Total $20.00"])
-    altro = _pdf(["Avviso TARI", f"Scadenza 16/12/{anno}", "Importo 1.000,00"])
-    cartella = _zip([("2026/p1.pdf", p1), ("2026/p2.pdf", p2), ("2026/tari.pdf", altro), ("2026/note.txt", b"x")])
-    r = client.post("/tesoreria/fatture/pdf-esteri", files=[
-        ("files", ("drive.zip", cartella, "application/zip")), ("files", ("meta.pdf", p3, "application/pdf")),
-        ("files", ("openai.pdf", p4, "application/pdf"))])
-    assert r.status_code == 200, r.text
-    r = r.json()
-    assert sorted((a["nome"], a["numero"]) for a in r["abbinati"]) == [
-        ("meta.pdf", "10/3"), ("openai.pdf", "10/4"), ("p1.pdf", "10/1"), ("p2.pdf", "10/2")]
-    assert r["ignorati"] == ["note.txt"] and r["gia_presenti"] == []
-    assert [d["nome"] for d in r["da_abbinare"]] == ["tari.pdf"] and r["token"]
+    dati = _pdf(["Invoice"])
+    percorso = storage_dir() / "fatture_estere" / "p1.pdf"
+    percorso.parent.mkdir(parents=True, exist_ok=True)
+    percorso.write_bytes(dati)
+    with Sessione() as db:
+        db.add(TesoreriaFatturaPdf(fattura_id=ids["10/1"], nome_file="p1.pdf", sha256="0" * 64, dimensione=len(dati),
+                                   percorso=da_salvare(percorso), abbinamento="automatico"))
+        db.commit()
 
-    # ricaricare la cartella non crea doppioni
-    r2 = client.post("/tesoreria/fatture/pdf-esteri", files=[("files", ("drive.zip", cartella, "application/zip"))]).json()
-    assert sorted(r2["gia_presenti"]) == ["p1.pdf", "p2.pdf"] and r2["abbinati"] == []
-    assert [d["nome"] for d in r2["da_abbinare"]] == ["tari.pdf"]      # non salvato: torna da abbinare
-
-    # il PDF compare nella fattura e si apre nel browser
     d = client.get(f"/tesoreria/fatture/{ids['10/1']}/documento").json()
     assert [p["nome"] for p in d["pdf_esteri"]] == ["p1.pdf"]
-    f = client.get(f"/tesoreria/fatture/pdf-esteri/{d['pdf_esteri'][0]['id']}/file")
-    assert f.status_code == 200 and f.content == p1 and f.headers["content-type"] == "application/pdf"
+    pdf_id = d["pdf_esteri"][0]["id"]
+    f = client.get(f"/tesoreria/fatture/pdf-esteri/{pdf_id}/file")
+    assert f.status_code == 200 and f.content == dati and f.headers["content-type"] == "application/pdf"
     assert client.get(f"/tesoreria/fatture/{ids['10/1']}").json()["pdf_esteri"][0]["abbinamento"] == "automatico"
-
-    # abbinamento a mano del PDF rimasto in sospeso, poi eliminazione
     lista = client.get("/tesoreria/fatture/pdf-esteri/autofatture").json()
-    assert {x["numero"]: x["ha_pdf"] for x in lista} == {"10/1": True, "10/2": True, "10/3": True, "10/4": True}
+    assert {x["numero"]: x["ha_pdf"] for x in lista} == {"10/1": True, "10/2": False}
     storico = client.get("/tesoreria/fatture/pdf-esteri/storico").json()
-    assert sorted((x["nome"], x["numero"], x["abbinamento"]) for x in storico) == [
-        ("meta.pdf", "10/3", "automatico"), ("openai.pdf", "10/4", "automatico"),
-        ("p1.pdf", "10/1", "automatico"), ("p2.pdf", "10/2", "automatico")]
-    assert storico[0]["fattura_id"] and storico[0]["fornitore"] and storico[0]["created_at"]
-    k = client.post("/tesoreria/fatture/pdf-esteri/assegna",
-                    json={"token": r["token"], "chiave": r["da_abbinare"][0]["chiave"], "fattura_id": ids["10/2"]})
-    assert k.status_code == 200, k.text
-    assert client.post("/tesoreria/fatture/pdf-esteri/assegna",
-                       json={"token": r["token"], "chiave": r["da_abbinare"][0]["chiave"], "fattura_id": ids["10/2"]}).status_code == 410
-    pdf2 = client.get(f"/tesoreria/fatture/{ids['10/2']}").json()["pdf_esteri"]
-    assert [(p["nome"], p["abbinamento"]) for p in pdf2] == [("p2.pdf", "automatico"), ("tari.pdf", "manuale")]
-    assert client.delete(f"/tesoreria/fatture/pdf-esteri/{pdf2[1]['id']}").status_code == 400
-    assert client.delete(f"/tesoreria/fatture/pdf-esteri/{pdf2[1]['id']}", params={"conferma": True}).status_code == 200
-    assert len(client.get(f"/tesoreria/fatture/{ids['10/2']}").json()["pdf_esteri"]) == 1
+    assert [(x["nome"], x["numero"], x["fornitore"]) for x in storico] == [("p1.pdf", "10/1", "Pubblicita Ltd")]
 
-
-def test_pdf_estero_ambiguo_o_allegato_a_mano(client):
-    anno = OGGI.year - 1
-    _importa(client, zip_fatture([
-        ("1", date(anno, 6, 5), fattura_xml("IE111", "Ads Ltd", "5/1", f"{anno}-06-05", "122.00", tipo="TD17",
-                                            paese="IE", collegata=("00111", f"{anno}-05-31"))),
-        ("2", date(anno, 6, 5), fattura_xml("IE111", "Ads Ltd", "5/2", f"{anno}-06-05", "122.00", tipo="TD17",
-                                            paese="IE", collegata=("99111", f"{anno}-05-31"))),
-        ("3", date(anno, 6, 5), fattura_xml("03333333333", "Arredi Spa", "77", f"{anno}-06-05", "122.00")),
-    ]))
-    ids = {f["numero"]: f["id"] for f in client.get("/tesoreria/fatture").json()["fatture"]}
-    # il PDF contiene entrambi i numeri citati, stessa data e stesso importo: nessuna scelta automatica
-    p = _pdf(["Fatture 4400111 e 5599111", f"del 31/05/{anno}", "Totale 100,00"])
-    r = client.post("/tesoreria/fatture/pdf-esteri", files=[("files", ("doppio.pdf", p, "application/pdf"))]).json()
-    assert r["abbinati"] == [] and sorted(r["da_abbinare"][0]["candidate"]) == sorted([ids["5/1"], ids["5/2"]])
-    assert r["da_abbinare"][0]["nota"] == "più autofatture compatibili"
-    # allegato dalla scheda: solo autofatture estere, solo PDF, niente doppioni
-    singolo = _pdf(["Fattura originale"])
-    assert client.post(f"/tesoreria/fatture/{ids['77']}/pdf-estero",
-                       files={"file": ("a.pdf", singolo, "application/pdf")}).status_code == 400
-    assert client.post(f"/tesoreria/fatture/{ids['5/1']}/pdf-estero",
-                       files={"file": ("a.txt", b"testo", "text/plain")}).status_code == 400
-    assert client.post(f"/tesoreria/fatture/{ids['5/1']}/pdf-estero",
-                       files={"file": ("a.pdf", singolo, "application/pdf")}).status_code == 200
-    assert client.post(f"/tesoreria/fatture/{ids['5/2']}/pdf-estero",
-                       files={"file": ("a.pdf", singolo, "application/pdf")}).status_code == 409
-    utente_corrente["u"] = VIEWER
-    assert client.post("/tesoreria/fatture/pdf-esteri", files=[("files", ("x.pdf", singolo, "application/pdf"))]).status_code == 403
+    for metodo, coda in (("POST", "pdf-esteri"), ("POST", "pdf-esteri/assegna"), ("POST", f"{ids['10/2']}/pdf-estero"),
+                         ("DELETE", f"pdf-esteri/{pdf_id}?conferma=true")):
+        r = client.request(metodo, f"/tesoreria/fatture/{coda}")
+        assert r.status_code == 410 and "hotelos5.kmdimare-hub.com/m/tesoreria/pdf-esteri" in r.json()["detail"], coda
+    assert percorso.exists() and len(client.get("/tesoreria/fatture/pdf-esteri/storico").json()) == 1
 
 
 def test_riga_di_stato_degli_import(client):

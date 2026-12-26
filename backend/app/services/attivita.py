@@ -97,7 +97,7 @@ CATALOGO = [
              link="/tesoreria?tab=import&sez=fatture",
              nota="Dopo lo ZIP delle fatture AdE (le autofatture dello studio devono essere già caricate). Dal Drive "
                   "scaricare i PDF delle fatture estere del mese (o la cartella intera come ZIP: quelli già caricati "
-                  "vengono saltati) e trascinarli in Cash Flow → Import e saldi → «PDF delle fatture estere»; quelli "
+                  "vengono saltati) e trascinarli in HotelOS v5: Cash Flow → PDF delle fatture estere; quelli "
                   "non abbinati si scelgono a mano nella tabella sotto. Fatta se nel mese è stato caricato almeno un PDF."),
     Attivita("cedolini", "Cedolini del mese prima", "Dipendenti", "mensile", giorno=10, link="/dipendenti?tab=import",
              nota="Servono anche al Cash Flow per gli stipendi del 10."),

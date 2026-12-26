@@ -12,8 +12,8 @@ export const MODULO = 'tesoreria'
 
 const URL_CASH_FLOW_V5 = 'https://hotelos5.kmdimare-hub.com/m/tesoreria'
 
-/** Avviso delle parti della Banca chiuse qui dal 26/12/2026: `cosa` (con il verbo) e pagina di HotelOS v5. */
-export function AvvisoBancaV5({ cosa, pagina, etichetta, children }) {
+/** Avviso delle parti del Cash Flow che dal 26/12/2026 si modificano in HotelOS v5: `cosa` (con il verbo) e pagina di HotelOS v5. */
+export function AvvisoV5({ cosa, pagina, etichetta, children }) {
   return (
     <Messaggio tipo="info">
       Dal 26/12/2026 {cosa} in <strong>HotelOS v5</strong>; qui resta la consultazione. {children}{' '}

@@ -9,7 +9,7 @@ import {
   ThOrdinabile,
 } from '../../components/ui'
 import FornitoreMovimento from './FornitoreMovimento.jsx'
-import { AvvisoBancaV5, BadgeCategoria, Importo, SelectCategoria, causaleDi, periodoAnno, queryString } from './helpers.jsx'
+import { AvvisoV5, BadgeCategoria, Importo, SelectCategoria, causaleDi, periodoAnno, queryString } from './helpers.jsx'
 
 const PER_PAGINA = 50
 
@@ -98,9 +98,9 @@ export default function TabMovimenti({ conti, categorie, permessi, filtroInizial
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <AvvisoBancaV5 cosa="categoria e note dei movimenti si cambiano" pagina="movimenti" etichetta="Movimenti">
+      <AvvisoV5 cosa="categoria e note dei movimenti si cambiano" pagina="movimenti" etichetta="Movimenti">
         Il segno «straordinario» si mette anche da Admin → Spese straordinarie.
-      </AvvisoBancaV5>
+      </AvvisoV5>
       <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <Field label="Cerca"><Input value={testo} placeholder="Nome, descrizione, importo…" style={{ width: 240 }}
           onChange={e => setTesto(e.target.value)} /></Field>

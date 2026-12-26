@@ -1,5 +1,5 @@
 // Fatture ricevute dallo SDI (Fase 5): stato rispetto allo scadenzario Passcom e alla banca, "da registrare" da
-// segnalare allo studio (entrano in previsione), dettaglio con righe IVA, rate e abbinamenti. Gli ZIP si caricano in
+// segnalare allo studio (entrano in previsione), dettaglio con righe IVA, rate e abbinamenti (in sola lettura dalla v4.70.0: si modificano in HotelOS v5). Gli ZIP si caricano in
 // "Import e saldi". Più fatture selezionate (anche già pagate e chiuse) si assegnano a una spesa straordinaria.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import api from '../../api/client.js'
@@ -7,10 +7,9 @@ import { ExportMenu } from '../../components/ExportMenu.jsx'
 import { formatData, formatEuro, formatN, mostraErrore } from '../../utils/format.js'
 import {
   Badge, Button, Card, Checkbox, Drawer, Field, Input, KpiTile, Loading, Messaggio, Modal, Paginazione, SegmentedControl, Select, StatoVuoto, Table, Td, Th,
-  ThOrdinabile, useAvvisi, useConferma,
+  ThOrdinabile, useAvvisi,
 } from '../../components/ui'
-import { Importo, etichettaAnno } from './helpers.jsx'
-import { ModaleManuale, ModalePagate } from './TabScadenzario.jsx'
+import { AvvisoV5, Importo, etichettaAnno } from './helpers.jsx'
 import VistaFattura from './VistaFattura.jsx'
 
 const PER_PAGINA = 50
@@ -26,8 +25,6 @@ const STATI = {
 }
 const TIPI = { TD01: 'Fattura', TD02: 'Acconto', TD04: 'Nota di credito', TD06: 'Parcella', TD24: 'Differita',
   TD16: 'Autofattura', TD17: 'Autofattura servizi esteri', TD18: 'Autofattura beni UE', TD19: 'Autofattura beni' }
-const STATI_AZIONI = ['da_registrare', 'da_confermare']
-const TIPI_ESTERI = ['TD16', 'TD17', 'TD18', 'TD19']     // autofatture a cui si allega il PDF del fornitore estero
 
 function BadgeStato({ stato }) {
   const [nome, tono] = STATI[stato] || [stato, 'neutral']
@@ -121,57 +118,16 @@ function Riga({ etichetta, children }) {
   )
 }
 
-function DettaglioFattura({ id, permessi, onChiudi, onCambio }) {
+function DettaglioFattura({ id, onChiudi }) {
   const [d, setD] = useState(null)
-  const [pagate, setPagate] = useState(null)
-  const [manuale, setManuale] = useState(null)
   const [vedi, setVedi] = useState(false)
-  const inputPdf = useRef(null)
   const avvisi = useAvvisi()
-  const conferma = useConferma()
 
   const carica = useCallback(async () => {
     try { setD((await api.get(`/tesoreria/fatture/${id}`)).data) } catch (e) { avvisi.errore(mostraErrore(e)) }
   }, [id, avvisi])
   useEffect(() => { carica() }, [carica])
-  const aggiornato = () => { setPagate(null); setManuale(null); carica(); onCambio() }
 
-  async function azioneAbbinamento(a, azione) {
-    try {
-      await api.post(`/tesoreria/scadenzario/abbinamenti/${azione}`, { ids: [a.id] })
-      avvisi.successo(azione === 'conferma' ? 'Pagamento confermato' : 'Proposta scartata')
-      aggiornato()
-    } catch (e) { avvisi.errore(mostraErrore(e)) }
-  }
-
-  async function togliPagata() {
-    if (!(await conferma({ titolo: 'Togliere "pagata a mano"?', messaggio: 'La fattura torna allo stato calcolato.' }))) return
-    try {
-      await api.post('/tesoreria/scadenzario/pagate-manuali/rimuovi', { chiavi: d.rate.map(r => r.chiave) })
-      aggiornato()
-    } catch (e) { avvisi.errore(mostraErrore(e)) }
-  }
-
-  async function allegaPdf(file) {
-    if (!file) return
-    const fd = new FormData()
-    fd.append('file', file)
-    try {
-      await api.post(`/tesoreria/fatture/${id}/pdf-estero`, fd, { timeout: 120000 })
-      avvisi.successo('PDF allegato')
-      carica()
-    } catch (e) { avvisi.errore(mostraErrore(e)) }
-  }
-
-  async function togliPdf(p) {
-    if (!(await conferma({ titolo: `Rimuovere «${p.nome}»?`, messaggio: 'Il PDF viene tolto dall\'autofattura e cancellato dal server.', pericolo: true }))) return
-    try {
-      await api.delete(`/tesoreria/fatture/pdf-esteri/${p.id}`, { params: { conferma: true } })
-      carica()
-    } catch (e) { avvisi.errore(mostraErrore(e)) }
-  }
-
-  const rateAzioni = d ? d.rate.filter(r => r.importo > 0) : []
   return (
     <Drawer titolo={d ? d.cedente_denominazione : 'Fattura'} onChiudi={onChiudi} larghezza={900}
       sottotitolo={d ? `${TIPI[d.tipo_documento] || d.tipo_documento} n. ${d.numero} del ${formatData(d.data_documento)}` : null}>
@@ -179,11 +135,6 @@ function DettaglioFattura({ id, permessi, onChiudi, onCambio }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Button onClick={() => setVedi(true)}>Vedi fattura{d.ha_allegati || d.pdf_esteri.length ? ' (PDF del fornitore)' : ''}</Button>
-            {TIPI_ESTERI.includes(d.tipo_documento) && permessi.puo_importare && <>
-              <Button variant="secondary" onClick={() => inputPdf.current?.click()}>Allega PDF del fornitore estero</Button>
-              <input ref={inputPdf} type="file" accept=".pdf,application/pdf" style={{ display: 'none' }}
-                onChange={e => { allegaPdf(e.target.files[0]); e.target.value = '' }} />
-            </>}
           </div>
           {d.pdf_esteri.length > 0 && (
             <div>
@@ -191,7 +142,6 @@ function DettaglioFattura({ id, permessi, onChiudi, onCambio }) {
                 <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <span className="ui-text-muted">PDF del fornitore estero:</span> {p.nome}
                   <span className="ui-text-muted">({p.abbinamento === 'manuale' ? 'abbinato a mano' : 'abbinato in automatico'})</span>
-                  {permessi.puo_importare && <Button size="sm" variant="danger-soft" onClick={() => togliPdf(p)}>Rimuovi</Button>}
                 </div>
               ))}
             </div>
@@ -214,16 +164,6 @@ function DettaglioFattura({ id, permessi, onChiudi, onCambio }) {
             {d.spesa && <Riga etichetta="Spesa straordinaria">{d.spesa.anno ? `${etichettaAnno(d.spesa.anno, 'alberghiero')} · ` : ''}{d.spesa.descrizione}</Riga>}
             <Riga etichetta="File">{d.nome_file}{d.n_ddt ? ` — ${d.n_ddt} DDT` : ''}{d.ha_allegati ? ' — con PDF allegato' : ''}</Riga>
           </div>
-
-          {permessi.puo_modificare && (STATI_AZIONI.includes(d.stato) || d.stato === 'pagata_manuale') && (
-            <div style={{ display: 'flex', gap: 8 }}>
-              {STATI_AZIONI.includes(d.stato) && rateAzioni.length > 0 && <>
-                <Button size="sm" onClick={() => setManuale(rateAzioni)}>Abbina a un pagamento in banca</Button>
-                <Button size="sm" variant="secondary" onClick={() => setPagate(rateAzioni)}>Segna pagata a mano</Button>
-              </>}
-              {d.stato === 'pagata_manuale' && <Button size="sm" variant="secondary" onClick={togliPagata}>Togli pagata a mano</Button>}
-            </div>
-          )}
 
           <div>
             <div className="ui-section-title">Riepilogo IVA</div>
@@ -284,7 +224,7 @@ function DettaglioFattura({ id, permessi, onChiudi, onCambio }) {
             <div>
               <div className="ui-section-title">Pagamenti in banca</div>
               <Table compact>
-                <thead><tr><Th>Data</Th><Th>Controparte</Th><Th num>Importo</Th><Th>Abbinamento</Th><Th></Th></tr></thead>
+                <thead><tr><Th>Data</Th><Th>Controparte</Th><Th num>Importo</Th><Th>Abbinamento</Th></tr></thead>
                 <tbody>
                   {d.abbinamenti.flatMap(a => a.movimenti.map(m => (
                     <tr key={`${a.id}-${m.id}`}>
@@ -292,12 +232,6 @@ function DettaglioFattura({ id, permessi, onChiudi, onCambio }) {
                       <Td num><Importo v={m.importo} /></Td>
                       <Td><Badge tono={a.stato === 'proposto' ? 'info' : a.stato === 'scartato' ? 'neutral' : 'ok'}>{a.stato}</Badge>
                         {a.nota && <span className="ui-text-muted"> {a.nota}</span>}</Td>
-                      <Td style={{ whiteSpace: 'nowrap' }}>
-                        {permessi.puo_modificare && ['proposto', 'automatico'].includes(a.stato) && <>
-                          <Button size="sm" variant="ghost" onClick={() => azioneAbbinamento(a, 'conferma')}>Conferma</Button>
-                          <Button size="sm" variant="danger-soft" onClick={() => azioneAbbinamento(a, 'scarta')}>Scarta</Button>
-                        </>}
-                      </Td>
                     </tr>
                   )))}
                 </tbody>
@@ -306,8 +240,6 @@ function DettaglioFattura({ id, permessi, onChiudi, onCambio }) {
           )}
         </div>
       )}
-      {pagate && <ModalePagate righe={pagate} onChiudi={() => setPagate(null)} onFatto={aggiornato} />}
-      {manuale && <ModaleManuale scadenze={manuale} onChiudi={() => setManuale(null)} onFatto={aggiornato} />}
     </Drawer>
   )
 }
@@ -361,6 +293,7 @@ export default function TabFatture({ permessi, onVaiA }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <AvvisoV5 cosa="pagamenti delle fatture, «pagata a mano» e PDF esteri si modificano" pagina="fatture" etichetta="Fatture" />
       <Messaggio>{errore}</Messaggio>
       {vuoto ? (
         <StatoVuoto>
@@ -462,7 +395,7 @@ export default function TabFatture({ permessi, onVaiA }) {
       )}
       {assegna && <ModaleAssegna ids={[...scelte]} onChiudi={() => setAssegna(false)}
         onFatto={() => { setAssegna(false); setScelte(new Set()); carica() }} />}
-      {aperta && <DettaglioFattura id={aperta} permessi={permessi} onChiudi={() => setAperta(null)} onCambio={carica} />}
+      {aperta && <DettaglioFattura id={aperta} onChiudi={() => setAperta(null)} />}
     </div>
   )
 }

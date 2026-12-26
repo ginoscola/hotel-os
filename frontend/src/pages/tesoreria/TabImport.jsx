@@ -12,7 +12,7 @@ import {
   Table, Td, Th, useAvvisi, useConferma,
 } from '../../components/ui'
 import { scarica } from '../usaliContabile/helpers.jsx'
-import { AvvisoBancaV5, BadgeCategoria, ETICHETTE_TIPO_CONTO, Importo, useRidotto } from './helpers.jsx'
+import { AvvisoV5, BadgeCategoria, ETICHETTE_TIPO_CONTO, Importo, useRidotto } from './helpers.jsx'
 import ImportCarte from './ImportCarte.jsx'
 import ImportFatture from './ImportFatture.jsx'
 import ImportPdfEsteri from './ImportPdfEsteri.jsx'
@@ -306,7 +306,7 @@ function SaldiCarte({ conti }) {
 
   return (
     <Card title="Saldi delle carte e prepagate">
-      <AvvisoBancaV5 cosa="i saldi a mano si inseriscono e si eliminano" pagina="saldi" etichetta="Saldi carte" />
+      <AvvisoV5 cosa="i saldi a mano si inseriscono e si eliminano" pagina="saldi" etichetta="Saldi carte" />
       <p className="ui-text-muted" style={{ margin: '8px 0' }}>
         Carte di credito: il saldo arriva dall'estratto conto PDF importato qui sopra (totale dovuto alla data di
         chiusura). Quando la banca lo addebita la carta torna a zero da sola. Prepagate: la disponibilità, inserita a mano.
@@ -492,7 +492,7 @@ export default function TabImport({ conti, permessi, onCambio }) {
 
       {sezione === 'fatture' && <>
         <ImportFatture permessi={permessi} onCambio={cambiato} />
-        <ImportPdfEsteri permessi={permessi} onCambio={cambiato} />
+        <ImportPdfEsteri />
       </>}
 
       {sezione === 'passcom' && <ImportScadenzario permessi={permessi} onCambio={cambiato} />}

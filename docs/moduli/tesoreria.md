@@ -47,12 +47,21 @@ Sklum, Metro.de…).
 
 ## Banca chiusa nella classica (v4.69.0, 26/12/2026)
 - **Conti e fidi, saldi a mano, categorie, regole, ricalcolo, soglie degli avvisi, categoria e note dei movimenti si
-  modificano solo in HotelOS v5**: qui rispondono **410** con il rimando (`chiuso_in_v5()` in `tesoreria_shared.py`, elenco
-  dei percorsi in fondo a `tesoreria_config.py`); le pagine sono in sola lettura con `AvvisoBancaV5` (`helpers.jsx`).
+  modificano solo in HotelOS v5**: qui rispondono **410** con il rimando (`chiuso_in_v5()` e
+  `chiudi_rotte()` in `tesoreria_shared.py`, elenco dei percorsi in fondo a `tesoreria_config.py`); le pagine sono in sola lettura con `AvvisoV5` (`helpers.jsx`).
 - Restano aperti: `PUT /movimenti/{id}` con il solo `{"straordinario"}` (Admin → Spese straordinarie), «Non sono suoi» nei
   Fornitori (categoria a mano con `cambia_categoria()`), il fornitore nel dettaglio di un movimento, tutti gli import e
   «Rileggi i file originali» (che ricalcola con le regole scritte in v5: stessa tabella).
 - Nei test i dati di queste parti si scrivono direttamente (`_salva_saldo`, `_categoria_a_mano`, `_ricalcola`).
+
+## Scadenzario e Fatture chiusi nella classica (v4.70.0, 26/12/2026)
+- **Abbinamenti (conferma, scarto, annulla, a mano, ricalcolo), pagate a mano, fornitori pagati con carta e PDF delle
+  fatture estere si modificano solo in HotelOS v5**: qui 410 (`chiudi_rotte()` in `tesoreria_shared.py`, usata in fondo a
+  `tesoreria_abbinamenti.py` e `tesoreria_fatture_pdf.py`). Pagine in sola lettura; i PDF si aprono anche qui.
+- Restano aperti: «Pagata in contanti» (Fornitori e dettaglio del fornitore nello Scadenzario), «Assegna a spesa
+  straordinaria» dalle Fatture, import di Passcom, ZIP AdE, banca e carte. `ricalcola_abbinamenti()` parte ancora dopo ogni
+  import e rispetta le scelte fatte in v5 (stesse tabelle).
+- Le regole degli abbinamenti e dei PDF esteri scritte sotto valgono ancora; i comandi citati sono in v5.
 
 ## Mappa del codice
 - Modelli `app/models/tesoreria.py`; migrazioni `tes001_2026` … `tes032_2026`.
@@ -71,7 +80,7 @@ Sklum, Metro.de…).
 - Frontend `pages/Tesoreria.jsx` (tab in `localStorage('tesoreria_tab')`, `?tab=`), `pages/tesoreria/Tab*.jsx`
   (Posizione, Consuntivo, Movimenti, Scadenzario, Fornitori, Fatture, Previsione, Impegni, Caparre, KPI, Import,
   DocumentiFiscali), `helpers.jsx` (`permessiTesoreria()`, `Importo`, `BadgeCategoria`, `SelectCategoria`,
-  `AvvisoBancaV5`, `STRUTTURE`, `causaleDi()`, `intervalloAnno`/`annoDi`/`etichettaAnno`/`periodoAnno`),
+  `AvvisoV5`, `STRUTTURE`, `causaleDi()`, `intervalloAnno`/`annoDi`/`etichettaAnno`/`periodoAnno`),
   `VistaFattura.jsx`, `CardIva.jsx`, `ImportFatture.jsx`, `ImportPdfEsteri.jsx`, `ModaleContanti.jsx`, `UsciteContanti.jsx`;
   Admin `pages/admin/AdminTesoreria.jsx` (conti, categorie, regole e soglie in sola lettura; affitti, mutuo, ricorrenti, spese
   straordinarie, compensi, advertising, previsione, fiscale; `InputDataSalvata`).

@@ -13,7 +13,7 @@ from app.models.tesoreria import (
     TesoreriaConto, TesoreriaMovimento, TesoreriaRegola, TesoreriaSaldo,
 )
 from app.routers.tesoreria_shared import (
-    CATEGORIA_RIPIEGO, chiuso_in_v5, euro, mappa_categorie, puo_vedere,
+    CATEGORIA_RIPIEGO, MESSAGGIO_BANCA_V5, chiudi_rotte, euro, mappa_categorie, puo_vedere,
 )
 
 router = APIRouter()
@@ -99,11 +99,10 @@ def lista_regole(db: Session = Depends(get_db), _=Depends(puo_vedere)):
 
 # ── Scritture passate a HotelOS v5 (410 con il rimando) ─────────────────────────
 
-for _metodo, _percorso in (
+chiudi_rotte(router, MESSAGGIO_BANCA_V5, (
     ("POST", "/conti"), ("PUT", "/conti/{conto_id}"),
     ("POST", "/saldi"), ("DELETE", "/saldi/{saldo_id}"),
     ("POST", "/categorie"), ("PUT", "/categorie/{categoria_id}"), ("DELETE", "/categorie/{categoria_id}"),
     ("POST", "/regole"), ("POST", "/regole/prova"), ("PUT", "/regole/{regola_id}"), ("DELETE", "/regole/{regola_id}"),
     ("POST", "/ricalcola"), ("PUT", "/soglie"),
-):
-    router.add_api_route(_percorso, chiuso_in_v5, methods=[_metodo], name=f"chiuso_{_metodo.lower()}_{_percorso}")
+))
